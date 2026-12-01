@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Converting a drawing to 3D could drop a stereocenter that its wedge clearly specified, when two of the center's other bonds were drawn almost on top of each other (e.g. the peroxide bridge of artemisinin in a crowded layout). The near-flat reading was taken as a request to clear the center; it now leaves the drawn wedge as it is.
+
 ## [5.3.3] - 2026-12-01
 
 ### Added

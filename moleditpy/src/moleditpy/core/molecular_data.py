@@ -319,7 +319,8 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
             return None
         if _line_through_center_not_bisected(directions):
             return None
-        return _tag_from_points(mol, center, flat, (0.0, 0.0, -math.copysign(1.0, net)))
+        tag = _tag_from_points(mol, center, flat, (0.0, 0.0, -math.copysign(1.0, net)))
+        return None if tag == Chem.ChiralType.CHI_UNSPECIFIED else tag
 
     readings = set()
     for nbr in stereo_nbrs:
@@ -327,7 +328,12 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
             continue
         points = dict(flat)
         points[nbr] = (0.0, 0.0, lift[nbr])
-        readings.add(_tag_from_points(mol, center, points))
+        tag = _tag_from_points(mol, center, points)
+        # Two neighbours drawn almost on top of each other leave too little
+        # volume for a tag; such a reading decides nothing, and must not be
+        # taken as a wish to clear the center.
+        if tag != Chem.ChiralType.CHI_UNSPECIFIED:
+            readings.add(tag)
     return readings.pop() if len(readings) == 1 else None
 
 
