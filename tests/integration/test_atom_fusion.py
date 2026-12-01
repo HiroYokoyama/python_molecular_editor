@@ -168,3 +168,30 @@ def test_fuse_action_with_three_selected_atoms_does_nothing(window):
     window.init_manager.fuse_atoms_action.trigger()
 
     assert len(scene.data.atoms) == 3
+
+
+def test_fuse_transfers_bonds_where_removed_atom_is_second(window):
+    """Bond transfer also works when the removed atom is a bond's atom2."""
+    scene = window.init_manager.scene
+    tail = _atom(scene, "C", 100.0, 100.0)
+    duplicate = _atom(scene, "C", 106.0, 100.0)
+    oxygen = _atom(scene, "O", 180.0, 100.0)
+    scene.create_bond(tail, duplicate, bond_order=1)
+
+    assert scene.fuse_atoms(duplicate, oxygen) is True
+
+    assert duplicate.atom_id not in scene.data.atoms
+    assert _bonded_ids(scene, oxygen.atom_id) == {tail.atom_id}
+
+
+def test_fuse_unknown_symbol_counts_as_atomic_number_zero(window):
+    """An atom whose symbol is not an element loses to any real element."""
+    scene = window.init_manager.scene
+    carbon = _atom(scene, "C", 100.0, 100.0)
+    dummy = _atom(scene, "C", 106.0, 100.0)
+    dummy.symbol = "Xx"
+
+    assert scene.fuse_atoms(dummy, carbon) is True
+
+    assert dummy.atom_id not in scene.data.atoms
+    assert carbon.atom_id in scene.data.atoms

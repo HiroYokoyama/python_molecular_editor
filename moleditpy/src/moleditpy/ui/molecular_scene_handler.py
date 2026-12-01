@@ -1825,7 +1825,7 @@ class SceneQueryMixin:
 
         def atomic_number(item: Any) -> int:
             if item.symbol in VALID_ELEMENT_SYMBOLS:
-                return Chem.GetPeriodicTable().GetAtomicNumber(item.symbol)
+                return int(Chem.GetPeriodicTable().GetAtomicNumber(item.symbol))
             return 0
 
         z_first, z_second = atomic_number(first), atomic_number(second)
