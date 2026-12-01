@@ -90,6 +90,8 @@ class PluginManager:
         self.disabled_plugins: set[str] = self._read_disabled_plugins()
         self.plugins: List[Dict[str, Any]] = []  # List of dicts
         self.main_window: Any = main_window
+        # Destination of the most recent successful install_plugin call.
+        self.last_installed_path: Optional[str] = None
 
         # Registries for actions
         self.menu_actions: List[Dict[str, Any]] = []
@@ -199,8 +201,11 @@ class PluginManager:
             raise ValueError(f"Plugin path escapes install directory: {name!r}")
         return destination
 
-    def _install_zip(self, file_path: str, filename: str) -> str:
-        """Validate every archive member before removing or writing plugin files."""
+    def _install_zip(self, file_path: str, filename: str) -> Tuple[str, str]:
+        """Validate every archive member before removing or writing plugin files.
+
+        Returns the install message and the destination folder.
+        """
         with zipfile.ZipFile(file_path, "r") as archive:
             members = []
             for member in archive.infolist():
@@ -247,7 +252,7 @@ class PluginManager:
                     with archive.open(member) as source, open(target, "wb") as output:
                         shutil.copyfileobj(source, output)
             kind = "ZIP" if nested else "Flat ZIP"
-            return f"Installed package {folder} (from {kind})"
+            return f"Installed package {folder} (from {kind})", destination
 
     def install_plugin(
         self, file_path: str, reload_plugins: bool = True
@@ -259,10 +264,12 @@ class PluginManager:
         once later (the Plugin Manager dialog reloads on close).
         """
         self.ensure_plugin_dir()
+        self.last_installed_path = None
         try:
             # Handle trailing slash and normalize path
             file_path = os.path.normpath(file_path)
             filename = os.path.basename(file_path)
+            dest_path: Optional[str] = None
 
             if os.path.isdir(file_path):
                 # Copy entire directory
@@ -295,7 +302,7 @@ class PluginManager:
                 )
                 msg = f"Installed package {filename}"
             elif filename.lower().endswith(".zip"):
-                msg = self._install_zip(file_path, filename)
+                msg, dest_path = self._install_zip(file_path, filename)
             else:
                 # Standard file copy
                 dest_path = self._safe_install_path(self.plugin_dir, filename)
@@ -304,6 +311,7 @@ class PluginManager:
                         shutil.rmtree(dest_path)
                 shutil.copy2(file_path, dest_path)
                 msg = f"Installed {filename}"
+            self.last_installed_path = dest_path
 
             # Reload plugins after install and rebuild UI immediately
             if reload_plugins and self.main_window:

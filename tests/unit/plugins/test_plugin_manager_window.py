@@ -651,6 +651,86 @@ def test_drop_install_flags_a_reload_on_close(mock_plugin_manager, qtbot):
     )
 
 
+def test_drop_install_lists_a_pending_row_until_close(mock_plugin_manager, qtbot):
+    """A drop-installed plugin is listed as Pending in the same session.
+
+    Discovery stays deferred to close; the row is built from the safe
+    metadata parse, so no plugin code runs before the reload.
+    """
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.last_installed_path = "/fake/plugins/file.py"
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Dropped",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    rows_before = window.table.rowCount()
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/file.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.isfile", return_value=True),
+        patch("os.path.isdir", return_value=False),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.dropEvent(event)
+
+    assert window.table.rowCount() == rows_before + 1
+    pending_row = rows_before
+    assert window.table.item(pending_row, 1).text() == "Pending"
+    assert window.table.item(pending_row, 2).text() == "Dropped"
+    assert window._plugin_for_row(pending_row)["filepath"] == "/fake/plugins/file.py"
+    mock_plugin_manager.discover_plugins.assert_not_called()
+
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with()
+    assert window._pending_plugins == []
+
+
+def test_remove_a_pending_install_deletes_its_file(mock_plugin_manager, qtbot):
+    """A pending row can be removed in the session that installed it."""
+    mock_plugin_manager.main_window = None
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window._pending_plugins = [
+        {
+            "name": "Dropped",
+            "version": "1.0",
+            "author": "me",
+            "description": "desc",
+            "filepath": "/fake/plugins/file.py",
+            "status": "Pending",
+            "disabled": False,
+        }
+    ]
+    window.refresh_plugin_list()
+    row = window.table.rowCount() - 1
+    window.table.selectRow(row)
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.exists", return_value=True),
+        patch("os.remove") as remove,
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.on_remove_plugin()
+
+    remove.assert_called_once_with("/fake/plugins/file.py")
+    assert window._pending_plugins == []
+    assert window.table.rowCount() == row
+
+
 def test_saving_skips_rows_the_plugin_list_no_longer_backs(mock_plugin_manager, qtbot):
     """A table row with no plugin behind it must not break the save."""
     mock_plugin_manager.main_window = None

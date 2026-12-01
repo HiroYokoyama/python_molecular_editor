@@ -49,6 +49,9 @@ class PluginManagerWindow(QDialog):
         # Set when a plugin is installed, removed or toggled in this
         # dialog; the reload itself runs once, on close.
         self._needs_plugin_reload = False
+        # Plugins installed in this dialog but not yet discovered: they
+        # are listed as pending rows and load only when the reload runs.
+        self._pending_plugins: list[dict[str, Any]] = []
         self.setWindowTitle("Plugin Manager")
         self.resize(850, 520)
         self.setAcceptDrops(True)  # Enable drag & drop for the whole window
@@ -200,7 +203,14 @@ class PluginManagerWindow(QDialog):
         """
         pending_states = self._current_checkbox_states()
         self.table.setRowCount(0)
-        plugins = self.plugin_manager.plugins
+        # Pending installs stop being pending once discovery lists them.
+        discovered = {str(p.get("filepath", "")) for p in self.plugin_manager.plugins}
+        self._pending_plugins = [
+            p
+            for p in self._pending_plugins
+            if str(p.get("filepath", "")) not in discovered
+        ]
+        plugins = list(self.plugin_manager.plugins) + self._pending_plugins
 
         self.table.setRowCount(len(plugins))
         for row, p in enumerate(plugins):
@@ -223,7 +233,7 @@ class PluginManagerWindow(QDialog):
                 status_item.setForeground(Qt.GlobalColor.red)
             elif status == "Loaded":
                 status_item.setForeground(Qt.GlobalColor.darkGreen)
-            elif status in ("No Entry Point", "Disabled"):
+            elif status in ("No Entry Point", "Disabled", "Pending"):
                 status_item.setForeground(Qt.GlobalColor.gray)
             self.table.setItem(row, 1, status_item)
 
@@ -354,6 +364,8 @@ class PluginManagerWindow(QDialog):
             self.plugin_manager.rebuild_plugin_menus()
         else:
             self.plugin_manager.discover_plugins()
+        # Discovery has run; pending installs are now regular entries.
+        self._pending_plugins = []
 
     def done(self, result: int) -> None:
         """Apply plugin preferences for every way the dialog can close.
@@ -373,6 +385,7 @@ class PluginManagerWindow(QDialog):
         """Reload all plugins from disk, rebuild main-window UI, and refresh the table."""
         self._save_checkbox_preferences()
         self._needs_plugin_reload = False
+        self._pending_plugins = []
         if self.plugin_manager.main_window:
             self.plugin_manager.discover_plugins(self.plugin_manager.main_window)
             self.plugin_manager.rebuild_plugin_menus()
@@ -388,12 +401,12 @@ class PluginManagerWindow(QDialog):
         """Retrieve the plugin dict a table row was built from.
 
         Row index is the plugin index; filtering hides rows, never reorders.
+        Pending installs follow the discovered plugins.
         """
-        if row < 0 or row >= min(
-            self.table.rowCount(), len(self.plugin_manager.plugins)
-        ):
+        entries = list(self.plugin_manager.plugins) + self._pending_plugins
+        if row < 0 or row >= min(self.table.rowCount(), len(entries)):
             return None
-        return cast(dict[str, Any], self.plugin_manager.plugins[row])
+        return cast(dict[str, Any], entries[row])
 
     def on_remove_plugin(self) -> None:
         """Delete the selected plugin file or folder and reload."""
@@ -439,6 +452,11 @@ class PluginManagerWindow(QDialog):
                             for p in self.plugin_manager.plugins
                             if p.get("filepath") != filepath
                         ]
+                        self._pending_plugins = [
+                            p
+                            for p in self._pending_plugins
+                            if p.get("filepath") != filepath
+                        ]
                         self._needs_plugin_reload = True
                         self.refresh_plugin_list()
                         QMessageBox.information(
@@ -473,6 +491,47 @@ class PluginManagerWindow(QDialog):
                 f"Description:\n{plugin.get('description', 'No description available.')}"
             )
             QMessageBox.information(self, "Plugin Details", msg)
+
+    def _note_pending_install(
+        self, dest_path: str, fallback_info: dict[str, Any]
+    ) -> None:
+        """List a just-installed plugin as a pending row until the reload.
+
+        The entry mirrors a discovered plugin's dict, but nothing is
+        loaded: the metadata comes from the manager's safe parser, and
+        the status stays "Pending" until discovery runs on close.
+        """
+        filepath = dest_path
+        info = fallback_info
+        if os.path.isfile(dest_path):
+            info = self.plugin_manager.get_plugin_info_safe(dest_path)
+        elif os.path.isdir(dest_path):
+            init_path = os.path.join(dest_path, "__init__.py")
+            if os.path.exists(init_path):
+                info = self.plugin_manager.get_plugin_info_safe(
+                    init_path, fallback_name=os.path.basename(dest_path)
+                )
+                filepath = init_path
+            else:
+                py_files = sorted(
+                    name for name in os.listdir(dest_path) if name.endswith(".py")
+                )
+                if len(py_files) == 1:
+                    filepath = os.path.join(dest_path, py_files[0])
+                    info = self.plugin_manager.get_plugin_info_safe(filepath)
+        entry = {
+            "name": info.get("name", "Unknown"),
+            "version": info.get("version", ""),
+            "author": info.get("author", ""),
+            "description": info.get("description", ""),
+            "filepath": filepath,
+            "status": "Pending",
+            "disabled": False,
+        }
+        self._pending_plugins = [
+            p for p in self._pending_plugins if p.get("filepath") != filepath
+        ]
+        self._pending_plugins.append(entry)
 
     # --- Drag & Drop Support ---
     def dragEnterEvent(self, event: Optional[QDragEnterEvent]) -> None:
@@ -568,6 +627,9 @@ class PluginManagerWindow(QDialog):
                     )
                     if success:
                         files_installed.append(msg)
+                        dest = getattr(self.plugin_manager, "last_installed_path", None)
+                        if isinstance(dest, str) and dest:
+                            self._note_pending_install(dest, info)
                     else:
                         errors.append(msg)
 
