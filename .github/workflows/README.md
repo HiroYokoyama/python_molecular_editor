@@ -2,7 +2,7 @@
 
 The YAML files are the source of truth for triggers, matrices, and publishing.
 All desktop platforms use the single `moleditpy/` package. Python 3.9–3.14 is
-supported, with PySide6-Essentials (Qt 6.9 on Python 3.9; Qt 6.10–6.11 otherwise).
+supported, with PySide6-Essentials (Qt 6.9 on Python 3.9; Qt 6.10–6.12, excluding 6.12.0, otherwise).
 Open Babel and PyQt6 are excluded from the core and frozen bundles.
 
 | Workflow | Purpose |
