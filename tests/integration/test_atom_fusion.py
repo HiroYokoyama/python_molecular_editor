@@ -1,5 +1,6 @@
 """Edit > Fuse Atoms (Ctrl+F): the two selected atoms become one."""
 
+import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QKeySequence
 
@@ -182,6 +183,40 @@ def test_fuse_transfers_bonds_where_removed_atom_is_second(window):
 
     assert duplicate.atom_id not in scene.data.atoms
     assert _bonded_ids(scene, oxygen.atom_id) == {tail.atom_id}
+
+
+@pytest.mark.parametrize("stereo", [1, 2], ids=["wedge", "hash"])
+@pytest.mark.parametrize("removed_first", [True, False])
+def test_fuse_transfers_stereo_in_both_endpoint_orientations(
+    window, stereo, removed_first
+):
+    """A transferred stereo bond keeps its stereo and its direction.
+
+    The removed atom is placed at each endpoint of the bond in turn:
+    wedge/hash direction is defined by the endpoint order, so both
+    the data model and the BondItem must preserve it.
+    """
+    scene = window.init_manager.scene
+    survivor = _atom(scene, "O", 100.0, 100.0)
+    removed = _atom(scene, "C", 106.0, 100.0)
+    tail = _atom(scene, "C", 180.0, 100.0)
+    if removed_first:
+        scene.create_bond(removed, tail, bond_order=1, bond_stereo=stereo)
+        expected_key = (survivor.atom_id, tail.atom_id)
+    else:
+        scene.create_bond(tail, removed, bond_order=1, bond_stereo=stereo)
+        expected_key = (tail.atom_id, survivor.atom_id)
+
+    assert scene.fuse_atoms(removed, survivor) is True
+
+    assert list(scene.data.bonds) == [expected_key]
+    bond = scene.data.bonds[expected_key]
+    assert bond["order"] == 1
+    assert bond["stereo"] == stereo
+
+    bond_item = scene.bond_items[expected_key]
+    assert (bond_item.atom1.atom_id, bond_item.atom2.atom_id) == expected_key
+    assert bond_item.stereo == stereo
 
 
 def test_fuse_unknown_symbol_counts_as_atomic_number_zero(window):

@@ -165,15 +165,49 @@ class PluginManagerWindow(QDialog):
         """Record that plugin state changed; the reload runs on close."""
         self._needs_plugin_reload = True
 
+    def _current_checkbox_states(self) -> dict[str, bool]:
+        """Checkbox choices currently shown, keyed by plugin filepath.
+
+        The filepath is read back from the row itself, so this stays
+        correct even when the plugin list changed under the table
+        (a removal filters the list before the table is rebuilt).
+        """
+        states: dict[str, bool] = {}
+        if self.table is None:
+            return states
+        for row in range(self.table.rowCount()):
+            checkbox = self._status_checkbox(row)
+            if checkbox is None:
+                continue
+            filepath = None
+            location_item = self.table.item(row, 5)
+            if location_item is not None:
+                filepath = location_item.data(Qt.ItemDataRole.UserRole)
+            if not filepath:
+                plugin = self._plugin_for_row(row)
+                if plugin is not None:
+                    filepath = plugin.get("filepath")
+            if filepath:
+                states[str(filepath)] = checkbox.isChecked()
+        return states
+
     def refresh_plugin_list(self) -> None:
-        """Repopulate the plugin table from the current plugin registry."""
+        """Repopulate the plugin table from the current plugin registry.
+
+        Pending checkbox choices survive the rebuild: a choice the
+        user has not applied yet (it is saved on close) must not be
+        reset to the registry state by, say, removing another plugin.
+        """
+        pending_states = self._current_checkbox_states()
         self.table.setRowCount(0)
         plugins = self.plugin_manager.plugins
 
         self.table.setRowCount(len(plugins))
         for row, p in enumerate(plugins):
             # Column 0: Enabled Checkbox (Clean native check, centered)
-            is_enabled = not p.get("disabled", False)
+            is_enabled = pending_states.get(
+                str(p.get("filepath", "")), not p.get("disabled", False)
+            )
             self.table.setCellWidget(
                 row, 0, self._create_checkbox_container(is_enabled)
             )
@@ -210,7 +244,10 @@ class PluginManagerWindow(QDialog):
                     )
                 except (AttributeError, RuntimeError, ValueError, TypeError):
                     rel_path = os.path.basename(full_path)
-            self.table.setItem(row, 5, QTableWidgetItem(str(rel_path)))
+            location_item = QTableWidgetItem(str(rel_path))
+            if full_path:
+                location_item.setData(Qt.ItemDataRole.UserRole, str(full_path))
+            self.table.setItem(row, 5, location_item)
 
             # Column 6: Description
             self.table.setItem(row, 6, QTableWidgetItem(str(p.get("description", ""))))
@@ -524,7 +561,11 @@ class PluginManagerWindow(QDialog):
                 )
 
                 if reply == QMessageBox.StandardButton.Yes:
-                    success, msg = self.plugin_manager.install_plugin(file_path)
+                    # Defer discovery to the reload on close; installing
+                    # here would initialize every plugin twice.
+                    success, msg = self.plugin_manager.install_plugin(
+                        file_path, reload_plugins=False
+                    )
                     if success:
                         files_installed.append(msg)
                     else:

@@ -249,8 +249,15 @@ class PluginManager:
             kind = "ZIP" if nested else "Flat ZIP"
             return f"Installed package {folder} (from {kind})"
 
-    def install_plugin(self, file_path: str) -> Tuple[bool, str]:
-        """Copies a plugin file to the plugin directory. Supports .py and .zip."""
+    def install_plugin(
+        self, file_path: str, reload_plugins: bool = True
+    ) -> Tuple[bool, str]:
+        """Copies a plugin file to the plugin directory. Supports .py and .zip.
+
+        With ``reload_plugins=False`` the copy is made without running
+        discovery or rebuilding the menus, for callers that reload
+        once later (the Plugin Manager dialog reloads on close).
+        """
         self.ensure_plugin_dir()
         try:
             # Handle trailing slash and normalize path
@@ -299,7 +306,7 @@ class PluginManager:
                 msg = f"Installed {filename}"
 
             # Reload plugins after install and rebuild UI immediately
-            if self.main_window:
+            if reload_plugins and self.main_window:
                 self.discover_plugins(self.main_window)
                 self.rebuild_plugin_menus()
             return True, msg

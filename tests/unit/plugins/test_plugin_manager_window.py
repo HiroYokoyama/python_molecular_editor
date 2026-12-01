@@ -343,7 +343,9 @@ def test_drop_event_valid_files(
 
     window.dropEvent(event)
 
-    mock_plugin_manager.install_plugin.assert_called_once_with("/some/file.py")
+    mock_plugin_manager.install_plugin.assert_called_once_with(
+        "/some/file.py", reload_plugins=False
+    )
     mock_info.assert_called_once()
     assert "Installed fine" in mock_info.call_args[0][2]
 
@@ -400,7 +402,9 @@ def test_drop_event_init_py_package(
 
     window.dropEvent(event)
 
-    mock_plugin_manager.install_plugin.assert_called_once_with("/some/folder")
+    mock_plugin_manager.install_plugin.assert_called_once_with(
+        "/some/folder", reload_plugins=False
+    )
     assert "Error inst" in mock_info.call_args[0][2]
 
 
@@ -427,7 +431,9 @@ def test_drop_event_zip_file(
     event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
 
     window.dropEvent(event)
-    mock_plugin_manager.install_plugin.assert_called_with("/some/file.zip")
+    mock_plugin_manager.install_plugin.assert_called_with(
+        "/some/file.zip", reload_plugins=False
+    )
 
 
 @patch("os.path.isdir")
@@ -453,7 +459,9 @@ def test_drop_event_pure_folder(
     event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
 
     window.dropEvent(event)
-    mock_plugin_manager.install_plugin.assert_called_with("/some/plugin_folder")
+    mock_plugin_manager.install_plugin.assert_called_with(
+        "/some/plugin_folder", reload_plugins=False
+    )
 
 
 def test_close_persists_disabled_paths_and_reloads_once(mock_plugin_manager, qtbot):
@@ -555,6 +563,40 @@ def test_remove_defers_the_reload_to_close(
     mock_plugin_manager.discover_plugins.assert_called_once_with(
         mock_plugin_manager.main_window
     )
+
+
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.question")
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.information")
+@patch("os.path.exists", return_value=True)
+@patch("os.remove")
+def test_remove_preserves_pending_checkbox_choices(
+    mock_remove, mock_exists, mock_info, mock_question, mock_plugin_manager, qtbot
+):
+    """Removing one plugin must not re-enable another the user unchecked.
+
+    The table is rebuilt from the registry on removal; without carrying
+    the pending choices over, an unchecked plugin became checked again
+    and closing the dialog saved it as enabled.
+    """
+    mock_question.return_value = QMessageBox.StandardButton.Yes
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.plugin_path_key.side_effect = lambda filepath: filepath.rsplit(
+        "/", 1
+    )[-1]
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window._status_checkbox(1).setChecked(False)
+    window.table.selectRow(0)
+    window.on_remove_plugin()
+
+    assert window.table.rowCount() == 2
+    # Plugin 2 is now the first row, and it is still unchecked.
+    assert window.table.item(0, 2).text() == "Test Plugin 2"
+    assert not window._status_checkbox(0).isChecked()
+
+    window.done(0)
+    mock_plugin_manager.save_disabled_plugins.assert_called_once_with({"plugin2.py"})
 
 
 def test_reload_button_applies_changes_so_close_does_not_repeat_them(

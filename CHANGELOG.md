@@ -10,7 +10,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
-- **Ctrl+F** in the 2D editor fuses the two selected atoms into one. The atom with the larger atomic number survives — a carbon is removed in favour of a heteroatom, a hydrogen in favour of anything heavier — with the atom drawn first winning ties, and the removed atom’s bonds are re-attached to the survivor, so fusing joins two fragments instead of leaving a duplicate atom behind.
+- **Ctrl+F** in the 2D editor fuses the two selected atoms into one. The atom with the larger atomic number survives — a carbon is removed in favour of a heteroatom heavier than carbon, a hydrogen in favour of anything heavier — with the atom drawn first winning ties, and the removed atom’s bonds are re-attached to the survivor, so fusing joins two fragments instead of leaving a duplicate atom behind.
 
 ### Changed
 

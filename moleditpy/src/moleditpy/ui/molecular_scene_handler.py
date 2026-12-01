@@ -1807,7 +1807,8 @@ class SceneQueryMixin:
 
         The pair becomes a single atom: the atom with the larger
         atomic number survives — a carbon is removed in favour of a
-        heteroatom, a hydrogen in favour of anything heavier — and
+        heteroatom heavier than carbon, a hydrogen in favour of
+        anything heavier — and
         for equal atomic numbers the atom drawn first survives. The
         removed atom's bonds are re-attached to the survivor, keeping
         their order, stereo and direction; a bond that would duplicate
