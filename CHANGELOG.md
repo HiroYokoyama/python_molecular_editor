@@ -16,6 +16,8 @@ All notable changes to this project are recorded here. The format follows
 
 - The Plugin Manager now applies installs, removals and enable/disable changes when the dialog closes, like the Plugin Installer: the reload runs once on close, and only when something actually changed. Closing an unchanged dialog no longer re-runs every plugin’s `initialize()`, and a removed plugin stays loaded until the dialog closes. The **Reload Plugins** button still reloads immediately.
 
+- RDKit is pinned below 2026.9.3. That release's reworked chiral-volume handling makes its conformer generator reject some stereochemically complex molecules it previously embedded with chirality enforced (tetrodotoxin is one example), which would leave drawn molecules unconvertible to 3D.
+
 ## [5.3.2] - 2026-11-22
 
 ### Added
