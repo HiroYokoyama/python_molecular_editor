@@ -157,6 +157,10 @@ _WEDGE_Z = {Chem.BondDir.BEGINWEDGE: 1.0, Chem.BondDir.BEGINDASH: -1.0}
 # still count as a T-shape rather than a fan the wedge sits inside.
 _T_SHAPE_TOLERANCE_DEG = 5.0
 
+# Two arms within this of a straight line are drawn straight on purpose (the
+# editor's angle snapping); past it, the side the line bends to is meant.
+_STRAIGHT_LINE_DEG = 0.5
+
 
 def _tag_from_points(
     mol: Chem.Mol,
@@ -192,26 +196,43 @@ def _largest_gap_deg(directions: List[Tuple[float, float]]) -> float:
     return max(gaps)
 
 
-def _line_through_center_not_bisected(
-    directions: Dict[int, Tuple[float, float]],
-) -> bool:
-    """Whether two arms form a straight line the third arm does not bisect.
+def _signed_volume(
+    points: List[Tuple[float, float, float]], apex: Tuple[float, float, float]
+) -> float:
+    """Signed volume of the tetrahedron *points* make with *apex*."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (
+        tuple(p[k] - apex[k] for k in range(3)) for p in points
+    )
+    return (
+        ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    )
 
-    With two bonds drawn as one straight line through the center, the
-    out-of-plane reading is decided only when the remaining arm is
-    perpendicular to the line (the T-shape); at any other angle which side
-    of the line the lifted neighbor reads on is not determined.
+
+_INVERTED_TAG = {
+    Chem.ChiralType.CHI_TETRAHEDRAL_CW: Chem.ChiralType.CHI_TETRAHEDRAL_CCW,
+    Chem.ChiralType.CHI_TETRAHEDRAL_CCW: Chem.ChiralType.CHI_TETRAHEDRAL_CW,
+}
+
+
+def _line_through_center(
+    directions: Dict[int, Tuple[float, float]],
+) -> Optional[Tuple[float, bool]]:
+    """How far two arms are from a straight line through the center.
+
+    Returns None when no two arms lie within the T-shape tolerance of a
+    straight line; otherwise the deviation from 180 degrees and whether the
+    third arm is perpendicular to the line (the T-shape). Perpendicular means
+    perpendicular to both arms; checking one only would make the answer
+    depend on the neighbour order when the line is slightly bent.
     """
     arms = [math.degrees(math.atan2(dy, dx)) % 360.0 for dx, dy in directions.values()]
     for i in range(3):
         for j in range(i + 1, 3):
-            if abs(abs(arms[i] - arms[j]) - 180.0) > _T_SHAPE_TOLERANCE_DEG:
+            deviation = abs(abs(arms[i] - arms[j]) - 180.0)
+            if deviation > _T_SHAPE_TOLERANCE_DEG:
                 continue
             third = arms[3 - i - j]
-            # Perpendicular to the line means perpendicular to both of its
-            # arms; checking one arm only would make the answer depend on
-            # the neighbour order when the line is slightly bent.
-            return not all(
+            perpendicular = all(
                 min(
                     abs((third - arm) % 360.0 - 90.0),
                     abs((third - arm) % 360.0 - 270.0),
@@ -219,7 +240,8 @@ def _line_through_center_not_bisected(
                 <= _T_SHAPE_TOLERANCE_DEG
                 for arm in (arms[i], arms[j])
             )
-    return False
+            return deviation, perpendicular
+    return None
 
 
 def _inside_flat_fan(directions: Dict[int, Tuple[float, float]], nbr: int) -> bool:
@@ -317,9 +339,32 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
             return None
         if _largest_gap_deg(list(directions.values())) > 180.0 + _T_SHAPE_TOLERANCE_DEG:
             return None
-        if _line_through_center_not_bisected(directions):
+        line = _line_through_center(directions)
+        if line is not None and not line[1] and line[0] <= _STRAIGHT_LINE_DEG:
+            # Straight, but the third arm does not bisect it: which side of
+            # the line the lifted neighbor reads on is not determined.
             return None
-        tag = _tag_from_points(mol, center, flat, (0.0, 0.0, -math.copysign(1.0, net)))
+        virtual = (0.0, 0.0, -math.copysign(1.0, net))
+        tag = _tag_from_points(mol, center, flat, virtual)
+        if line is not None and line[0] > _STRAIGHT_LINE_DEG:
+            # A nearly straight line reads by the side it bends to, as in a
+            # real tetrahedron: the stereo bonds leave the plane and the
+            # implicit H points away from all three bonds. Depictions
+            # (RDKit's among them) bend the line on purpose to say which.
+            # The tetrahedron is too flat for RDKit to tag, so only the sign
+            # of its volume is compared with the flat reading's.
+            lifted = [(dx, dy, lift[nbr]) for nbr, (dx, dy) in directions.items()]
+            away: Tuple[float, float, float] = (
+                -sum(p[0] for p in lifted),
+                -sum(p[1] for p in lifted),
+                -sum(p[2] for p in lifted),
+            )
+            bent = _signed_volume(lifted, away)
+            if abs(bent) < 1e-9:
+                return None
+            flat_points = [(dx, dy, 0.0) for dx, dy in directions.values()]
+            if (bent > 0) != (_signed_volume(flat_points, virtual) > 0):
+                tag = _INVERTED_TAG.get(tag, tag)
         return None if tag == Chem.ChiralType.CHI_UNSPECIFIED else tag
 
     readings = set()

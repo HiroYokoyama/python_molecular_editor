@@ -11,6 +11,7 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 
 - Converting a drawing to 3D could drop a stereocenter that its wedge clearly specified, when two of the center's other bonds were drawn almost on top of each other (e.g. the peroxide bridge of artemisinin in a crowded layout). The near-flat reading was taken as a request to clear the center; it now leaves the drawn wedge as it is.
+- A stereocenter whose two plain bonds were drawn almost, but not exactly, in a straight line could be read inverted or dropped, depending on the installed RDKit version (e.g. tetrodotoxin and quinine laid out by RDKit 2025.9 and 2026.9). Such a center now reads by the side the line bends to, as RDKit draws and reads it; a line drawn exactly straight, as angle snapping draws it, still reads like the usual 120-degree layout.
 
 ## [5.3.3] - 2026-12-01
 
