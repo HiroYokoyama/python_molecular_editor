@@ -46,6 +46,9 @@ class PluginManagerWindow(QDialog):
         self.search_input: Any = None
         self.plugin_manager = plugin_manager
         self._preferences_applied = False
+        # Set when a plugin is installed, removed or toggled in this
+        # dialog; the reload itself runs once, on close.
+        self._needs_plugin_reload = False
         self.setWindowTitle("Plugin Manager")
         self.resize(850, 520)
         self.setAcceptDrops(True)  # Enable drag & drop for the whole window
@@ -154,8 +157,13 @@ class PluginManagerWindow(QDialog):
         checkbox = QCheckBox()
         checkbox.setChecked(checked)
         checkbox.setToolTip(tooltip)
+        checkbox.toggled.connect(self._note_plugin_change)
         box_layout.addWidget(checkbox)
         return container
+
+    def _note_plugin_change(self) -> None:
+        """Record that plugin state changed; the reload runs on close."""
+        self._needs_plugin_reload = True
 
     def refresh_plugin_list(self) -> None:
         """Repopulate the plugin table from the current plugin registry."""
@@ -291,12 +299,19 @@ class PluginManagerWindow(QDialog):
         return disabled_paths
 
     def _apply_plugin_preferences(self) -> None:
-        """Persist checkbox choices and reload plugins."""
+        """Persist checkbox choices; reload plugins if anything changed.
+
+        Like the Plugin Installer, changes made in this dialog take
+        effect on close — and only then: closing an unchanged dialog
+        does not re-run every plugin's initialize().
+        """
         if self._preferences_applied:
             return
         self._preferences_applied = True
 
         self._save_checkbox_preferences()
+        if not self._needs_plugin_reload:
+            return
         if self.plugin_manager.main_window:
             self.plugin_manager.discover_plugins(self.plugin_manager.main_window)
             self.plugin_manager.rebuild_plugin_menus()
@@ -320,6 +335,7 @@ class PluginManagerWindow(QDialog):
     def on_reload(self, silent: bool = False) -> None:
         """Reload all plugins from disk, rebuild main-window UI, and refresh the table."""
         self._save_checkbox_preferences()
+        self._needs_plugin_reload = False
         if self.plugin_manager.main_window:
             self.plugin_manager.discover_plugins(self.plugin_manager.main_window)
             self.plugin_manager.rebuild_plugin_menus()
@@ -379,7 +395,15 @@ class PluginManagerWindow(QDialog):
                         else:
                             os.remove(target_path)
 
-                        self.on_reload(silent=True)  # Reload list and plugins
+                        # The plugin stays loaded until the dialog
+                        # closes; drop its row and flag the reload.
+                        self.plugin_manager.plugins = [
+                            p
+                            for p in self.plugin_manager.plugins
+                            if p.get("filepath") != filepath
+                        ]
+                        self._needs_plugin_reload = True
+                        self.refresh_plugin_list()
                         QMessageBox.information(
                             self,
                             "Success",
@@ -507,6 +531,8 @@ class PluginManagerWindow(QDialog):
                         errors.append(msg)
 
         if files_installed or errors:
+            if files_installed:
+                self._needs_plugin_reload = True
             self.refresh_plugin_list()
             summary = ""
             if files_installed:

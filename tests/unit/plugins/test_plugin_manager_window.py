@@ -507,9 +507,106 @@ def test_close_hides_the_dialog_before_rediscovering(mock_plugin_manager, qtbot)
     qtbot.addWidget(window)
     window.show()
 
+    window._status_checkbox(0).setChecked(False)
     window.done(0)
 
     assert visible_during_discovery == [False]
+
+
+def test_close_without_changes_saves_but_does_not_reload(mock_plugin_manager, qtbot):
+    """Closing an unchanged dialog must not re-run plugin discovery.
+
+    Discovery re-runs every plugin's initialize(); the Plugin Installer
+    only pays that on close when something was installed, and this
+    dialog now follows the same rule.
+    """
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window.done(0)
+
+    mock_plugin_manager.save_disabled_plugins.assert_called_once()
+    mock_plugin_manager.discover_plugins.assert_not_called()
+    mock_plugin_manager.rebuild_plugin_menus.assert_not_called()
+
+
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.question")
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.information")
+@patch("os.path.exists", return_value=True)
+@patch("os.remove")
+def test_remove_defers_the_reload_to_close(
+    mock_remove, mock_exists, mock_info, mock_question, mock_plugin_manager, qtbot
+):
+    """A removal deletes the file at once but reloads only on close."""
+    mock_question.return_value = QMessageBox.StandardButton.Yes
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window.table.selectRow(0)
+    window.on_remove_plugin()
+
+    mock_remove.assert_called_once_with("/fake/plugins/plugin1.py")
+    mock_plugin_manager.discover_plugins.assert_not_called()
+    assert window.table.rowCount() == 2
+
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with(
+        mock_plugin_manager.main_window
+    )
+
+
+def test_reload_button_applies_changes_so_close_does_not_repeat_them(
+    mock_plugin_manager, qtbot
+):
+    """After an explicit reload, closing must not discover a second time."""
+    mock_plugin_manager.main_window = None
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window._status_checkbox(0).setChecked(False)
+    window.on_reload(silent=True)
+    window.done(0)
+
+    mock_plugin_manager.discover_plugins.assert_called_once_with()
+
+
+def test_drop_install_flags_a_reload_on_close(mock_plugin_manager, qtbot):
+    """A successful drop-install is applied when the dialog closes."""
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Dropped",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/file.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.isdir", return_value=False),
+        ):
+            window.dropEvent(event)
+
+    assert window._needs_plugin_reload
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with(
+        mock_plugin_manager.main_window
+    )
 
 
 def test_saving_skips_rows_the_plugin_list_no_longer_backs(mock_plugin_manager, qtbot):
