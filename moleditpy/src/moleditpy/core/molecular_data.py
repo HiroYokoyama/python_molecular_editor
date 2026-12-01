@@ -192,8 +192,64 @@ def _largest_gap_deg(directions: List[Tuple[float, float]]) -> float:
     return max(gaps)
 
 
+def _line_through_center_not_bisected(
+    directions: Dict[int, Tuple[float, float]],
+) -> bool:
+    """Whether two arms form a straight line the third arm does not bisect.
+
+    With two bonds drawn as one straight line through the center, the
+    out-of-plane reading is decided only when the remaining arm is
+    perpendicular to the line (the T-shape); at any other angle which side
+    of the line the lifted neighbor reads on is not determined.
+    """
+    arms = [math.degrees(math.atan2(dy, dx)) % 360.0 for dx, dy in directions.values()]
+    for i in range(3):
+        for j in range(i + 1, 3):
+            if abs(abs(arms[i] - arms[j]) - 180.0) > _T_SHAPE_TOLERANCE_DEG:
+                continue
+            third = arms[3 - i - j]
+            # Perpendicular to the line means perpendicular to both of its
+            # arms; checking one arm only would make the answer depend on
+            # the neighbour order when the line is slightly bent.
+            return not all(
+                min(
+                    abs((third - arm) % 360.0 - 90.0),
+                    abs((third - arm) % 360.0 - 270.0),
+                )
+                <= _T_SHAPE_TOLERANCE_DEG
+                for arm in (arms[i], arms[j])
+            )
+    return False
+
+
+def _inside_flat_fan(directions: Dict[int, Tuple[float, float]], nbr: int) -> bool:
+    """Whether *nbr* points into the fan the other neighbors span.
+
+    The fan is the arc covering every other neighbor. When it spans at most
+    a half-plane (plus the T-shape tolerance) and the stereo neighbor points
+    into it, lifting that neighbor out of the plane does not decide the
+    center's configuration.
+    """
+
+    def angle(d: Tuple[float, float]) -> float:
+        return math.degrees(math.atan2(d[1], d[0])) % 360.0
+
+    others = sorted(angle(d) for n, d in directions.items() if n != nbr)
+    gaps = [b - a for a, b in zip(others, others[1:])]
+    gaps.append(360.0 - others[-1] + others[0])
+    widest = max(range(len(gaps)), key=gaps.__getitem__)
+    if 360.0 - gaps[widest] > 180.0 + _T_SHAPE_TOLERANCE_DEG:
+        return False
+    start = others[(widest + 1) % len(others)]
+    end = others[widest]
+    a = angle(directions[nbr])
+    if start <= end:
+        return start <= a <= end
+    return a >= start or a <= end
+
+
 def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
-    """Chiral tag the wedges/hashes starting at *center* specify, or None.
+    """Chiral tag the wedges/hashes at *center* specify, or None.
 
     Reads the drawing the way a chemist does: plain bonds in the paper plane,
     a wedge toward the viewer, a hash away. With three drawn neighbors the
@@ -201,7 +257,8 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
     stereo bond is read in turn as the one out of the plane; the reading
     counts only when they all agree.
 
-    None means the drawing does not decide: no stereo bond starts here, a
+    None means the drawing does not decide: no stereo bond touches the
+    center, a
     wedge and a hash cancel on a three-neighbor center, the wedge sits inside
     a fan of under 180 degrees, or the stereo bonds of a four-neighbor center
     contradict each other (a wedge and a hash on opposite bonds).
@@ -221,11 +278,11 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
         if length < 1e-6:
             return None
         directions[nbr] = (dx / length, dy / length)
-        lift[nbr] = (
-            _WEDGE_Z.get(bond.GetBondDir(), 0.0)
-            if bond.GetBeginAtomIdx() == center
-            else 0.0
-        )
+        z = _WEDGE_Z.get(bond.GetBondDir(), 0.0)
+        # A wedge or hash reads from its narrow end, so on a bond that ends
+        # at the center the lift lands on the center and the neighbor reads
+        # inverted.
+        lift[nbr] = z if bond.GetBeginAtomIdx() == center else -z
     stereo_nbrs = [nbr for nbr, z in lift.items() if z]
     if not stereo_nbrs:
         return None
@@ -237,10 +294,14 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
             return None
         if _largest_gap_deg(list(directions.values())) > 180.0 + _T_SHAPE_TOLERANCE_DEG:
             return None
+        if _line_through_center_not_bisected(directions):
+            return None
         return _tag_from_points(mol, center, flat, (0.0, 0.0, -math.copysign(1.0, net)))
 
     readings = set()
     for nbr in stereo_nbrs:
+        if _inside_flat_fan(directions, nbr):
+            continue
         points = dict(flat)
         points[nbr] = (0.0, 0.0, lift[nbr])
         readings.add(_tag_from_points(mol, center, points))
@@ -331,17 +392,34 @@ def resolve_wedge_chirality(mol: Chem.Mol) -> None:
     if mol.GetNumConformers() == 0:
         return
     centers = sorted(
-        {b.GetBeginAtomIdx() for b in mol.GetBonds() if b.GetBondDir() in _WEDGE_Z}
+        {
+            idx
+            for b in mol.GetBonds()
+            if b.GetBondDir() in _WEDGE_Z
+            for idx in (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+        }
     )
     if not centers:
         return
     try:
         read = _rdkit_tags(mol)
+        # An atom that only ends stereo bonds is their target, not a drawn
+        # center: fix it only when RDKit already reads a definite tag
+        # there, never to invent stereochemistry the drawing does not have.
+        sources = {
+            b.GetBeginAtomIdx() for b in mol.GetBonds() if b.GetBondDir() in _WEDGE_Z
+        }
         fixes: Dict[int, Chem.ChiralType] = {}
         for center in centers:
             wanted = wedge_reading(mol, center)
-            if wanted is not None and wanted != read[center]:
-                fixes[center] = wanted
+            if wanted is None or wanted == read[center]:
+                continue
+            if (
+                center not in sources
+                and read[center] == Chem.ChiralType.CHI_UNSPECIFIED
+            ):
+                continue
+            fixes[center] = wanted
         if not fixes:
             return
 

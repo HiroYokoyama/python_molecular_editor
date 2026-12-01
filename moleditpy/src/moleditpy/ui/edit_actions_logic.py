@@ -721,6 +721,23 @@ class EditActionsManager:
             4000,
         )
 
+    def fuse_selected_atoms(self) -> None:
+        """Fuse the two selected atoms into one as one undoable edit."""
+        if not self.host.ui_manager.is_2d_editable:
+            return
+        scene = self.host.init_manager.scene
+        selected_atoms = [
+            item for item in scene.selectedItems() if isinstance(item, AtomItem)
+        ]
+        if len(selected_atoms) != 2:
+            self.host.statusBar().showMessage(  # type: ignore[union-attr]
+                "Select exactly two atoms to fuse.", 2000
+            )
+            return
+        if scene.fuse_atoms(selected_atoms[0], selected_atoms[1]):
+            scene.clearSelection()
+            self.push_undo_state()
+
     def add_hydrogen_atoms(self) -> None:
         """Compute and add explicit hydrogens in 2D view using RDKit."""
 

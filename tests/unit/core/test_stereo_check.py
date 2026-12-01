@@ -479,6 +479,109 @@ def test_wedge_inside_a_narrow_fan_is_left_to_rdkit():
     assert drawn_chirality(data) == {0: "S"}
 
 
+def _four_arm_center(wedged_angle, flat_angles, stereo=1):
+    """C(C)(F)(Cl)(Br) with the carbon arm wedged; angles in degrees."""
+    import math
+
+    data = MolecularData()
+    center = data.add_atom("C", (0.0, 0.0))
+
+    def arm(symbol, angle):
+        rad = math.radians(angle)
+        return data.add_atom(symbol, (75 * math.cos(rad), -75 * math.sin(rad)))
+
+    wedged = arm("C", wedged_angle)
+    flats = [
+        arm(symbol, angle) for symbol, angle in zip(("F", "Cl", "Br"), flat_angles)
+    ]
+    data.add_bond(center, wedged, 1, stereo)
+    for flat in flats:
+        data.add_bond(center, flat)
+    return data
+
+
+def test_wedge_inside_a_wrapped_four_arm_fan_is_left_to_rdkit():
+    """A wedge pointing into the plain arms' half-plane span decides nothing."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(120, (0, 60, 180))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is None
+
+
+def test_wedge_inside_a_four_arm_fan_is_left_to_rdkit():
+    """The same abstention when the plain arms' fan does not wrap."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(185, (0, 175, 195))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is None
+
+
+def test_wedge_outside_a_four_arm_fan_still_reads():
+    """A wedge in the empty half-plane opposite the plain arms reads normally."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(270, (0, 60, 180))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is not None
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C[C@@H]1CC[C@H]([C@@H](C1)O)C(C)C",
+        "C[C@@H]1CC[C@H]([C@@H](C1)O)C(C)CC",
+    ],
+)
+def test_depiction_wedge_targets_gain_no_wedge(smiles):
+    """Conversion adds no wedge at an atom that is only a wedge's target.
+
+    Menthol's depiction dashes into the isopropyl CH; that atom is not a
+    drawn stereocenter (in the second SMILES it is a stereogenic center
+    the drawing deliberately leaves unspecified), so it must stay bare.
+    """
+    data = _draw(smiles)
+    drawn = {
+        (id1, id2, bond["stereo"])
+        for (id1, id2), bond in data.bonds.items()
+        if bond.get("stereo") in (1, 2)
+    }
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    converted = {
+        (b.GetBeginAtomIdx(), b.GetEndAtomIdx(), _WEDGE[b.GetBondDir()])
+        for b in mol.GetBonds()
+        if b.GetBondDir() in _WEDGE
+    }
+    assert converted == drawn
+
+
+def _bent_line_data(reverse_plains):
+    """A degree-3 center whose plain arms form a line bent 4 degrees off
+    straight (0 and 176 degrees), with the stereo arm at 94 degrees."""
+    data = MolecularData()
+    center = data.add_atom("C", (0.0, 0.0))
+    plains = [(40.0, 0.0), (-39.90, -2.79)]
+    if reverse_plains:
+        plains.reverse()
+    for pos in plains:
+        data.add_bond(center, data.add_atom("C", pos))
+    data.add_bond(center, data.add_atom("C", (-2.79, -39.90)), stereo=1)
+    return data, center
+
+
+@pytest.mark.parametrize("reverse_plains", [False, True])
+def test_wedge_on_a_bent_line_abstains_in_either_bond_order(reverse_plains):
+    """The third arm at 94 degrees is perpendicular to one end of the bent
+    line but 8 degrees off the other, so the reading abstains regardless
+    of the neighbour order."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data, center = _bent_line_data(reverse_plains)
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, center) is None
+
+
 @pytest.mark.parametrize("smiles", [TETRODOTOXIN, "C[C@](F)(Cl)Br", "C[S@](=O)CC"])
 def test_rdkit_wedged_drawings_are_left_unchanged(smiles):
     """Wedges RDKit places itself read the same before and after the fix."""

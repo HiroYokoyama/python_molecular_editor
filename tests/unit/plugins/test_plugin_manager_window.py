@@ -343,7 +343,9 @@ def test_drop_event_valid_files(
 
     window.dropEvent(event)
 
-    mock_plugin_manager.install_plugin.assert_called_once_with("/some/file.py")
+    mock_plugin_manager.install_plugin.assert_called_once_with(
+        "/some/file.py", reload_plugins=False
+    )
     mock_info.assert_called_once()
     assert "Installed fine" in mock_info.call_args[0][2]
 
@@ -400,7 +402,9 @@ def test_drop_event_init_py_package(
 
     window.dropEvent(event)
 
-    mock_plugin_manager.install_plugin.assert_called_once_with("/some/folder")
+    mock_plugin_manager.install_plugin.assert_called_once_with(
+        "/some/folder", reload_plugins=False
+    )
     assert "Error inst" in mock_info.call_args[0][2]
 
 
@@ -427,7 +431,9 @@ def test_drop_event_zip_file(
     event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
 
     window.dropEvent(event)
-    mock_plugin_manager.install_plugin.assert_called_with("/some/file.zip")
+    mock_plugin_manager.install_plugin.assert_called_with(
+        "/some/file.zip", reload_plugins=False
+    )
 
 
 @patch("os.path.isdir")
@@ -453,7 +459,9 @@ def test_drop_event_pure_folder(
     event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
 
     window.dropEvent(event)
-    mock_plugin_manager.install_plugin.assert_called_with("/some/plugin_folder")
+    mock_plugin_manager.install_plugin.assert_called_with(
+        "/some/plugin_folder", reload_plugins=False
+    )
 
 
 def test_close_persists_disabled_paths_and_reloads_once(mock_plugin_manager, qtbot):
@@ -507,9 +515,382 @@ def test_close_hides_the_dialog_before_rediscovering(mock_plugin_manager, qtbot)
     qtbot.addWidget(window)
     window.show()
 
+    window._status_checkbox(0).setChecked(False)
     window.done(0)
 
     assert visible_during_discovery == [False]
+
+
+def test_close_without_changes_saves_but_does_not_reload(mock_plugin_manager, qtbot):
+    """Closing an unchanged dialog must not re-run plugin discovery.
+
+    Discovery re-runs every plugin's initialize(); the Plugin Installer
+    only pays that on close when something was installed, and this
+    dialog now follows the same rule.
+    """
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window.done(0)
+
+    mock_plugin_manager.save_disabled_plugins.assert_called_once()
+    mock_plugin_manager.discover_plugins.assert_not_called()
+    mock_plugin_manager.rebuild_plugin_menus.assert_not_called()
+
+
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.question")
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.information")
+@patch("os.path.exists", return_value=True)
+@patch("os.remove")
+def test_remove_defers_the_reload_to_close(
+    mock_remove, mock_exists, mock_info, mock_question, mock_plugin_manager, qtbot
+):
+    """A removal deletes the file at once but reloads only on close."""
+    mock_question.return_value = QMessageBox.StandardButton.Yes
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window.table.selectRow(0)
+    window.on_remove_plugin()
+
+    mock_remove.assert_called_once_with("/fake/plugins/plugin1.py")
+    mock_plugin_manager.discover_plugins.assert_not_called()
+    assert window.table.rowCount() == 2
+
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with(
+        mock_plugin_manager.main_window
+    )
+
+
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.question")
+@patch("moleditpy.plugins.plugin_manager_window.QMessageBox.information")
+@patch("os.path.exists", return_value=True)
+@patch("os.remove")
+def test_remove_preserves_pending_checkbox_choices(
+    mock_remove, mock_exists, mock_info, mock_question, mock_plugin_manager, qtbot
+):
+    """Removing one plugin must not re-enable another the user unchecked.
+
+    The table is rebuilt from the registry on removal; without carrying
+    the pending choices over, an unchecked plugin became checked again
+    and closing the dialog saved it as enabled.
+    """
+    mock_question.return_value = QMessageBox.StandardButton.Yes
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.plugin_path_key.side_effect = lambda filepath: filepath.rsplit(
+        "/", 1
+    )[-1]
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window._status_checkbox(1).setChecked(False)
+    window.table.selectRow(0)
+    window.on_remove_plugin()
+
+    assert window.table.rowCount() == 2
+    # Plugin 2 is now the first row, and it is still unchecked.
+    assert window.table.item(0, 2).text() == "Test Plugin 2"
+    assert not window._status_checkbox(0).isChecked()
+
+    window.done(0)
+    mock_plugin_manager.save_disabled_plugins.assert_called_once_with({"plugin2.py"})
+
+
+def test_reload_button_applies_changes_so_close_does_not_repeat_them(
+    mock_plugin_manager, qtbot
+):
+    """After an explicit reload, closing must not discover a second time."""
+    mock_plugin_manager.main_window = None
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window._status_checkbox(0).setChecked(False)
+    window.on_reload(silent=True)
+    window.done(0)
+
+    mock_plugin_manager.discover_plugins.assert_called_once_with()
+
+
+def test_drop_install_flags_a_reload_on_close(mock_plugin_manager, qtbot):
+    """A successful drop-install is applied when the dialog closes."""
+    mock_plugin_manager.main_window = MagicMock()
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Dropped",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/file.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        with (
+            patch("os.path.isfile", return_value=True),
+            patch("os.path.isdir", return_value=False),
+        ):
+            window.dropEvent(event)
+
+    assert window._needs_plugin_reload
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with(
+        mock_plugin_manager.main_window
+    )
+
+
+def test_drop_install_lists_a_pending_row_until_close(mock_plugin_manager, qtbot):
+    """A drop-installed plugin is listed as Pending in the same session.
+
+    Discovery stays deferred to close; the row is built from the safe
+    metadata parse, so no plugin code runs before the reload.
+    """
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.last_installed_path = "/fake/plugins/file.py"
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Dropped",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    rows_before = window.table.rowCount()
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/file.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.isfile", return_value=True),
+        patch("os.path.isdir", return_value=False),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.dropEvent(event)
+
+    assert window.table.rowCount() == rows_before + 1
+    pending_row = rows_before
+    assert window.table.item(pending_row, 1).text() == "Pending"
+    assert window.table.item(pending_row, 2).text() == "Dropped"
+    assert window._plugin_for_row(pending_row)["filepath"] == "/fake/plugins/file.py"
+    mock_plugin_manager.discover_plugins.assert_not_called()
+
+
+def test_drop_install_over_a_loaded_plugin_stays_pending(mock_plugin_manager, qtbot):
+    """Reinstalling over a discovered plugin shadows the stale entry.
+
+    The replacement is not loaded until close, so the row must show the
+    new plugin as Pending rather than the old discovery as Loaded.
+    """
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.last_installed_path = "/fake/plugins/plugin1.py"
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Test Plugin 1",
+        "version": "1.1",
+        "author": "Author A",
+        "description": "Desc 1",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    rows_before = window.table.rowCount()
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/plugin1.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.isfile", return_value=True),
+        patch("os.path.isdir", return_value=False),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.dropEvent(event)
+
+    assert window.table.rowCount() == rows_before
+    rows = [
+        row
+        for row in range(window.table.rowCount())
+        if window._plugin_for_row(row)["filepath"] == "/fake/plugins/plugin1.py"
+    ]
+    assert len(rows) == 1
+    assert window.table.item(rows[0], 1).text() == "Pending"
+    assert window._plugin_for_row(rows[0])["version"] == "1.1"
+    mock_plugin_manager.discover_plugins.assert_not_called()
+
+    window.done(0)
+    mock_plugin_manager.discover_plugins.assert_called_once_with()
+    assert window._pending_plugins == []
+
+
+def test_remove_a_pending_install_deletes_its_file(mock_plugin_manager, qtbot):
+    """A pending row can be removed in the session that installed it."""
+    mock_plugin_manager.main_window = None
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window._pending_plugins = [
+        {
+            "name": "Dropped",
+            "version": "1.0",
+            "author": "me",
+            "description": "desc",
+            "filepath": "/fake/plugins/file.py",
+            "status": "Pending",
+            "disabled": False,
+        }
+    ]
+    window.refresh_plugin_list()
+    row = window.table.rowCount() - 1
+    window.table.selectRow(row)
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.exists", return_value=True),
+        patch("os.remove") as remove,
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.on_remove_plugin()
+
+    remove.assert_called_once_with("/fake/plugins/file.py")
+    assert window._pending_plugins == []
+    assert window.table.rowCount() == row
+
+
+def test_checkbox_states_fall_back_to_the_row_plugin(mock_plugin_manager, qtbot):
+    """A row whose location item carries no filepath still reports its choice.
+
+    The filepath is then taken from the plugin behind the row, so a
+    refresh cannot lose the pending choice.
+    """
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window._status_checkbox(1).setChecked(False)
+    window.table.item(1, 5).setData(Qt.ItemDataRole.UserRole, None)
+
+    states = window._current_checkbox_states()
+
+    assert states["/fake/plugins/plugin2.py"] is False
+    assert states["/fake/plugins/plugin1.py"] is True
+
+
+def test_checkbox_states_skip_rows_without_a_checkbox(mock_plugin_manager, qtbot):
+    """Rows with no checkbox (mid-rebuild) and a missing table are tolerated."""
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window.table.setRowCount(window.table.rowCount() + 1)
+
+    states = window._current_checkbox_states()
+
+    assert len(states) == 3
+    window.table = None
+    assert window._current_checkbox_states() == {}
+
+
+def test_pending_install_from_a_package_folder(mock_plugin_manager, qtbot, tmp_path):
+    """A pending row for a folder install points at the package __init__."""
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Pkg",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "pkg_plugin"
+    dest.mkdir()
+    (dest / "__init__.py").write_text("")
+    fallback = {
+        "name": "pkg_plugin",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest / "__init__.py")
+    assert entry["name"] == "Pkg"
+    assert entry["status"] == "Pending"
+    mock_plugin_manager.get_plugin_info_safe.assert_called_once_with(
+        str(dest / "__init__.py"), fallback_name="pkg_plugin"
+    )
+
+
+def test_pending_install_from_a_folder_with_one_python_file(
+    mock_plugin_manager, qtbot, tmp_path
+):
+    """A pending row for an extracted folder points at its single .py file."""
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Solo",
+        "version": "0.1",
+        "author": "me",
+        "description": "desc",
+    }
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "flat_zip"
+    dest.mkdir()
+    (dest / "solo.py").write_text("")
+    (dest / "notes.txt").write_text("")
+    fallback = {
+        "name": "flat_zip",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest / "solo.py")
+    assert entry["name"] == "Solo"
+
+
+def test_pending_install_from_a_folder_without_entry_point(
+    mock_plugin_manager, qtbot, tmp_path
+):
+    """A folder with no single entry file keeps the folder path and fallback info."""
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "multi"
+    dest.mkdir()
+    (dest / "a.py").write_text("")
+    (dest / "b.py").write_text("")
+    fallback = {
+        "name": "multi",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "fb",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest)
+    assert entry["name"] == "multi"
+    assert entry["description"] == "fb"
 
 
 def test_saving_skips_rows_the_plugin_list_no_longer_backs(mock_plugin_manager, qtbot):

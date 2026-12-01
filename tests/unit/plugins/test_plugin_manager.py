@@ -393,6 +393,34 @@ def test_install_and_discover_single_file(tmp_path):
     assert p["status"] == "Loaded"
 
 
+def test_install_plugin_can_defer_the_reload(tmp_path):
+    """reload_plugins=False copies the file without running discovery.
+
+    The Plugin Manager dialog uses this so a drop-install is not
+    initialized once on the drop and again when the dialog closes.
+    """
+    plugin_dir = tmp_path / "plugins"
+    plugin_dir.mkdir()
+    pm = PluginManager(main_window=MagicMock())
+    pm.plugin_dir = str(plugin_dir)
+    pm.discover_plugins = MagicMock()
+    pm.rebuild_plugin_menus = MagicMock()
+
+    source = tmp_path / "deferred_plugin.py"
+    source.write_text("PLUGIN_NAME = 'Deferred'\n")
+
+    success, msg = pm.install_plugin(str(source), reload_plugins=False)
+    assert success, f"Installation failed: {msg}"
+    assert (plugin_dir / "deferred_plugin.py").exists()
+    pm.discover_plugins.assert_not_called()
+    pm.rebuild_plugin_menus.assert_not_called()
+
+    success, msg = pm.install_plugin(str(source))
+    assert success, f"Installation failed: {msg}"
+    pm.discover_plugins.assert_called_once_with(pm.main_window)
+    pm.rebuild_plugin_menus.assert_called_once_with()
+
+
 def test_install_plugin_registers_menu_action(tmp_path):
     """A plugin that calls context.add_menu_action in initialize() should register it."""
     plugin_dir = tmp_path / "plugins"

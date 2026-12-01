@@ -1347,6 +1347,17 @@ class MainInitManager:
         )
         edit_menu.addAction(adjust_charge_action)
 
+        self.fuse_atoms_action = QAction("Fuse Atoms", self.host)
+        self.fuse_atoms_action.setShortcut(QKeySequence("Ctrl+F"))
+        self.fuse_atoms_action.setToolTip(
+            "Fuse the two selected atoms into one; the atom with the larger "
+            "atomic number survives and takes over the removed atom's bonds"
+        )
+        self.fuse_atoms_action.triggered.connect(
+            self.host.edit_actions_manager.fuse_selected_atoms
+        )
+        edit_menu.addAction(self.fuse_atoms_action)
+
         edit_menu.addSeparator()
         rotate_2d_action = QAction("Rotate 2D...", self.host)
         rotate_2d_action.setShortcut(QKeySequence("Ctrl+R"))

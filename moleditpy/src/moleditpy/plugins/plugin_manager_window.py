@@ -13,7 +13,7 @@ DOI: 10.5281/zenodo.17268532
 import logging
 import os
 import shutil
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 
 from PySide6.QtCore import Qt, QUrl
@@ -46,6 +46,12 @@ class PluginManagerWindow(QDialog):
         self.search_input: Any = None
         self.plugin_manager = plugin_manager
         self._preferences_applied = False
+        # Set when a plugin is installed, removed or toggled in this
+        # dialog; the reload itself runs once, on close.
+        self._needs_plugin_reload = False
+        # Plugins installed in this dialog but not yet discovered: they
+        # are listed as pending rows and load only when the reload runs.
+        self._pending_plugins: list[dict[str, Any]] = []
         self.setWindowTitle("Plugin Manager")
         self.resize(850, 520)
         self.setAcceptDrops(True)  # Enable drag & drop for the whole window
@@ -154,18 +160,57 @@ class PluginManagerWindow(QDialog):
         checkbox = QCheckBox()
         checkbox.setChecked(checked)
         checkbox.setToolTip(tooltip)
+        checkbox.toggled.connect(self._note_plugin_change)
         box_layout.addWidget(checkbox)
         return container
 
+    def _note_plugin_change(self) -> None:
+        """Record that plugin state changed; the reload runs on close."""
+        self._needs_plugin_reload = True
+
+    def _current_checkbox_states(self) -> dict[str, bool]:
+        """Checkbox choices currently shown, keyed by plugin filepath.
+
+        The filepath is read back from the row itself, so this stays
+        correct even when the plugin list changed under the table
+        (a removal filters the list before the table is rebuilt).
+        """
+        states: dict[str, bool] = {}
+        if self.table is None:
+            return states
+        for row in range(self.table.rowCount()):
+            checkbox = self._status_checkbox(row)
+            if checkbox is None:
+                continue
+            filepath = None
+            location_item = self.table.item(row, 5)
+            if location_item is not None:
+                filepath = location_item.data(Qt.ItemDataRole.UserRole)
+            if not filepath:
+                plugin = self._plugin_for_row(row)
+                if plugin is not None:
+                    filepath = plugin.get("filepath")
+            if filepath:
+                states[str(filepath)] = checkbox.isChecked()
+        return states
+
     def refresh_plugin_list(self) -> None:
-        """Repopulate the plugin table from the current plugin registry."""
+        """Repopulate the plugin table from the current plugin registry.
+
+        Pending checkbox choices survive the rebuild: a choice the
+        user has not applied yet (it is saved on close) must not be
+        reset to the registry state by, say, removing another plugin.
+        """
+        pending_states = self._current_checkbox_states()
         self.table.setRowCount(0)
-        plugins = self.plugin_manager.plugins
+        plugins = self._displayed_plugins()
 
         self.table.setRowCount(len(plugins))
         for row, p in enumerate(plugins):
             # Column 0: Enabled Checkbox (Clean native check, centered)
-            is_enabled = not p.get("disabled", False)
+            is_enabled = pending_states.get(
+                str(p.get("filepath", "")), not p.get("disabled", False)
+            )
             self.table.setCellWidget(
                 row, 0, self._create_checkbox_container(is_enabled)
             )
@@ -181,7 +226,7 @@ class PluginManagerWindow(QDialog):
                 status_item.setForeground(Qt.GlobalColor.red)
             elif status == "Loaded":
                 status_item.setForeground(Qt.GlobalColor.darkGreen)
-            elif status in ("No Entry Point", "Disabled"):
+            elif status in ("No Entry Point", "Disabled", "Pending"):
                 status_item.setForeground(Qt.GlobalColor.gray)
             self.table.setItem(row, 1, status_item)
 
@@ -202,7 +247,10 @@ class PluginManagerWindow(QDialog):
                     )
                 except (AttributeError, RuntimeError, ValueError, TypeError):
                     rel_path = os.path.basename(full_path)
-            self.table.setItem(row, 5, QTableWidgetItem(str(rel_path)))
+            location_item = QTableWidgetItem(str(rel_path))
+            if full_path:
+                location_item.setData(Qt.ItemDataRole.UserRole, str(full_path))
+            self.table.setItem(row, 5, location_item)
 
             # Column 6: Description
             self.table.setItem(row, 6, QTableWidgetItem(str(p.get("description", ""))))
@@ -291,17 +339,26 @@ class PluginManagerWindow(QDialog):
         return disabled_paths
 
     def _apply_plugin_preferences(self) -> None:
-        """Persist checkbox choices and reload plugins."""
+        """Persist checkbox choices; reload plugins if anything changed.
+
+        Like the Plugin Installer, changes made in this dialog take
+        effect on close — and only then: closing an unchanged dialog
+        does not re-run every plugin's initialize().
+        """
         if self._preferences_applied:
             return
         self._preferences_applied = True
 
         self._save_checkbox_preferences()
+        if not self._needs_plugin_reload:
+            return
         if self.plugin_manager.main_window:
             self.plugin_manager.discover_plugins(self.plugin_manager.main_window)
             self.plugin_manager.rebuild_plugin_menus()
         else:
             self.plugin_manager.discover_plugins()
+        # Discovery has run; pending installs are now regular entries.
+        self._pending_plugins = []
 
     def done(self, result: int) -> None:
         """Apply plugin preferences for every way the dialog can close.
@@ -320,6 +377,8 @@ class PluginManagerWindow(QDialog):
     def on_reload(self, silent: bool = False) -> None:
         """Reload all plugins from disk, rebuild main-window UI, and refresh the table."""
         self._save_checkbox_preferences()
+        self._needs_plugin_reload = False
+        self._pending_plugins = []
         if self.plugin_manager.main_window:
             self.plugin_manager.discover_plugins(self.plugin_manager.main_window)
             self.plugin_manager.rebuild_plugin_menus()
@@ -331,16 +390,32 @@ class PluginManagerWindow(QDialog):
             self.plugin_manager.discover_plugins()
             self.refresh_plugin_list()
 
+    def _displayed_plugins(self) -> list[dict[str, Any]]:
+        """The plugins the table shows: discovered plus pending installs.
+
+        A pending entry shadows a discovered entry with the same
+        filepath: a replacement install is not loaded yet, so its row
+        keeps showing the new plugin as Pending until the discovery on
+        close replaces it.
+        """
+        pending_paths = {str(p.get("filepath", "")) for p in self._pending_plugins}
+        displayed = [
+            p
+            for p in self.plugin_manager.plugins
+            if str(p.get("filepath", "")) not in pending_paths
+        ]
+        return displayed + self._pending_plugins
+
     def _plugin_for_row(self, row: int) -> Optional[dict[str, Any]]:
         """Retrieve the plugin dict a table row was built from.
 
         Row index is the plugin index; filtering hides rows, never reorders.
+        Pending installs follow the discovered plugins.
         """
-        if row < 0 or row >= min(
-            self.table.rowCount(), len(self.plugin_manager.plugins)
-        ):
+        entries = self._displayed_plugins()
+        if row < 0 or row >= min(self.table.rowCount(), len(entries)):
             return None
-        return cast(dict[str, Any], self.plugin_manager.plugins[row])
+        return entries[row]
 
     def on_remove_plugin(self) -> None:
         """Delete the selected plugin file or folder and reload."""
@@ -379,7 +454,20 @@ class PluginManagerWindow(QDialog):
                         else:
                             os.remove(target_path)
 
-                        self.on_reload(silent=True)  # Reload list and plugins
+                        # The plugin stays loaded until the dialog
+                        # closes; drop its row and flag the reload.
+                        self.plugin_manager.plugins = [
+                            p
+                            for p in self.plugin_manager.plugins
+                            if p.get("filepath") != filepath
+                        ]
+                        self._pending_plugins = [
+                            p
+                            for p in self._pending_plugins
+                            if p.get("filepath") != filepath
+                        ]
+                        self._needs_plugin_reload = True
+                        self.refresh_plugin_list()
                         QMessageBox.information(
                             self,
                             "Success",
@@ -412,6 +500,47 @@ class PluginManagerWindow(QDialog):
                 f"Description:\n{plugin.get('description', 'No description available.')}"
             )
             QMessageBox.information(self, "Plugin Details", msg)
+
+    def _note_pending_install(
+        self, dest_path: str, fallback_info: dict[str, Any]
+    ) -> None:
+        """List a just-installed plugin as a pending row until the reload.
+
+        The entry mirrors a discovered plugin's dict, but nothing is
+        loaded: the metadata comes from the manager's safe parser, and
+        the status stays "Pending" until discovery runs on close.
+        """
+        filepath = dest_path
+        info = fallback_info
+        if os.path.isfile(dest_path):
+            info = self.plugin_manager.get_plugin_info_safe(dest_path)
+        elif os.path.isdir(dest_path):
+            init_path = os.path.join(dest_path, "__init__.py")
+            if os.path.exists(init_path):
+                info = self.plugin_manager.get_plugin_info_safe(
+                    init_path, fallback_name=os.path.basename(dest_path)
+                )
+                filepath = init_path
+            else:
+                py_files = sorted(
+                    name for name in os.listdir(dest_path) if name.endswith(".py")
+                )
+                if len(py_files) == 1:
+                    filepath = os.path.join(dest_path, py_files[0])
+                    info = self.plugin_manager.get_plugin_info_safe(filepath)
+        entry = {
+            "name": info.get("name", "Unknown"),
+            "version": info.get("version", ""),
+            "author": info.get("author", ""),
+            "description": info.get("description", ""),
+            "filepath": filepath,
+            "status": "Pending",
+            "disabled": False,
+        }
+        self._pending_plugins = [
+            p for p in self._pending_plugins if p.get("filepath") != filepath
+        ]
+        self._pending_plugins.append(entry)
 
     # --- Drag & Drop Support ---
     def dragEnterEvent(self, event: Optional[QDragEnterEvent]) -> None:
@@ -500,13 +629,22 @@ class PluginManagerWindow(QDialog):
                 )
 
                 if reply == QMessageBox.StandardButton.Yes:
-                    success, msg = self.plugin_manager.install_plugin(file_path)
+                    # Defer discovery to the reload on close; installing
+                    # here would initialize every plugin twice.
+                    success, msg = self.plugin_manager.install_plugin(
+                        file_path, reload_plugins=False
+                    )
                     if success:
                         files_installed.append(msg)
+                        dest = getattr(self.plugin_manager, "last_installed_path", None)
+                        if isinstance(dest, str) and dest:
+                            self._note_pending_install(dest, info)
                     else:
                         errors.append(msg)
 
         if files_installed or errors:
+            if files_installed:
+                self._needs_plugin_reload = True
             self.refresh_plugin_list()
             summary = ""
             if files_installed:
