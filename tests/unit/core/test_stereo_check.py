@@ -443,18 +443,35 @@ def _three_arm_center(cl_angle, c1_angle, c3_angle, stereo):
 
 
 @pytest.mark.parametrize("stereo", [1, 2])
-@pytest.mark.parametrize("bend", [0.0, 2.0, -2.0])
+@pytest.mark.parametrize("bend", [0.0, 2.0])
 def test_t_shaped_center_reads_like_the_bent_drawing(stereo, bend):
     """Plain bonds in a straight line read the same as the usual 120-degree layout.
 
     RDKit alone flags the straight (snapped) drawing as ambiguous or inverts
-    it, while bending the plain bonds by two degrees reads correctly.
+    it, while bending the plain bonds by two degrees away from the wedge
+    reads correctly.
     """
     usual = drawn_chirality(_three_arm_center(90, 210, 330, stereo))
     t_shape = drawn_chirality(_three_arm_center(90, 180 + bend, 360 - bend, stereo))
 
     assert usual == {0: "R" if stereo == 1 else "S"}
     assert t_shape == usual
+
+
+@pytest.mark.parametrize("stereo", [1, 2])
+def test_line_bent_toward_the_wedge_reads_by_its_bend(stereo):
+    """A line bent toward the wedge, however slightly, reads the other way.
+
+    In a real tetrahedron the implicit H points away from all three bonds, so
+    the side the line bends to decides the configuration. RDKit reads such
+    drawings this way and its own depictions bend the line on purpose (a
+    tetrodotoxin layout from RDKit 2026.9.2 bends one 3 degrees toward the
+    wedge); only a line drawn exactly straight follows the usual layout.
+    """
+    usual = drawn_chirality(_three_arm_center(90, 210, 330, stereo))
+    bent = drawn_chirality(_three_arm_center(90, 178, 2, stereo))
+
+    assert bent == {0: "S" if usual[0] == "R" else "R"}
 
 
 @pytest.mark.parametrize("stereo", [1, 2])
@@ -570,16 +587,19 @@ def _bent_line_data(reverse_plains):
     return data, center
 
 
-@pytest.mark.parametrize("reverse_plains", [False, True])
-def test_wedge_on_a_bent_line_abstains_in_either_bond_order(reverse_plains):
+def test_wedge_on_a_bent_line_reads_the_same_in_either_bond_order():
     """The third arm at 94 degrees is perpendicular to one end of the bent
-    line but 8 degrees off the other, so the reading abstains regardless
-    of the neighbour order."""
+    line but 8 degrees off the other; the line's bend decides the reading,
+    whichever order the plain bonds were drawn in."""
     from moleditpy.core.molecular_data import wedge_reading
 
-    data, center = _bent_line_data(reverse_plains)
-    mol = data.to_rdkit_mol(use_2d_stereo=False)
-    assert wedge_reading(mol, center) is None
+    readings = []
+    for reverse_plains in (False, True):
+        data, center = _bent_line_data(reverse_plains)
+        mol = data.to_rdkit_mol(use_2d_stereo=False)
+        assert wedge_reading(mol, center) is not None
+        readings.append(drawn_chirality(data))
+    assert readings[0] == readings[1]
 
 
 def test_incoming_wedges_do_not_outvote_an_outgoing_wedge():
