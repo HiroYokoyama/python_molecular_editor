@@ -237,15 +237,24 @@ def _inside_flat_fan(directions: Dict[int, Tuple[float, float]], nbr: int) -> bo
     others = sorted(angle(d) for n, d in directions.items() if n != nbr)
     gaps = [b - a for a, b in zip(others, others[1:])]
     gaps.append(360.0 - others[-1] + others[0])
-    widest = max(range(len(gaps)), key=gaps.__getitem__)
-    if 360.0 - gaps[widest] > 180.0 + _T_SHAPE_TOLERANCE_DEG:
+    widest = max(gaps)
+    if 360.0 - widest > 180.0 + _T_SHAPE_TOLERANCE_DEG:
         return False
-    start = others[(widest + 1) % len(others)]
-    end = others[widest]
     a = angle(directions[nbr])
-    if start <= end:
-        return start <= a <= end
-    return a >= start or a <= end
+    # Tied widest gaps make the fan ambiguous: the neighbour counts as
+    # inside when any tied fan contains it, so a rigid rotation of the
+    # drawing cannot change the answer.
+    for i, gap in enumerate(gaps):
+        if gap < widest - 1e-6:
+            continue
+        start = others[(i + 1) % len(others)]
+        end = others[i]
+        if start <= end:
+            if start <= a <= end:
+                return True
+        elif a >= start or a <= end:
+            return True
+    return False
 
 
 def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
@@ -255,7 +264,9 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
     a wedge toward the viewer, a hash away. With three drawn neighbors the
     implicit H (or lone pair) points opposite the wedges. With four, each
     stereo bond is read in turn as the one out of the plane; the reading
-    counts only when they all agree.
+    counts only when they all agree. A center's own wedges speak first:
+    wedges or hashes ending at the center are read only when the center
+    has no outgoing wedge or hash of its own.
 
     None means the drawing does not decide: no stereo bond touches the
     center, a
@@ -270,6 +281,10 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
     origin = conf.GetAtomPosition(center)
     directions: Dict[int, Tuple[float, float]] = {}
     lift: Dict[int, float] = {}
+    own_stereo = any(
+        bond.GetBeginAtomIdx() == center and bond.GetBondDir() in _WEDGE_Z
+        for bond in atom.GetBonds()
+    )
     for bond in atom.GetBonds():
         nbr = bond.GetOtherAtomIdx(center)
         pos = conf.GetAtomPosition(nbr)
@@ -279,10 +294,18 @@ def wedge_reading(mol: Chem.Mol, center: int) -> Optional[Chem.ChiralType]:
             return None
         directions[nbr] = (dx / length, dy / length)
         z = _WEDGE_Z.get(bond.GetBondDir(), 0.0)
-        # A wedge or hash reads from its narrow end, so on a bond that ends
-        # at the center the lift lands on the center and the neighbor reads
-        # inverted.
-        lift[nbr] = z if bond.GetBeginAtomIdx() == center else -z
+        if bond.GetBeginAtomIdx() == center:
+            lift[nbr] = z
+        elif own_stereo:
+            # The center's own wedge or hash already states its
+            # configuration; a wedge ending at the center is the
+            # neighbour's statement and must not outvote it.
+            lift[nbr] = 0.0
+        else:
+            # A wedge or hash reads from its narrow end, so on a bond that
+            # ends at the center the lift lands on the center and the
+            # neighbor reads inverted.
+            lift[nbr] = -z
     stereo_nbrs = [nbr for nbr, z in lift.items() if z]
     if not stereo_nbrs:
         return None

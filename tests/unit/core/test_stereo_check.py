@@ -582,6 +582,80 @@ def test_wedge_on_a_bent_line_abstains_in_either_bond_order(reverse_plains):
     assert wedge_reading(mol, center) is None
 
 
+def test_incoming_wedges_do_not_outvote_an_outgoing_wedge():
+    """A center's own wedge states its configuration.
+
+    The center wedges out to F while Cl and Br both wedge in. Reading
+    the incoming wedges inverted would outvote the outgoing one two to
+    one and flip the center against RDKit's own reading.
+    """
+    from moleditpy.core.molecular_data import wedge_reading
+
+    def build(incoming):
+        data = MolecularData()
+        center = data.add_atom("C", (0.0, 0.0))
+        fluor = data.add_atom("F", (0.0, -40.0))
+        chlor = data.add_atom("Cl", (-34.64, 20.0))
+        brom = data.add_atom("Br", (34.64, 20.0))
+        data.add_bond(center, fluor, 1, 1)
+        if incoming:
+            data.add_bond(chlor, center, 1, 1)
+            data.add_bond(brom, center, 1, 1)
+        else:
+            data.add_bond(chlor, center)
+            data.add_bond(brom, center)
+        return data, center, fluor
+
+    data, center, fluor = build(incoming=True)
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    own_only, _, _ = build(incoming=False)
+    own_mol = own_only.to_rdkit_mol(use_2d_stereo=False)
+
+    assert wedge_reading(own_mol, center) is not None
+    assert wedge_reading(mol, center) == wedge_reading(own_mol, center)
+    bond = mol.GetBondBetweenAtoms(center, fluor)
+    assert bond.GetBondDir() == Chem.BondDir.BEGINWEDGE
+
+
+def _wedged_four_arm_mol(wedged_angle, flat_angles):
+    """A C(C)(F)(Cl)(Br) mol built directly, bypassing the editor pipeline."""
+    import math
+
+    mol = Chem.RWMol()
+    mol.AddAtom(Chem.Atom(6))
+    for atomic_num in (6, 9, 17, 35):
+        mol.AddAtom(Chem.Atom(atomic_num))
+    for idx in range(1, 5):
+        mol.AddBond(0, idx, Chem.BondType.SINGLE)
+    mol.GetBondBetweenAtoms(0, 1).SetBondDir(Chem.BondDir.BEGINWEDGE)
+    conf = Chem.Conformer(5)
+    conf.SetAtomPosition(0, Chem.rdGeometry.Point3D(0.0, 0.0, 0.0))
+    for idx, angle in enumerate((wedged_angle, *flat_angles), start=1):
+        rad = math.radians(angle)
+        conf.SetAtomPosition(
+            idx, Chem.rdGeometry.Point3D(math.cos(rad), math.sin(rad), 0.0)
+        )
+    mol.AddConformer(conf, assignId=True)
+    Chem.SanitizeMol(mol)
+    return mol.GetMol()
+
+
+@pytest.mark.parametrize(
+    "wedged_angle, flat_angles",
+    [(90.0, (0.0, 177.14, 182.86)), (270.0, (180.0, 357.14, 2.86))],
+)
+def test_flat_fan_tie_does_not_depend_on_rotation(wedged_angle, flat_angles):
+    """The plain arms leave two widest gaps tied at 177.14 degrees.
+
+    Which fan the tie picks must not depend on the drawing's absolute
+    orientation, so both rotations abstain.
+    """
+    from moleditpy.core.molecular_data import wedge_reading
+
+    mol = _wedged_four_arm_mol(wedged_angle, flat_angles)
+    assert wedge_reading(mol, 0) is None
+
+
 @pytest.mark.parametrize("smiles", [TETRODOTOXIN, "C[C@](F)(Cl)Br", "C[S@](=O)CC"])
 def test_rdkit_wedged_drawings_are_left_unchanged(smiles):
     """Wedges RDKit places itself read the same before and after the fix."""
