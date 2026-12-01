@@ -731,6 +731,122 @@ def test_remove_a_pending_install_deletes_its_file(mock_plugin_manager, qtbot):
     assert window.table.rowCount() == row
 
 
+def test_checkbox_states_fall_back_to_the_row_plugin(mock_plugin_manager, qtbot):
+    """A row whose location item carries no filepath still reports its choice.
+
+    The filepath is then taken from the plugin behind the row, so a
+    refresh cannot lose the pending choice.
+    """
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window._status_checkbox(1).setChecked(False)
+    window.table.item(1, 5).setData(Qt.ItemDataRole.UserRole, None)
+
+    states = window._current_checkbox_states()
+
+    assert states["/fake/plugins/plugin2.py"] is False
+    assert states["/fake/plugins/plugin1.py"] is True
+
+
+def test_checkbox_states_skip_rows_without_a_checkbox(mock_plugin_manager, qtbot):
+    """Rows with no checkbox (mid-rebuild) and a missing table are tolerated."""
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    window.table.setRowCount(window.table.rowCount() + 1)
+
+    states = window._current_checkbox_states()
+
+    assert len(states) == 3
+    window.table = None
+    assert window._current_checkbox_states() == {}
+
+
+def test_pending_install_from_a_package_folder(mock_plugin_manager, qtbot, tmp_path):
+    """A pending row for a folder install points at the package __init__."""
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Pkg",
+        "version": "1.0",
+        "author": "me",
+        "description": "desc",
+    }
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "pkg_plugin"
+    dest.mkdir()
+    (dest / "__init__.py").write_text("")
+    fallback = {
+        "name": "pkg_plugin",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest / "__init__.py")
+    assert entry["name"] == "Pkg"
+    assert entry["status"] == "Pending"
+    mock_plugin_manager.get_plugin_info_safe.assert_called_once_with(
+        str(dest / "__init__.py"), fallback_name="pkg_plugin"
+    )
+
+
+def test_pending_install_from_a_folder_with_one_python_file(
+    mock_plugin_manager, qtbot, tmp_path
+):
+    """A pending row for an extracted folder points at its single .py file."""
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Solo",
+        "version": "0.1",
+        "author": "me",
+        "description": "desc",
+    }
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "flat_zip"
+    dest.mkdir()
+    (dest / "solo.py").write_text("")
+    (dest / "notes.txt").write_text("")
+    fallback = {
+        "name": "flat_zip",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest / "solo.py")
+    assert entry["name"] == "Solo"
+
+
+def test_pending_install_from_a_folder_without_entry_point(
+    mock_plugin_manager, qtbot, tmp_path
+):
+    """A folder with no single entry file keeps the folder path and fallback info."""
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    dest = tmp_path / "multi"
+    dest.mkdir()
+    (dest / "a.py").write_text("")
+    (dest / "b.py").write_text("")
+    fallback = {
+        "name": "multi",
+        "version": "Unknown",
+        "author": "Unknown",
+        "description": "fb",
+    }
+
+    window._note_pending_install(str(dest), fallback)
+
+    (entry,) = window._pending_plugins
+    assert entry["filepath"] == str(dest)
+    assert entry["name"] == "multi"
+    assert entry["description"] == "fb"
+
+
 def test_saving_skips_rows_the_plugin_list_no_longer_backs(mock_plugin_manager, qtbot):
     """A table row with no plugin behind it must not break the save."""
     mock_plugin_manager.main_window = None

@@ -479,6 +479,54 @@ def test_wedge_inside_a_narrow_fan_is_left_to_rdkit():
     assert drawn_chirality(data) == {0: "S"}
 
 
+def _four_arm_center(wedged_angle, flat_angles, stereo=1):
+    """C(C)(F)(Cl)(Br) with the carbon arm wedged; angles in degrees."""
+    import math
+
+    data = MolecularData()
+    center = data.add_atom("C", (0.0, 0.0))
+
+    def arm(symbol, angle):
+        rad = math.radians(angle)
+        return data.add_atom(symbol, (75 * math.cos(rad), -75 * math.sin(rad)))
+
+    wedged = arm("C", wedged_angle)
+    flats = [
+        arm(symbol, angle) for symbol, angle in zip(("F", "Cl", "Br"), flat_angles)
+    ]
+    data.add_bond(center, wedged, 1, stereo)
+    for flat in flats:
+        data.add_bond(center, flat)
+    return data
+
+
+def test_wedge_inside_a_wrapped_four_arm_fan_is_left_to_rdkit():
+    """A wedge pointing into the plain arms' half-plane span decides nothing."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(120, (0, 60, 180))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is None
+
+
+def test_wedge_inside_a_four_arm_fan_is_left_to_rdkit():
+    """The same abstention when the plain arms' fan does not wrap."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(185, (0, 175, 195))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is None
+
+
+def test_wedge_outside_a_four_arm_fan_still_reads():
+    """A wedge in the empty half-plane opposite the plain arms reads normally."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data = _four_arm_center(270, (0, 60, 180))
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, 0) is not None
+
+
 @pytest.mark.parametrize("smiles", [TETRODOTOXIN, "C[C@](F)(Cl)Br", "C[S@](=O)CC"])
 def test_rdkit_wedged_drawings_are_left_unchanged(smiles):
     """Wedges RDKit places itself read the same before and after the fix."""
