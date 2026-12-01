@@ -5,7 +5,7 @@ and wedges it with ``WedgeMolBonds``. RDKit reads those wedges correctly, so
 re-wedging must never change or drop a center RDKit read right, and no CIP
 label read back from the wedges afterwards may disagree with the SMILES.
 
-13 molecules x 40 layouts = 520 drawings. Crowded layouts are the point:
+21 molecules x 40 layouts = 840 drawings. Crowded layouts are the point:
 artemisinin's peroxide bridge draws two bonds of one center 5 degrees apart,
 where ``wedge_reading`` used to return CHI_UNSPECIFIED and the re-wedge then
 cleared a center RDKit had read correctly.
@@ -38,6 +38,23 @@ MOLECULES = {
     "ephedrine": "C[C@@H]([C@@H](c1ccccc1)O)NC",
     "quinine": "COc1ccc2nccc([C@@H](O)[C@@H]3C[C@@H]4CCN3C[C@@H]4C=C)c2c1",
     "inositol": "O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O",
+    "sucrose": "OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O",
+    "erythromycin": (
+        "CC[C@@H]1[C@@]([C@@H]([C@H](C(=O)[C@@H](C[C@@]([C@@H]([C@H]([C@@H]([C@H](C(=O)O1)C)"
+        "O[C@H]2C[C@@]([C@H]([C@@H](O2)C)O)(C)OC)C)O[C@H]3[C@@H]([C@H](C[C@H](O3)C)N(C)C)O)"
+        "(C)O)C)C)O)(C)O"
+    ),
+    "penicillin_g": "CC1([C@@H](N2[C@H](S1)[C@@H](C2=O)NC(=O)Cc3ccccc3)C(=O)O)C",
+    "camphor": "C[C@@]12CC[C@@H](C1(C)C)CC2=O",
+    "cocaine": "CN1[C@H]2CC[C@@H]1[C@H]([C@H](C2)OC(=O)c3ccccc3)C(=O)OC",
+    "estradiol": "C[C@]12CC[C@H]3[C@H]([C@@H]1CC[C@@H]2O)CCc4c3ccc(c4)O",
+    "dexamethasone": (
+        "C[C@@H]1C[C@H]2[C@@H]3CCC4=CC(=O)C=C[C@@]4([C@]3([C@H](C[C@@]2([C@]1(C(=O)CO)O)C)O)F)C"
+    ),
+    "vinblastine": (
+        "CC[C@@]1(C[C@@H]2C[C@@](c3[nH]c4ccccc4c3CCN(C2)C1)(c5cc6c(cc5OC)N(C)[C@H]7[C@](O)"
+        "([C@H](OC(C)=O)[C@]8(CC)C=CCN9CC[C@]76[C@@H]98)C(=O)OC)C(=O)OC)O"
+    ),
     "spiroketal": "C[C@H]1CC[C@@]2(CC1)OCCO2",
 }
 LAYOUTS = 40
