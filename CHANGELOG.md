@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.3.3] - 2026-12-01
+
+### Added
+
+- **Ctrl+F** in the 2D editor fuses the two selected atoms into one. The atom with the larger atomic number survives — a carbon is removed in favour of a heteroatom, a hydrogen in favour of anything heavier — with the atom drawn first winning ties, and the removed atom’s bonds are re-attached to the survivor, so fusing joins two fragments instead of leaving a duplicate atom behind.
+
+### Changed
+
+- The Plugin Manager now applies installs, removals and enable/disable changes when the dialog closes, like the Plugin Installer: the reload runs once on close, and only when something actually changed. Closing an unchanged dialog no longer re-runs every plugin’s `initialize()`, and a removed plugin stays loaded until the dialog closes. The **Reload Plugins** button still reloads immediately.
+
 ## [5.3.2] - 2026-11-22
 
 ### Added

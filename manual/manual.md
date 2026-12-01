@@ -217,6 +217,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
   * **Add Hydrogens:** Select `Edit` \> `Add Hydrogens` from the menu to explicitly add hydrogen atoms based on the current bonding.
   * **Remove Hydrogens:** Select `Edit` \> `Remove Hydrogens` from the menu to remove all hydrogen atoms.
   * **Adjust Charge:** Select `Edit` \> `Adjust Charge` (Ctrl+E), below Remove Hydrogens, to repair invalid formal charges on B/C/N/O atoms when exactly one of -1, 0, or +1 passes RDKit's valence check (for example, four-bonded nitrogen becomes +1). Valid existing charges, radicals, unsupported elements, and ambiguous cases are preserved. Bonds and hydrogens are unchanged. Supports Undo/Redo; this does not predict protonation states or partial charges.
+  * **Fuse Atoms:** Select two atoms and execute `Edit` \> `Fuse Atoms` (Ctrl+F) to fuse them into one atom. The atom with the larger atomic number survives — a carbon is removed in favour of a heteroatom, a hydrogen in favour of anything heavier — and for the same element the atom drawn first survives. The removed atom's bonds are re-attached to the surviving atom. This joins overlapping fragments and removes duplicate atoms.
   * **Clear All:** To delete all atoms and bonds on the canvas, execute `Edit` \> `Clear All` (Ctrl+Shift+C) from the menu.
   * **Show Chiral Labels:** Check `View` \> `Show Chiral Labels` from the menu to display R/S labels for chiral centers. Label colors, sizes and font are set in `Settings` \> `Settings...` \> **3D Labels**.
 
@@ -511,7 +512,7 @@ MoleditPy supports extending its functionality through Python scripts.
 You can open the Plugin Manager via the menu Plugin \> Plugin Manager.... From here, you can view, search, reload, enable/disable, and remove installed plugins.
 
 * **Search Box:** A search input above the table lets you quickly filter plugins in real time by name, author, location/path, status, or description.
-* **Enabled Column Checkbox:** Each plugin row features an independent checkbox in the **Enabled** column. Uncheck a plugin's checkbox to disable it. Disabled plugins are shown with a gray **Disabled** status and are not loaded or executed. Preferences are automatically saved in `~/.moleditpy/disabled_plugins.json` and applied when the dialog is closed or upon next application launch.
+* **Enabled Column Checkbox:** Each plugin row features an independent checkbox in the **Enabled** column. Uncheck a plugin's checkbox to disable it. Disabled plugins are shown with a gray **Disabled** status and are not loaded or executed. Preferences are automatically saved in `~/.moleditpy/disabled_plugins.json` and applied when the dialog is closed or upon next application launch. Plugins installed or removed in this dialog are likewise loaded or unloaded when it closes; the **Reload Plugins** button applies everything immediately.
 * **Status Column:** Displays colored status information (such as green **Loaded**, gray **Disabled**, gray **No Entry Point**, or red **Error**).
 
 ### 9.2. Installing Plugins
