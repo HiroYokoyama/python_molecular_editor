@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from PySide6.QtCore import Qt, QPointF, QLineF, QRectF
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsLineItem, QApplication
+from rdkit import Chem
 
 from .atom_item import AtomItem
 from .bond_item import BondItem
@@ -27,7 +28,7 @@ from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 from ..core.mol_geometry import is_problematic_valence
 from ..core.molecular_data import RS_LABELS
 from ..core.stereo_check import align_wedges_to_label, drawn_chirality
-from ..utils.constants import DEFAULT_BOND_LENGTH, SUM_TOLERANCE
+from ..utils.constants import DEFAULT_BOND_LENGTH, SUM_TOLERANCE, VALID_ELEMENT_SYMBOLS
 
 
 class TemplateMixin:
@@ -1800,6 +1801,60 @@ class SceneQueryMixin:
                 if QLineF(it.pos(), pos).length() <= tol:
                     return it
         return None
+
+    def fuse_atoms(self, first: Any, second: Any) -> bool:
+        """Fuse two atoms into one and return True.
+
+        The pair becomes a single atom: the atom with the larger
+        atomic number survives — a carbon is removed in favour of a
+        heteroatom, a hydrogen in favour of anything heavier — and
+        for equal atomic numbers the atom drawn first survives. The
+        removed atom's bonds are re-attached to the survivor, keeping
+        their order, stereo and direction; a bond that would duplicate
+        an existing one or join the survivor to itself is dropped with
+        the removed atom.
+        """
+        if (
+            first is None
+            or second is None
+            or first is second
+            or sip_isdeleted_safe(first)
+            or sip_isdeleted_safe(second)
+        ):
+            return False
+
+        def atomic_number(item: Any) -> int:
+            if item.symbol in VALID_ELEMENT_SYMBOLS:
+                return Chem.GetPeriodicTable().GetAtomicNumber(item.symbol)
+            return 0
+
+        z_first, z_second = atomic_number(first), atomic_number(second)
+        if z_first != z_second:
+            survivor, removed = (
+                (first, second) if z_first > z_second else (second, first)
+            )
+        elif first.atom_id < second.atom_id:
+            survivor, removed = first, second
+        else:
+            survivor, removed = second, first
+        for bond in list(removed.bonds):
+            if bond.atom1 is removed:
+                other, removed_first = bond.atom2, True
+            else:
+                other, removed_first = bond.atom1, False
+            if other is survivor or sip_isdeleted_safe(other):
+                continue
+            if removed_first:
+                self.create_bond(
+                    survivor, other, bond_order=bond.order, bond_stereo=bond.stereo
+                )
+            else:
+                self.create_bond(
+                    other, survivor, bond_order=bond.order, bond_stereo=bond.stereo
+                )
+        self.delete_items({removed})
+        self.update_all_items()
+        return True
 
     def rekey_bond_item(self, bond_item: Any, new_key: Tuple[int, int]) -> None:
         """File *bond_item* under *new_key* only, as data.bonds now does.
