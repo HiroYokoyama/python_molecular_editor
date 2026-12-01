@@ -19,6 +19,7 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 
 - Stereocenters could be inverted when a molecule drawn from an RDKit depiction was converted to 3D (e.g. tetrodotoxin): wedge and hash bonds pointing into a stereocenter, and stereocenters on a straight line of plain bonds, are now read the same way RDKit reads them, so the drawn isomer survives conversion.
+- Wedge reading refinements: a stereocenter’s own wedge or hash now takes precedence over wedges pointing into it from neighbouring centers, and the four-neighbour fan check no longer depends on the drawing’s absolute orientation when the widest gaps tie.
 
 ## [5.3.2] - 2026-11-22
 
