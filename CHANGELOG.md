@@ -16,6 +16,10 @@ All notable changes to this project are recorded here. The format follows
 
 - The Plugin Manager now applies installs, removals and enable/disable changes when the dialog closes, like the Plugin Installer: the reload runs once on close, and only when something actually changed. Closing an unchanged dialog no longer re-runs every plugin’s `initialize()`, and a removed plugin stays loaded until the dialog closes. The **Reload Plugins** button still reloads immediately.
 
+### Fixed
+
+- Stereocenters could be inverted when a molecule drawn from an RDKit depiction was converted to 3D (e.g. tetrodotoxin): wedge and hash bonds pointing into a stereocenter, and stereocenters on a straight line of plain bonds, are now read the same way RDKit reads them, so the drawn isomer survives conversion.
+
 ## [5.3.2] - 2026-11-22
 
 ### Added
