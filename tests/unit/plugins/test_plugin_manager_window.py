@@ -692,6 +692,52 @@ def test_drop_install_lists_a_pending_row_until_close(mock_plugin_manager, qtbot
     assert window._plugin_for_row(pending_row)["filepath"] == "/fake/plugins/file.py"
     mock_plugin_manager.discover_plugins.assert_not_called()
 
+
+def test_drop_install_over_a_loaded_plugin_stays_pending(mock_plugin_manager, qtbot):
+    """Reinstalling over a discovered plugin shadows the stale entry.
+
+    The replacement is not loaded until close, so the row must show the
+    new plugin as Pending rather than the old discovery as Loaded.
+    """
+    mock_plugin_manager.main_window = None
+    mock_plugin_manager.last_installed_path = "/fake/plugins/plugin1.py"
+    mock_plugin_manager.compute_sha256 = MagicMock(return_value="abc")
+    mock_plugin_manager.get_plugin_info_safe.return_value = {
+        "name": "Test Plugin 1",
+        "version": "1.1",
+        "author": "Author A",
+        "description": "Desc 1",
+    }
+    mock_plugin_manager.install_plugin.return_value = (True, "Installed fine")
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+    rows_before = window.table.rowCount()
+
+    event = MagicMock(spec=QDropEvent)
+    url_mock = MagicMock()
+    url_mock.toLocalFile.return_value = "/some/plugin1.py"
+    event.mimeData.return_value = MagicMock(urls=lambda: [url_mock])
+
+    with (
+        patch.object(QMessageBox, "question") as ask,
+        patch.object(QMessageBox, "information"),
+        patch("os.path.isfile", return_value=True),
+        patch("os.path.isdir", return_value=False),
+    ):
+        ask.return_value = QMessageBox.StandardButton.Yes
+        window.dropEvent(event)
+
+    assert window.table.rowCount() == rows_before
+    rows = [
+        row
+        for row in range(window.table.rowCount())
+        if window._plugin_for_row(row)["filepath"] == "/fake/plugins/plugin1.py"
+    ]
+    assert len(rows) == 1
+    assert window.table.item(rows[0], 1).text() == "Pending"
+    assert window._plugin_for_row(rows[0])["version"] == "1.1"
+    mock_plugin_manager.discover_plugins.assert_not_called()
+
     window.done(0)
     mock_plugin_manager.discover_plugins.assert_called_once_with()
     assert window._pending_plugins == []

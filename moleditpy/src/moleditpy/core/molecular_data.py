@@ -207,10 +207,17 @@ def _line_through_center_not_bisected(
         for j in range(i + 1, 3):
             if abs(abs(arms[i] - arms[j]) - 180.0) > _T_SHAPE_TOLERANCE_DEG:
                 continue
-            diff = abs(arms[3 - i - j] - arms[i]) % 360.0
-            return (
-                abs(diff - 90.0) > _T_SHAPE_TOLERANCE_DEG
-                and abs(diff - 270.0) > _T_SHAPE_TOLERANCE_DEG
+            third = arms[3 - i - j]
+            # Perpendicular to the line means perpendicular to both of its
+            # arms; checking one arm only would make the answer depend on
+            # the neighbour order when the line is slightly bent.
+            return not all(
+                min(
+                    abs((third - arm) % 360.0 - 90.0),
+                    abs((third - arm) % 360.0 - 270.0),
+                )
+                <= _T_SHAPE_TOLERANCE_DEG
+                for arm in (arms[i], arms[j])
             )
     return False
 

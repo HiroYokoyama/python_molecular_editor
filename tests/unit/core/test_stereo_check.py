@@ -556,6 +556,32 @@ def test_depiction_wedge_targets_gain_no_wedge(smiles):
     assert converted == drawn
 
 
+def _bent_line_data(reverse_plains):
+    """A degree-3 center whose plain arms form a line bent 4 degrees off
+    straight (0 and 176 degrees), with the stereo arm at 94 degrees."""
+    data = MolecularData()
+    center = data.add_atom("C", (0.0, 0.0))
+    plains = [(40.0, 0.0), (-39.90, -2.79)]
+    if reverse_plains:
+        plains.reverse()
+    for pos in plains:
+        data.add_bond(center, data.add_atom("C", pos))
+    data.add_bond(center, data.add_atom("C", (-2.79, -39.90)), stereo=1)
+    return data, center
+
+
+@pytest.mark.parametrize("reverse_plains", [False, True])
+def test_wedge_on_a_bent_line_abstains_in_either_bond_order(reverse_plains):
+    """The third arm at 94 degrees is perpendicular to one end of the bent
+    line but 8 degrees off the other, so the reading abstains regardless
+    of the neighbour order."""
+    from moleditpy.core.molecular_data import wedge_reading
+
+    data, center = _bent_line_data(reverse_plains)
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    assert wedge_reading(mol, center) is None
+
+
 @pytest.mark.parametrize("smiles", [TETRODOTOXIN, "C[C@](F)(Cl)Br", "C[S@](=O)CC"])
 def test_rdkit_wedged_drawings_are_left_unchanged(smiles):
     """Wedges RDKit places itself read the same before and after the fix."""

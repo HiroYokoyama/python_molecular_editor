@@ -203,14 +203,7 @@ class PluginManagerWindow(QDialog):
         """
         pending_states = self._current_checkbox_states()
         self.table.setRowCount(0)
-        # Pending installs stop being pending once discovery lists them.
-        discovered = {str(p.get("filepath", "")) for p in self.plugin_manager.plugins}
-        self._pending_plugins = [
-            p
-            for p in self._pending_plugins
-            if str(p.get("filepath", "")) not in discovered
-        ]
-        plugins = list(self.plugin_manager.plugins) + self._pending_plugins
+        plugins = self._displayed_plugins()
 
         self.table.setRowCount(len(plugins))
         for row, p in enumerate(plugins):
@@ -397,13 +390,29 @@ class PluginManagerWindow(QDialog):
             self.plugin_manager.discover_plugins()
             self.refresh_plugin_list()
 
+    def _displayed_plugins(self) -> list[dict[str, Any]]:
+        """The plugins the table shows: discovered plus pending installs.
+
+        A pending entry shadows a discovered entry with the same
+        filepath: a replacement install is not loaded yet, so its row
+        keeps showing the new plugin as Pending until the discovery on
+        close replaces it.
+        """
+        pending_paths = {str(p.get("filepath", "")) for p in self._pending_plugins}
+        displayed = [
+            p
+            for p in self.plugin_manager.plugins
+            if str(p.get("filepath", "")) not in pending_paths
+        ]
+        return displayed + self._pending_plugins
+
     def _plugin_for_row(self, row: int) -> Optional[dict[str, Any]]:
         """Retrieve the plugin dict a table row was built from.
 
         Row index is the plugin index; filtering hides rows, never reorders.
         Pending installs follow the discovered plugins.
         """
-        entries = list(self.plugin_manager.plugins) + self._pending_plugins
+        entries = self._displayed_plugins()
         if row < 0 or row >= min(self.table.rowCount(), len(entries)):
             return None
         return cast(dict[str, Any], entries[row])

@@ -723,6 +723,8 @@ class EditActionsManager:
 
     def fuse_selected_atoms(self) -> None:
         """Fuse the two selected atoms into one as one undoable edit."""
+        if not self.host.ui_manager.is_2d_editable:
+            return
         scene = self.host.init_manager.scene
         selected_atoms = [
             item for item in scene.selectedItems() if isinstance(item, AtomItem)

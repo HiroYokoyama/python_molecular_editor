@@ -230,3 +230,17 @@ def test_fuse_unknown_symbol_counts_as_atomic_number_zero(window):
 
     assert dummy.atom_id not in scene.data.atoms
     assert carbon.atom_id in scene.data.atoms
+
+
+def test_fuse_action_does_nothing_while_2d_editing_is_locked(window):
+    """In 3D viewer mode the 2D data is locked; Ctrl+F must not edit it."""
+    scene = window.init_manager.scene
+    first = _atom(scene, "C", 100.0, 100.0)
+    second = _atom(scene, "C", 106.0, 100.0)
+    first.setSelected(True)
+    second.setSelected(True)
+    window.ui_manager.is_2d_editable = False
+
+    window.edit_actions_manager.fuse_selected_atoms()
+
+    assert len(scene.data.atoms) == 2
