@@ -13,7 +13,7 @@ DOI: 10.5281/zenodo.17268532
 import logging
 import os
 import shutil
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 
 from PySide6.QtCore import Qt, QUrl
@@ -415,7 +415,7 @@ class PluginManagerWindow(QDialog):
         entries = self._displayed_plugins()
         if row < 0 or row >= min(self.table.rowCount(), len(entries)):
             return None
-        return cast(dict[str, Any], entries[row])
+        return entries[row]
 
     def on_remove_plugin(self) -> None:
         """Delete the selected plugin file or folder and reload."""
