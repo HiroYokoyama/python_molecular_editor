@@ -527,6 +527,35 @@ def test_wedge_outside_a_four_arm_fan_still_reads():
     assert wedge_reading(mol, 0) is not None
 
 
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C[C@@H]1CC[C@H]([C@@H](C1)O)C(C)C",
+        "C[C@@H]1CC[C@H]([C@@H](C1)O)C(C)CC",
+    ],
+)
+def test_depiction_wedge_targets_gain_no_wedge(smiles):
+    """Conversion adds no wedge at an atom that is only a wedge's target.
+
+    Menthol's depiction dashes into the isopropyl CH; that atom is not a
+    drawn stereocenter (in the second SMILES it is a stereogenic center
+    the drawing deliberately leaves unspecified), so it must stay bare.
+    """
+    data = _draw(smiles)
+    drawn = {
+        (id1, id2, bond["stereo"])
+        for (id1, id2), bond in data.bonds.items()
+        if bond.get("stereo") in (1, 2)
+    }
+    mol = data.to_rdkit_mol(use_2d_stereo=False)
+    converted = {
+        (b.GetBeginAtomIdx(), b.GetEndAtomIdx(), _WEDGE[b.GetBondDir()])
+        for b in mol.GetBonds()
+        if b.GetBondDir() in _WEDGE
+    }
+    assert converted == drawn
+
+
 @pytest.mark.parametrize("smiles", [TETRODOTOXIN, "C[C@](F)(Cl)Br", "C[S@](=O)CC"])
 def test_rdkit_wedged_drawings_are_left_unchanged(smiles):
     """Wedges RDKit places itself read the same before and after the fix."""

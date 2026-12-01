@@ -396,11 +396,23 @@ def resolve_wedge_chirality(mol: Chem.Mol) -> None:
         return
     try:
         read = _rdkit_tags(mol)
+        # An atom that only ends stereo bonds is their target, not a drawn
+        # center: fix it only when RDKit already reads a definite tag
+        # there, never to invent stereochemistry the drawing does not have.
+        sources = {
+            b.GetBeginAtomIdx() for b in mol.GetBonds() if b.GetBondDir() in _WEDGE_Z
+        }
         fixes: Dict[int, Chem.ChiralType] = {}
         for center in centers:
             wanted = wedge_reading(mol, center)
-            if wanted is not None and wanted != read[center]:
-                fixes[center] = wanted
+            if wanted is None or wanted == read[center]:
+                continue
+            if (
+                center not in sources
+                and read[center] == Chem.ChiralType.CHI_UNSPECIFIED
+            ):
+                continue
+            fixes[center] = wanted
         if not fixes:
             return
 
