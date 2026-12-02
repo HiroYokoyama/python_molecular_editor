@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.3.5] - 2026-12-02
+
+### Added
+
+- Python 3.15 support. On Python 3.15 the app installs PySide6-Essentials 6.12.1 or later (6.10 and 6.11 do not support it; 6.12.0 is excluded).
+
 ## [5.3.4] - 2026-12-02
 
 ### Fixed

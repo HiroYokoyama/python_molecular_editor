@@ -77,6 +77,10 @@ separate decisions.
   interpreter and VTK 9.7.1 has no CPython 3.15 wheel on PyPI. Do not advertise
   support before installation, full tests, and native rendering work on the
   supported operating systems.
+  *Met in 5.3.5:* VTK 9.7.2 and PySide6 6.12.1 ship CPython 3.15 wheels; the
+  unit, integration and GUI suites run on 3.15 on all three operating systems,
+  the launch probe boots the GUI there, and the Linux full-GUI tier renders on
+  3.15.
 
 Primary references checked on 2026-10-24:
 [RDKit release](https://github.com/rdkit/rdkit/releases/tag/Release_2026_09_1),
