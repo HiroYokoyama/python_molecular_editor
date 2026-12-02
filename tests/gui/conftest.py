@@ -953,9 +953,14 @@ def window(app, qtbot, monkeypatch, tmp_path):
     try:
         import moleditpy.ui.view_3d_logic as _mw3d
 
+        # Bind the original now: looking it up at call time finds this wrapper
+        # and recurses (endlessly on Python 3.15, which has no recursion limit
+        # for Python-to-Python calls).
+        _orig_draw_3d = _mw3d.View3DManager.draw_molecule_3d
+
         def _safe_draw(*a, **k):
             try:
-                return _mw3d.View3DManager.draw_molecule_3d(*a, **k)
+                return _orig_draw_3d(*a, **k)
             except Exception:
                 return None
 
