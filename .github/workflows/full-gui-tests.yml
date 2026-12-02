@@ -19,6 +19,9 @@ jobs:
   full-gui-linux:
     name: full-gui / ubuntu / py${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    # A hang outside a single test (pytest-timeout covers those) must not
+    # hold a runner for the default six hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +75,9 @@ jobs:
   full-gui-desktop:
     name: full-gui / ${{ matrix.os }} / py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    # A hang outside a single test (pytest-timeout covers those) must not
+    # hold a runner for the default six hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +117,9 @@ jobs:
   launch-probe:
     name: launch-probe / ${{ matrix.os }} / py${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    # A hang outside a single test (pytest-timeout covers those) must not
+    # hold a runner for the default six hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

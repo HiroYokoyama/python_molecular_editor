@@ -10,6 +10,9 @@ permissions:
 jobs:
   windows-exe:
     runs-on: windows-latest
+    # A hang outside a single test (pytest-timeout covers those) must not
+    # hold a runner for the default six hours.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
