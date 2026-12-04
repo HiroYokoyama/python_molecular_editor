@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `moleditpy -r NAME ...` and `--list-plugins` send log records to stderr instead of stdout, from WARNING up unless debug logging is on, so a plugin's output stays readable when piped or redirected (for example `--json > out.json`). The GUI logs as before.
+
 ## [5.3.5] - 2026-12-02
 
 ### Added
