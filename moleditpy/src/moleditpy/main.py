@@ -188,16 +188,27 @@ def _read_startup_log_settings() -> tuple[bool, bool]:
         return False, False
 
 
-def setup_logging() -> None:
-    """Configure root logger and install a global unhandled-exception handler."""
+def setup_logging(command_line: bool = False) -> None:
+    """Configure root logger and install a global unhandled-exception handler.
+
+    *command_line* is for ``--run-plugin`` / ``--list-plugins``: their stdout
+    may be read by another program (``moleditpy -r NAME ... --json > out``),
+    so log records go to stderr instead, from WARNING up unless debug logging
+    is on, and no error dialog is attached.
+    """
     log_to_file, log_level_debug = _read_startup_log_settings()
-    level = logging.DEBUG if log_level_debug else logging.INFO
+    if log_level_debug:
+        level = logging.DEBUG
+    elif command_line:
+        level = logging.WARNING
+    else:
+        level = logging.INFO
     fmt = "%(asctime)s [%(levelname)s] %(name)s (%(pathname)s:%(lineno)d): %(message)s"
 
     logging.basicConfig(
         level=level,
         format=fmt,
-        stream=sys.stdout,
+        stream=sys.stderr if command_line else sys.stdout,
         force=True,
     )
 
@@ -222,7 +233,7 @@ def setup_logging() -> None:
     # uncaught exceptions flow through here too via handle_exception's log call.
     # It is a GUI feature, so it is skipped in headless mode (MOLEDITPY_HEADLESS),
     # where a blocking modal would hang the run.
-    if not os.environ.get("MOLEDITPY_HEADLESS"):
+    if not command_line and not os.environ.get("MOLEDITPY_HEADLESS"):
         logging.getLogger().addHandler(_ErrorDialogHandler(log_path=active_log_path))
 
     def handle_exception(exc_type: Any, exc_value: Any, exc_traceback: Any) -> None:
@@ -277,8 +288,6 @@ def _run_plugin_command(args: argparse.Namespace) -> int:
 
 def main() -> None:
     """Parse CLI arguments, configure logging, and launch the GUI."""
-    setup_logging()
-
     if sys.platform == "win32":
         # Taskbar grouping ID follows the major version
         major = VERSION.split(".")[0] if VERSION and VERSION != "Unknown" else "0"
@@ -320,6 +329,10 @@ def main() -> None:
     argv, qt_options = _split_qt_options(sys.argv[1:])
     args, remaining = parser.parse_known_args(argv)
     remaining += qt_options
+
+    # Logging is configured after parsing, so a plugin command can keep its
+    # log records off stdout (see setup_logging).
+    setup_logging(command_line=args.run_plugin is not None or args.list_plugins)
 
     # Before the banner: a plugin's output may be read by another program
     # (`moleditpy -r job_server status | jq`), so nothing else goes to stdout.

@@ -393,3 +393,135 @@ def test_main_opens_the_window_through_the_lazy_module_attribute(monkeypatch):
     window_class.assert_called_once_with(initial_file="example.mol", safe_mode=True)
     window.show.assert_called_once()
     app.exec.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Command-line runs (-r / --list-plugins) keep log records off stdout
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def restore_root_logger():
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    yield root
+    for handler in root.handlers[:]:
+        if handler not in saved_handlers:
+            root.removeHandler(handler)
+            handler.close()
+    for handler in saved_handlers:
+        if handler not in root.handlers:
+            root.addHandler(handler)
+    root.setLevel(saved_level)
+
+
+def _stream_handlers(root):
+    return [h for h in root.handlers if type(h) is logging.StreamHandler]
+
+
+def _write_log_settings(tmp_path, **values):
+    folder = tmp_path / ".moleditpy"
+    folder.mkdir(exist_ok=True)
+    (folder / "settings.json").write_text(json.dumps(values), encoding="utf-8")
+
+
+def test_command_line_logging_goes_to_stderr_without_a_dialog(
+    monkeypatch, tmp_path, restore_root_logger
+):
+    monkeypatch.delenv("MOLEDITPY_HEADLESS", raising=False)
+    monkeypatch.setattr("os.path.expanduser", lambda _p: str(tmp_path))
+    main_mod.setup_logging(command_line=True)
+    root = restore_root_logger
+    streams = [h.stream for h in _stream_handlers(root)]
+    assert streams == [sys.stderr]
+    assert root.level == logging.WARNING
+    assert _dialog_handlers() == []
+
+
+def test_gui_logging_is_unchanged(monkeypatch, tmp_path, restore_root_logger):
+    monkeypatch.setenv("MOLEDITPY_HEADLESS", "1")
+    monkeypatch.setattr("os.path.expanduser", lambda _p: str(tmp_path))
+    main_mod.setup_logging()
+    root = restore_root_logger
+    assert [h.stream for h in _stream_handlers(root)] == [sys.stdout]
+    assert root.level == logging.INFO
+
+
+def test_command_line_honours_debug_logging(monkeypatch, tmp_path, restore_root_logger):
+    monkeypatch.setenv("MOLEDITPY_HEADLESS", "1")
+    monkeypatch.setattr("os.path.expanduser", lambda _p: str(tmp_path))
+    _write_log_settings(tmp_path, log_level_debug=True)
+    main_mod.setup_logging(command_line=True)
+    assert restore_root_logger.level == logging.DEBUG
+    assert [h.stream for h in _stream_handlers(restore_root_logger)] == [sys.stderr]
+
+
+def test_command_line_file_logging_announces_nothing_on_stdout(
+    monkeypatch, tmp_path, restore_root_logger, capsys
+):
+    """With file logging on, the 'File logging enabled' INFO line used to be the
+    first line of `moleditpy -r ... > out`."""
+    monkeypatch.setenv("MOLEDITPY_HEADLESS", "1")
+    monkeypatch.setattr("os.path.expanduser", lambda _p: str(tmp_path))
+    _write_log_settings(tmp_path, log_to_file=True)
+    main_mod.setup_logging(command_line=True)
+    logging.getLogger("plugin").warning("Not using the checkpoint")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Not using the checkpoint" in captured.err
+    assert "File logging enabled" not in captured.err
+    assert (tmp_path / ".moleditpy" / "moleditpy.log").exists()
+
+
+@pytest.mark.parametrize(
+    "argv, command_line",
+    [
+        (["moleditpy", "-r", "demo", "parse", "x.log", "--json"], True),
+        (["moleditpy", "--run-plugin", "demo"], True),
+        (["moleditpy", "--list-plugins"], True),
+        (["moleditpy", "example.mol"], False),
+    ],
+)
+def test_main_configures_logging_for_the_kind_of_run(monkeypatch, argv, command_line):
+    setup = MagicMock()
+    monkeypatch.setattr(main_mod, "setup_logging", setup)
+    monkeypatch.setattr(main_mod, "ctypes", MagicMock())
+    monkeypatch.setattr(main_mod, "_run_plugin_command", MagicMock(return_value=0))
+    monkeypatch.setattr(main_mod, "MainWindow", MagicMock(), raising=False)
+    app = MagicMock()
+    app.exec.return_value = 0
+    monkeypatch.setattr(main_mod, "QApplication", MagicMock(return_value=app))
+    monkeypatch.setattr(main_mod, "qInstallMessageHandler", MagicMock())
+    monkeypatch.setattr(main_mod, "QTimer", MagicMock())
+    monkeypatch.setattr(main_mod.sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        main_mod.main()
+    setup.assert_called_once_with(command_line=command_line)
+
+
+def test_plugin_warning_does_not_reach_redirected_stdout(
+    monkeypatch, tmp_path, restore_root_logger, capsys
+):
+    """The issue's case end to end: a plugin logs a warning while printing
+    JSON under `moleditpy -r`; stdout must stay parseable."""
+    monkeypatch.setenv("MOLEDITPY_HEADLESS", "1")
+    monkeypatch.setattr("os.path.expanduser", lambda _p: str(tmp_path))
+    monkeypatch.setattr(main_mod, "ctypes", MagicMock())
+
+    def fake_run(_args):
+        logging.getLogger("gaussian_result_analyzer").warning(
+            "Not using the checkpoint"
+        )
+        print(json.dumps({"scf_energy": -1.0}))
+        return 0
+
+    monkeypatch.setattr(main_mod, "_run_plugin_command", fake_run)
+    monkeypatch.setattr(
+        main_mod.sys, "argv", ["moleditpy", "-r", "demo", "parse", "a.log", "--json"]
+    )
+    with pytest.raises(SystemExit) as exited:
+        main_mod.main()
+    assert exited.value.code == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"scf_energy": -1.0}
+    assert "Not using the checkpoint" in captured.err
