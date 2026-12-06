@@ -1430,6 +1430,22 @@ body[data-lang="ja"] .lang-en {
   transition: none;
 }
 
+/* Line up tag, title, text and list across cards in the same row. */
+@supports (grid-template-rows: subgrid) {
+  .home-page .feature-card {
+    display: grid;
+    grid-row: span 4;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    justify-items: start;
+  }
+
+  .home-page .feature-card ul {
+    justify-self: stretch;
+    margin-top: 0;
+  }
+}
+
 .home-page .feature-card:hover {
   transform: none;
   border-color: #cbd6df;
@@ -1575,7 +1591,8 @@ body[data-lang="ja"] .lang-en {
 }
 
 .home-page .video-grid {
-  max-width: 960px;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: none;
   margin-left: 0;
 }
 
@@ -1755,6 +1772,10 @@ body[data-lang="ja"] .lang-en {
   }
 
   .workflow-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .home-page .video-grid {
     grid-template-columns: 1fr;
   }
 
