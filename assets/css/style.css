@@ -1508,6 +1508,7 @@ body[data-lang="ja"] .lang-en {
 .home-plugin-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 1.2rem;
   margin-top: 1.8rem;
 }
@@ -1523,6 +1524,19 @@ body[data-lang="ja"] .lang-en {
 
 .home-plugin-actions a:hover {
   color: #9bc8ff;
+}
+
+.home-plugin-actions .btn-on-dark {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid #3b5065;
+  color: #e6eef6;
+  text-decoration: none;
+}
+
+.home-plugin-actions .btn-on-dark:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: #5595e4;
+  color: #ffffff;
 }
 
 .plugin-code-window {
