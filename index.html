@@ -158,26 +158,16 @@
           <div class="feature-card">
             <span class="feature-tag">01 / 2D Canvas</span>
             <h3>
-              <span class="lang-en">Intuitive 2D Drawing</span>
-              <span class="lang-ja">直感的な2D描画と編集</span>
+              <span class="lang-en">2D Drawing</span>
+              <span class="lang-ja">2D描画</span>
             </h3>
-            <p>
-              <span class="lang-en">Draw and edit structures with the mouse on a fast PySide6 canvas.</span>
-              <span class="lang-ja">軽快なキャンバスで、マウス操作で描画・編集。</span>
-            </p>
             <ul class="lang-en">
-              <li>Benzene and 3–9 membered ring templates with live preview</li>
-              <li>Alkyl chain tool with automated 15° angle snapping</li>
-              <li>Full periodic table element selector</li>
-              <li>Formal charges, radicals, and stereochemical bonds</li>
-              <li>Fragment clipboard operations (Cut, Copy, Paste)</li>
+              <li>Draw by hand or paste SMILES</li>
+              <li>Charges, radicals and stereo bonds</li>
             </ul>
             <ul class="lang-ja">
-              <li>ベンゼン環・3〜9員環のテンプレート</li>
-              <li>アルキル鎖ツール（15°スナップ）</li>
-              <li>周期表から全元素を選択</li>
-              <li>形式電荷・ラジカル・立体結合（Wedge/Dash）</li>
-              <li>フラグメントのカット・コピー・ペースト</li>
+              <li>手描き、またはSMILESから</li>
+              <li>電荷・ラジカル・立体結合</li>
             </ul>
           </div>
 
@@ -185,78 +175,54 @@
           <div class="feature-card">
             <span class="feature-tag">02 / 3D Modeling</span>
             <h3>
-              <span class="lang-en">Interactive 3D Editing</span>
-              <span class="lang-ja">3D可視化と高度な構造編集</span>
+              <span class="lang-en">3D Structures</span>
+              <span class="lang-ja">3D構造</span>
             </h3>
-            <p>
-              <span class="lang-en">Generate conformers and adjust geometry directly in the 3D view.</span>
-              <span class="lang-ja">RDKitで配座を生成し、3Dビューで直接構造を編集。</span>
-            </p>
             <ul class="lang-en">
-              <li>Drag atoms directly in 3D</li>
-              <li>Set bond lengths, angles and dihedrals exactly</li>
-              <li>Axis alignment, best-fit plane projection, and mirroring</li>
-              <li>Constrained MMFF94 / UFF optimization</li>
-              <li>Ball &amp; Stick, CPK, Wireframe, and Stick visualization styles</li>
+              <li>3D coordinates from the 2D drawing</li>
+              <li>Exact lengths, angles and dihedrals</li>
+              <li>MMFF94 / UFF pre-optimization</li>
             </ul>
             <ul class="lang-ja">
-              <li>3Dビューで原子を直接ドラッグ</li>
-              <li>結合長・結合角・二面角を数値で指定</li>
-              <li>軸整列・平面フィット・鏡像</li>
-              <li>制約付き力場最適化（MMFF94 / UFF）</li>
-              <li>ボール＆スティック・CPK・ワイヤーフレーム・スティック</li>
+              <li>2Dの図から3D座標を生成</li>
+              <li>結合長・角度・二面角を数値で指定</li>
+              <li>MMFF94 / UFF で前最適化</li>
             </ul>
           </div>
 
           <!-- Feature 3 -->
           <div class="feature-card">
-            <span class="feature-tag">03 / Properties &amp; IO</span>
+            <span class="feature-tag">03 / Files &amp; Figures</span>
             <h3>
-              <span class="lang-en">Properties &amp; Export</span>
-              <span class="lang-ja">特性確認とファイル出力</span>
+              <span class="lang-en">Files &amp; Figures</span>
+              <span class="lang-ja">ファイルと図</span>
             </h3>
-            <p>
-              <span class="lang-en">Check properties and export for calculations, 3D printing and figures.</span>
-              <span class="lang-ja">分子特性を確認し、計算・3Dプリント・図版用に出力。</span>
-            </p>
             <ul class="lang-en">
-              <li>Calculated properties: formula, weight, SMILES, LogP, TPSA</li>
-              <li>Chiral centers with R/S labels in 3D</li>
-              <li>Format support: MOL, SDF, XYZ, SMILES, and InChI</li>
-              <li>3D printing support: STL and OBJ/MTL export</li>
-              <li>High-resolution image export (PNG &amp; SVG)</li>
+              <li>XYZ, MOL and SDF in and out</li>
+              <li>Images for papers (PNG, SVG)</li>
             </ul>
             <ul class="lang-ja">
-              <li>分子式・分子量・SMILES・LogP・TPSA</li>
-              <li>キラル中心の自動認識と3DでのR/S表示</li>
-              <li>MOL・SDF・XYZ・SMILES・InChIの入出力</li>
-              <li>3Dプリント向けSTL / OBJ / MTL出力</li>
-              <li>高解像度画像（2D/3D PNG、2D SVG）</li>
+              <li>XYZ・MOL・SDFの入出力</li>
+              <li>論文用の画像（PNG、SVG）</li>
             </ul>
           </div>
 
           <!-- Feature 4 -->
           <div class="feature-card">
-            <span class="feature-tag">04 / Results</span>
+            <span class="feature-tag">04 / Plugins</span>
             <h3>
-              <span class="lang-en">Read the Results</span>
-              <span class="lang-ja">計算結果を読み解く</span>
+              <span class="lang-en">Calculations via Plugins</span>
+              <span class="lang-ja">プラグインで計算へ</span>
             </h3>
-            <p>
-              <span class="lang-en">Open output from programs such as ORCA and Gaussian, and see it on the same molecule.</span>
-              <span class="lang-ja">ORCAやGaussianなどの出力を開き、同じ分子の上で確認。</span>
-            </p>
             <ul class="lang-en">
-              <li>Energies and optimization steps</li>
-              <li>Simulated IR, UV-Vis and NMR spectra</li>
-              <li>Optimization paths and final structures</li>
-              <li>Through the official result-analyzer plugins (<a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">Plugin Explorer</a>)</li>
+              <li>Input files for ORCA, Gaussian and more</li>
+              <li>Result analysis: energies, spectra</li>
+              <li>From the <a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">Plugin Explorer</a></li>
             </ul>
             <ul class="lang-ja">
-              <li>エネルギーと最適化の各ステップ</li>
-              <li>IR・UV-Vis・NMRのシミュレーションスペクトル</li>
-              <li>最適化の軌跡と最終構造</li>
-              <li>公式のリザルトアナライザープラグインで対応（<a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">Plugin Explorer</a>）</li>
+              <li>ORCA・Gaussianなどの入力ファイル作成</li>
+              <li>結果の解析：エネルギー、スペクトル</li>
+              <li><a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">Plugin Explorer</a> から導入</li>
             </ul>
           </div>
 
@@ -271,7 +237,7 @@
           <h2 id="plugins-title"><span class="lang-en">Make the editor fit your research—not the other way around.</span><span class="lang-ja">研究に合わせて、エディターを拡張。</span></h2>
           <p><span class="lang-en">A few lines of Python add a menu action, work with the current molecule, or connect your own calculation.</span><span class="lang-ja">数行のPythonで、メニューの追加、分子データの処理、独自計算との連携ができます。</span></p>
           <div class="home-plugin-actions">
-            <a class="btn btn-primary" href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener"><span class="lang-en">Find plugins in the Plugin Explorer</span><span class="lang-ja">Plugin Explorer でプラグインを探す</span></a>
+            <a class="btn btn-on-dark" href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener"><span class="lang-en">Plugin Explorer</span><span class="lang-ja">Plugin Explorer</span></a>
             <a href="docs/PLUGIN_DEVELOPMENT_MANUAL_V5.html"><span class="lang-en">Plugin API guide</span><span class="lang-ja">プラグイン開発ガイド</span></a>
           </div>
         </div>
