@@ -1434,7 +1434,8 @@ body[data-lang="ja"] .lang-en {
 @supports (grid-template-rows: subgrid) {
   .home-page .feature-card {
     display: grid;
-    grid-row: span 4;
+    grid-row: span 3;
+    min-height: 0;
     grid-template-rows: subgrid;
     row-gap: 0;
     justify-items: start;
