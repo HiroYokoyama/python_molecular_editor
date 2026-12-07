@@ -12,15 +12,18 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict
 
 # RDKit imports (explicit to satisfy flake8 and used features)
 from rdkit import Chem
-from rdkit.Chem import rdDepictor, rdmolops
+from rdkit.Chem import rdCIPLabeler, rdDepictor, rdmolops
 
 # PySide6 Modules
 from PySide6.QtCore import QPointF, QTimer
 from PySide6.QtWidgets import QInputDialog
+
+from ..core.molecular_data import RS_LABELS
 
 
 # --- Classes ---
@@ -99,6 +102,30 @@ class StringImporterManager:
                     a1_item, a2_item, bond_order=int(b_type), bond_stereo=stereo
                 )
 
+    def _label_stereocenters(
+        self, mol: Any, rdkit_idx_to_my_id: Dict[int, int]
+    ) -> None:
+        """Give each specified stereocenter its CIP R/S label in the editor.
+
+        The label fixes the configuration the string specified, so later
+        edits to the wedges cannot silently invert it, and shows it on the
+        2D canvas.
+        """
+        try:
+            probe = Chem.Mol(mol)
+            rdCIPLabeler.AssignCIPLabels(probe)
+        except (RuntimeError, ValueError) as e:
+            logging.warning("CIP labelling of the imported molecule failed: %s", e)
+            return
+        scene = self.host.init_manager.scene
+        for atom in probe.GetAtoms():
+            if not atom.HasProp("_CIPCode"):
+                continue
+            label = atom.GetProp("_CIPCode")
+            atom_id = rdkit_idx_to_my_id.get(atom.GetIdx())
+            if label in RS_LABELS and atom_id is not None:
+                scene.set_atom_rs_label(scene.atom_items[atom_id], label)
+
     def _place_mol_atoms(
         self, mol: Any, conf: Any, place_center: QPointF
     ) -> Dict[int, int]:
@@ -157,6 +184,7 @@ class StringImporterManager:
                 mol, mol.GetConformer(), place_center
             )
             self._place_mol_bonds(mol, rdkit_idx_to_my_id)
+            self._label_stereocenters(mol, rdkit_idx_to_my_id)
 
             self.host.statusBar().showMessage("Successfully loaded from SMILES.")
             self.host.init_manager.scene.update_all_items()
@@ -195,6 +223,7 @@ class StringImporterManager:
                 mol, mol.GetConformer(), place_center
             )
             self._place_mol_bonds(mol, rdkit_idx_to_my_id)
+            self._label_stereocenters(mol, rdkit_idx_to_my_id)
 
             self.host.statusBar().showMessage("Successfully loaded from InChI.")
             self.host.init_manager.scene.update_all_items()

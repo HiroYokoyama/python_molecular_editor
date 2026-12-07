@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Importing SMILES or InChI now gives every stereocenter the string specifies its R/S label in the 2D editor, alongside the wedges it already drew. The configuration is shown on the canvas and fixed: redrawing or flipping a wedge later no longer silently inverts it. Unspecified centers and pseudo-asymmetric (r/s) centers stay unlabelled.
+
 ### Fixed
 
 - `moleditpy -r NAME ...` and `--list-plugins` send log records to stderr instead of stdout, from WARNING up unless debug logging is on, so a plugin's output stays readable when piped or redirected (for example `--json > out.json`). The GUI logs as before.
