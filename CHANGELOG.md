@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.3.6] - 2026-12-08
+
 ### Changed
 
 - Importing SMILES or InChI now gives every stereocenter the string specifies its R/S label in the 2D editor, alongside the wedges it already drew. The configuration is shown on the canvas and fixed: redrawing or flipping a wedge later no longer silently inverts it. Unspecified centers and pseudo-asymmetric (r/s) centers stay unlabelled.
