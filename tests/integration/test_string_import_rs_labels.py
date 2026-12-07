@@ -1,4 +1,4 @@
-"""SMILES/InChI import fixes and shows R/S on the real 2D scene."""
+"""SMILES/InChI import on the real 2D scene: R/S labels and placement."""
 
 import pytest
 from PySide6.QtCore import QTimer
@@ -63,3 +63,19 @@ def test_imported_labels_hold_configuration_when_wedges_flip(window):
     mirror = {aid: "S" if rs == "R" else "R" for aid, rs in labels.items()}
     assert drawn_chirality(data, use_rs_labels=False) == mirror
     assert drawn_chirality(data) == labels
+
+
+def test_sequential_imports_do_not_overlap_on_scene(window):
+    """Drawn atom items of consecutive imports occupy separate x ranges."""
+    items = window.init_manager.scene.atom_items
+    importer = window.string_importer_manager
+    with patch.object(QTimer, "singleShot"):
+        importer.load_from_smiles(L_THREONINE)
+        first = set(items)
+        importer.load_from_smiles("C[C@@H]1CCCC[C@@H]1C")
+        importer.load_from_inchi(L_ALANINE_INCHI)
+    second = set(items) - first
+
+    assert max(items[i].pos().x() for i in first) < min(
+        items[i].pos().x() for i in second
+    )

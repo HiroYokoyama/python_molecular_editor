@@ -3,7 +3,12 @@
 import pytest
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
-from moleditpy.ui.string_importers import StringImporterManager
+from rdkit.Chem import rdDepictor
+from moleditpy.ui.string_importers import (
+    IMPORT_GAP,
+    SCALE_FACTOR,
+    StringImporterManager,
+)
 from PySide6.QtCore import QPointF, QTimer
 from unittest.mock import patch
 
@@ -249,6 +254,55 @@ def test_placement_center_supports_tuple_positions(mock_parser_host):
     center = importer._placement_center()
     assert center.x() == 130.0
     assert center.y() == 10.0
+
+
+def test_placement_center_adds_left_extent(mock_parser_host):
+    """The new molecule's center moves right by its own left half-width."""
+    importer = DummyImporter(mock_parser_host)
+    importer.data.atoms = {1: {"pos": QPointF(100.0, 0.0)}}
+    center = importer._placement_center(left_extent=35.0)
+    assert center.x() == 100.0 + IMPORT_GAP + 35.0
+
+
+def test_left_extent_is_center_to_leftmost_atom():
+    """Mean x minus min x, in scene pixels."""
+    mol = Chem.MolFromSmiles("CCCCCC")
+    rdDepictor.Compute2DCoords(mol)
+    conf = mol.GetConformer()
+    xs = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
+    expected = (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
+    assert StringImporterManager._left_extent(mol) == pytest.approx(expected)
+    assert expected > IMPORT_GAP  # wide enough that centering alone overlapped
+
+
+def _x_range(data, ids):
+    xs = [
+        data.atoms[i]["pos"].x()
+        if hasattr(data.atoms[i]["pos"], "x")
+        else data.atoms[i]["pos"][0]
+        for i in ids
+    ]
+    return min(xs), max(xs)
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("CCCCCCCCCC", "CCCCCCCCCC"),
+        ("N[C@@H]([C@H](O)C)C(=O)O", "C[C@@H]1CCCC[C@@H]1C"),
+        ("c1ccc2ccccc2c1", "CCO"),
+    ],
+)
+def test_sequential_imports_do_not_overlap(mock_parser_host, first, second):
+    """A second import starts IMPORT_GAP right of the first one's rightmost atom."""
+    data = _load_and_get_data(mock_parser_host, "load_from_smiles", first)
+    first_ids = set(data.atoms)
+    _load_and_get_data(mock_parser_host, "load_from_smiles", second)
+    second_ids = set(data.atoms) - first_ids
+
+    _, first_right = _x_range(data, first_ids)
+    second_left, _ = _x_range(data, second_ids)
+    assert second_left == pytest.approx(first_right + IMPORT_GAP)
 
 
 def test_placement_center_uses_viewport_when_empty(mock_parser_host):
