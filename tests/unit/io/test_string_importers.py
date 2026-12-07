@@ -275,6 +275,11 @@ def test_left_extent_is_center_to_leftmost_atom():
     assert expected > IMPORT_GAP  # wide enough that centering alone overlapped
 
 
+def test_left_extent_of_empty_molecule_is_zero():
+    """An atom-less molecule has no conformer; the guard must come first."""
+    assert StringImporterManager._left_extent(Chem.Mol()) == 0.0
+
+
 def _x_range(data, ids):
     xs = [
         data.atoms[i]["pos"].x()

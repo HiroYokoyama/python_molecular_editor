@@ -135,10 +135,10 @@ class StringImporterManager:
     @staticmethod
     def _left_extent(mol: Any) -> float:
         """Scene width from the molecule's placement center to its leftmost atom."""
+        if mol.GetNumAtoms() == 0:
+            return 0.0
         conf = mol.GetConformer()
         xs: List[float] = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
-        if not xs:
-            return 0.0
         return (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
 
     def _place_mol_atoms(
