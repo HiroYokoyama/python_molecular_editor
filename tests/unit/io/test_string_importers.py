@@ -3,7 +3,12 @@
 import pytest
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
-from moleditpy.ui.string_importers import StringImporterManager
+from rdkit.Chem import rdDepictor
+from moleditpy.ui.string_importers import (
+    IMPORT_GAP,
+    SCALE_FACTOR,
+    StringImporterManager,
+)
 from PySide6.QtCore import QPointF, QTimer
 from unittest.mock import patch
 
@@ -251,6 +256,60 @@ def test_placement_center_supports_tuple_positions(mock_parser_host):
     assert center.y() == 10.0
 
 
+def test_placement_center_adds_left_extent(mock_parser_host):
+    """The new molecule's center moves right by its own left half-width."""
+    importer = DummyImporter(mock_parser_host)
+    importer.data.atoms = {1: {"pos": QPointF(100.0, 0.0)}}
+    center = importer._placement_center(left_extent=35.0)
+    assert center.x() == 100.0 + IMPORT_GAP + 35.0
+
+
+def test_left_extent_is_center_to_leftmost_atom():
+    """Mean x minus min x, in scene pixels."""
+    mol = Chem.MolFromSmiles("CCCCCC")
+    rdDepictor.Compute2DCoords(mol)
+    conf = mol.GetConformer()
+    xs = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
+    expected = (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
+    assert StringImporterManager._left_extent(mol) == pytest.approx(expected)
+    assert expected > IMPORT_GAP  # wide enough that centering alone overlapped
+
+
+def test_left_extent_of_empty_molecule_is_zero():
+    """An atom-less molecule has no conformer; the guard must come first."""
+    assert StringImporterManager._left_extent(Chem.Mol()) == 0.0
+
+
+def _x_range(data, ids):
+    xs = [
+        data.atoms[i]["pos"].x()
+        if hasattr(data.atoms[i]["pos"], "x")
+        else data.atoms[i]["pos"][0]
+        for i in ids
+    ]
+    return min(xs), max(xs)
+
+
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ("CCCCCCCCCC", "CCCCCCCCCC"),
+        ("N[C@@H]([C@H](O)C)C(=O)O", "C[C@@H]1CCCC[C@@H]1C"),
+        ("c1ccc2ccccc2c1", "CCO"),
+    ],
+)
+def test_sequential_imports_do_not_overlap(mock_parser_host, first, second):
+    """A second import starts IMPORT_GAP right of the first one's rightmost atom."""
+    data = _load_and_get_data(mock_parser_host, "load_from_smiles", first)
+    first_ids = set(data.atoms)
+    _load_and_get_data(mock_parser_host, "load_from_smiles", second)
+    second_ids = set(data.atoms) - first_ids
+
+    _, first_right = _x_range(data, first_ids)
+    second_left, _ = _x_range(data, second_ids)
+    assert second_left == pytest.approx(first_right + IMPORT_GAP)
+
+
 def test_placement_center_uses_viewport_when_empty(mock_parser_host):
     importer = DummyImporter(mock_parser_host)
     importer.data.atoms = {}
@@ -366,3 +425,134 @@ def test_smiles_without_radical_stays_unpaired_free(mock_parser_host):
     data = _load_and_get_data(mock_parser_host, "load_from_smiles", "CCO")
 
     assert all(a.get("radical", 0) == 0 for a in data.atoms.values())
+
+
+# =============================================================================
+# R/S labels on import
+# =============================================================================
+
+
+def _import_with_rs_labels(mock_parser_host, method, text):
+    """Import *text* with label storage wired to data; return the data."""
+    data = mock_parser_host.state_manager.data
+
+    def _set_label(item, label):
+        data.atoms[item.atom_id]["rs"] = label
+
+    mock_parser_host.init_manager.scene.set_atom_rs_label.side_effect = _set_label
+    return _load_and_get_data(mock_parser_host, method, text)
+
+
+def _rs_labels(data):
+    return {aid: a["rs"] for aid, a in data.atoms.items() if "rs" in a}
+
+
+def _symbol_labels(data):
+    return sorted(
+        (data.atoms[aid]["symbol"], rs) for aid, rs in _rs_labels(data).items()
+    )
+
+
+@pytest.mark.parametrize(
+    "smiles,expected",
+    [
+        ("F[C@H](Cl)Br", [("C", "R")]),
+        ("F[C@@H](Cl)Br", [("C", "S")]),
+        ("C[C@H](N)C(=O)O", [("C", "S")]),  # L-alanine
+        ("N[C@@H]([C@H](O)C)C(=O)O", [("C", "R"), ("C", "S")]),  # L-threonine
+        ("C[C@@H]1CCCC[C@H]1C", [("C", "R"), ("C", "R")]),  # trans
+        ("C[C@@H]1CCCC[C@@H]1C", [("C", "R"), ("C", "S")]),  # cis, meso
+    ],
+)
+def test_smiles_stereocenters_get_cip_labels(mock_parser_host, smiles, expected):
+    """Every specified stereocenter is labelled with RDKit's CIP R/S."""
+    data = _import_with_rs_labels(mock_parser_host, "load_from_smiles", smiles)
+    assert _symbol_labels(data) == expected
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C[C@H](N)C(=O)O",
+        "N[C@@H]([C@H](O)C)C(=O)O",
+        "C[C@@H]1CCCC[C@@H]1C",
+        "OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O",  # beta-D-glucose
+    ],
+)
+def test_smiles_rs_labels_agree_with_wedges(mock_parser_host, smiles):
+    """The wedges alone already read as the labels: both say the same thing."""
+    from moleditpy.core.stereo_check import drawn_chirality
+
+    data = _import_with_rs_labels(mock_parser_host, "load_from_smiles", smiles)
+    labels = _rs_labels(data)
+    assert labels
+    assert drawn_chirality(data, use_rs_labels=False) == labels
+
+
+@pytest.mark.parametrize("smiles", ["CC(O)CC", "CCO", "C[C@H](C)O", "C/C=C/C"])
+def test_smiles_without_rs_center_sets_no_labels(mock_parser_host, smiles):
+    """Unspecified centers, achiral atoms and E/Z bonds get no R/S label."""
+    data = _import_with_rs_labels(mock_parser_host, "load_from_smiles", smiles)
+    assert _rs_labels(data) == {}
+    mock_parser_host.init_manager.scene.set_atom_rs_label.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C[C@@H]1CC[C@H](O)CC1",  # cis/trans ring: CIP r/s, not R/S
+        "O[C@@H]1[C@@H](O)[C@H](O)[C@@H](O)[C@H](O)[C@H]1O",  # myo-inositol
+    ],
+)
+def test_smiles_pseudoasymmetric_centers_are_not_labelled(mock_parser_host, smiles):
+    """Lowercase r/s centers get no R/S label; the label editor only takes R/S."""
+    data = _import_with_rs_labels(mock_parser_host, "load_from_smiles", smiles)
+    assert _rs_labels(data) == {}
+
+
+def test_second_import_labels_only_new_atoms(mock_parser_host):
+    """Labels land on the second molecule's own atoms, not the first's."""
+    data = _import_with_rs_labels(mock_parser_host, "load_from_smiles", "CCO")
+    first_ids = set(data.atoms)
+    _import_with_rs_labels(mock_parser_host, "load_from_smiles", "F[C@H](Cl)Br")
+    labelled = set(_rs_labels(data))
+    assert labelled and not labelled & first_ids
+
+
+def test_rs_labels_set_before_undo_snapshot(mock_parser_host):
+    """The undo snapshot must already contain the labels."""
+    seen = []
+    mock_parser_host.edit_actions_manager.push_undo_state.side_effect = lambda: (
+        seen.append(dict(_rs_labels(mock_parser_host.state_manager.data)))
+    )
+    _import_with_rs_labels(mock_parser_host, "load_from_smiles", "F[C@H](Cl)Br")
+    assert [list(s.values()) for s in seen] == [["R"]]
+
+
+@pytest.mark.parametrize(
+    "inchi,expected",
+    [
+        ("InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m0/s1", ["S"]),
+        ("InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)/t2-/m1/s1", ["R"]),
+        ("InChI=1S/C3H7NO2/c1-2(4)3(5)6/h2H,4H2,1H3,(H,5,6)", []),
+    ],
+)
+def test_inchi_stereo_layer_becomes_rs_labels(mock_parser_host, inchi, expected):
+    """InChI /t /m stereo layers carry over as R/S labels; none without them."""
+    data = _import_with_rs_labels(mock_parser_host, "load_from_inchi", inchi)
+    assert list(_rs_labels(data).values()) == expected
+
+
+def test_rs_labelling_failure_still_loads(mock_parser_host, caplog):
+    """A CIP labeller failure is logged and the molecule still loads."""
+    with patch(
+        "moleditpy.ui.string_importers.rdCIPLabeler.AssignCIPLabels",
+        side_effect=RuntimeError("cip"),
+    ):
+        data = _import_with_rs_labels(
+            mock_parser_host, "load_from_smiles", "F[C@H](Cl)Br"
+        )
+    assert len(data.atoms) == 4
+    assert _rs_labels(data) == {}
+    assert _last_status(mock_parser_host) == "Successfully loaded from SMILES."
+    assert "CIP labelling of the imported molecule failed" in caplog.text

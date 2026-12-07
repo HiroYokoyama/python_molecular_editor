@@ -12,15 +12,23 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import logging
+from typing import Any, Dict, List
 
 # RDKit imports (explicit to satisfy flake8 and used features)
 from rdkit import Chem
-from rdkit.Chem import rdDepictor, rdmolops
+from rdkit.Chem import rdCIPLabeler, rdDepictor, rdmolops
 
 # PySide6 Modules
 from PySide6.QtCore import QPointF, QTimer
 from PySide6.QtWidgets import QInputDialog
+
+from ..core.molecular_data import RS_LABELS
+
+# Scene pixels per RDKit 2D-depiction unit (one bond length is ~1.5 units).
+SCALE_FACTOR = 50.0
+# Horizontal gap between an imported molecule and the atoms already drawn.
+IMPORT_GAP = 80.0
 
 
 # --- Classes ---
@@ -47,12 +55,13 @@ class StringImporterManager:
         if ok and inchi:
             self.load_from_inchi(inchi)
 
-    def _placement_center(self) -> QPointF:
+    def _placement_center(self, left_extent: float = 0.0) -> QPointF:
         """Return the scene point where the next imported molecule should be centered.
 
-        If the editor already contains atoms, offset to the right of the
-        rightmost atom so the new fragment does not overlap.  Otherwise use
-        the current viewport center.
+        If the editor already contains atoms, the new molecule's left edge is
+        put IMPORT_GAP to the right of the rightmost atom, so its center goes
+        *left_extent* (its center-to-left-edge width) further right and the two
+        do not overlap. Otherwise use the current viewport center.
         """
         existing = self.host.state_manager.data.atoms
         if existing:
@@ -67,7 +76,7 @@ class StringImporterManager:
 
             max_x = max(_x(v) for v in existing.values())
             avg_y = sum(_y(v) for v in existing.values()) / len(existing)
-            return QPointF(max_x + 80.0, avg_y)
+            return QPointF(max_x + IMPORT_GAP + left_extent, avg_y)
 
         return self.host.init_manager.view_2d.mapToScene(  # type: ignore[no-any-return]
             self.host.init_manager.view_2d.viewport().rect().center()
@@ -99,11 +108,43 @@ class StringImporterManager:
                     a1_item, a2_item, bond_order=int(b_type), bond_stereo=stereo
                 )
 
+    def _label_stereocenters(
+        self, mol: Any, rdkit_idx_to_my_id: Dict[int, int]
+    ) -> None:
+        """Give each specified stereocenter its CIP R/S label in the editor.
+
+        The label fixes the configuration the string specified, so later
+        edits to the wedges cannot silently invert it, and shows it on the
+        2D canvas.
+        """
+        try:
+            probe = Chem.Mol(mol)
+            rdCIPLabeler.AssignCIPLabels(probe)
+        except (RuntimeError, ValueError) as e:
+            logging.warning("CIP labelling of the imported molecule failed: %s", e)
+            return
+        scene = self.host.init_manager.scene
+        for atom in probe.GetAtoms():
+            if not atom.HasProp("_CIPCode"):
+                continue
+            label = atom.GetProp("_CIPCode")
+            atom_id = rdkit_idx_to_my_id.get(atom.GetIdx())
+            if label in RS_LABELS and atom_id is not None:
+                scene.set_atom_rs_label(scene.atom_items[atom_id], label)
+
+    @staticmethod
+    def _left_extent(mol: Any) -> float:
+        """Scene width from the molecule's placement center to its leftmost atom."""
+        if mol.GetNumAtoms() == 0:
+            return 0.0
+        conf = mol.GetConformer()
+        xs: List[float] = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
+        return (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
+
     def _place_mol_atoms(
         self, mol: Any, conf: Any, place_center: QPointF
     ) -> Dict[int, int]:
         """Create atoms in the 2D scene and return rdkit_idx → atom_id mapping."""
-        SCALE_FACTOR = 50.0
         positions = [conf.GetAtomPosition(i) for i in range(mol.GetNumAtoms())]
         mol_center_x = (
             sum(p.x for p in positions) / len(positions) if positions else 0.0
@@ -127,6 +168,32 @@ class StringImporterManager:
             rdkit_idx_to_my_id[i] = atom_id
         return rdkit_idx_to_my_id
 
+    @staticmethod
+    def _prepare_2d(mol: Any) -> None:
+        """Lay *mol* out in 2D, kekulized, with wedges for its stereocenters."""
+        rdDepictor.Compute2DCoords(mol)
+        Chem.Kekulize(mol)
+        rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
+        rdmolops.WedgeMolBonds(mol, mol.GetConformer())
+
+    def _add_to_scene(self, mol: Any, source: str) -> None:
+        """Draw a prepared *mol* right of any existing atoms; *source* names the format."""
+        try:
+            place_center = self._placement_center(self._left_extent(mol))
+            rdkit_idx_to_my_id = self._place_mol_atoms(
+                mol, mol.GetConformer(), place_center
+            )
+            self._place_mol_bonds(mol, rdkit_idx_to_my_id)
+            self._label_stereocenters(mol, rdkit_idx_to_my_id)
+
+            self.host.statusBar().showMessage(f"Successfully loaded from {source}.")
+            self.host.init_manager.scene.update_all_items()
+            self.host.edit_actions_manager.push_undo_state()
+            QTimer.singleShot(0, self.host.view_3d_manager.fit_to_view)
+
+        except (AttributeError, RuntimeError, ValueError, TypeError) as e:
+            self.host.statusBar().showMessage(f"Error loading from {source}: {e}")
+
     def load_from_smiles(self, smiles_string: str) -> None:
         """Add a molecule from a SMILES string to the 2D editor."""
         cleaned_smiles = smiles_string.strip()
@@ -138,12 +205,7 @@ class StringImporterManager:
             mol = Chem.MolFromSmiles(cleaned_smiles)
             if mol is None:
                 raise ValueError("Invalid SMILES string.")
-
-            rdDepictor.Compute2DCoords(mol)
-            Chem.Kekulize(mol)
-            rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
-            conf = mol.GetConformer()
-            rdmolops.WedgeMolBonds(mol, conf)
+            self._prepare_2d(mol)
         except ValueError as e:
             self.host.statusBar().showMessage(f"Invalid SMILES: {e}")
             return
@@ -151,20 +213,7 @@ class StringImporterManager:
             self.host.statusBar().showMessage(f"Error parsing SMILES: {e}")
             return
 
-        try:
-            place_center = self._placement_center()
-            rdkit_idx_to_my_id = self._place_mol_atoms(
-                mol, mol.GetConformer(), place_center
-            )
-            self._place_mol_bonds(mol, rdkit_idx_to_my_id)
-
-            self.host.statusBar().showMessage("Successfully loaded from SMILES.")
-            self.host.init_manager.scene.update_all_items()
-            self.host.edit_actions_manager.push_undo_state()
-            QTimer.singleShot(0, self.host.view_3d_manager.fit_to_view)
-
-        except (AttributeError, RuntimeError, ValueError, TypeError) as e:
-            self.host.statusBar().showMessage(f"Error loading from SMILES: {e}")
+        self._add_to_scene(mol, "SMILES")
 
     def load_from_inchi(self, inchi_string: str) -> None:
         """Add a molecule from an InChI string to the 2D editor."""
@@ -176,12 +225,7 @@ class StringImporterManager:
                 if not cleaned_inchi:
                     raise ValueError("InChI string was empty.")
                 raise ValueError("Invalid InChI string.")
-
-            rdDepictor.Compute2DCoords(mol)
-            Chem.Kekulize(mol)
-            rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
-            conf = mol.GetConformer()
-            rdmolops.WedgeMolBonds(mol, conf)
+            self._prepare_2d(mol)
         except ValueError as e:
             self.host.statusBar().showMessage(f"Invalid InChI: {e}")
             return
@@ -189,17 +233,4 @@ class StringImporterManager:
             self.host.statusBar().showMessage(f"Error parsing InChI: {e}")
             return
 
-        try:
-            place_center = self._placement_center()
-            rdkit_idx_to_my_id = self._place_mol_atoms(
-                mol, mol.GetConformer(), place_center
-            )
-            self._place_mol_bonds(mol, rdkit_idx_to_my_id)
-
-            self.host.statusBar().showMessage("Successfully loaded from InChI.")
-            self.host.init_manager.scene.update_all_items()
-            self.host.edit_actions_manager.push_undo_state()
-            QTimer.singleShot(0, self.host.view_3d_manager.fit_to_view)
-
-        except (AttributeError, RuntimeError, ValueError, TypeError) as e:
-            self.host.statusBar().showMessage(f"Error loading from InChI: {e}")
+        self._add_to_scene(mol, "InChI")
