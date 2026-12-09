@@ -527,6 +527,49 @@ def test_pmeprj_keeps_molecule_properties(dummy_window):
     assert restored.GetProp("moleditpy_cell") == '{"lattice":[[5,0,0],[0,5,0],[0,0,5]]}'
 
 
+def _mol_with_ghost_label(mw):
+    base = Chem.AddHs(Chem.MolFromSmiles("N"))
+    AllChem.EmbedMolecule(base, randomSeed=1)
+    rw = Chem.RWMol(base)
+    ghost = Chem.Atom(0)
+    ghost.SetProp("custom_symbol", "H:")
+    idx = rw.AddAtom(ghost)
+    rw.GetConformer().SetAtomPosition(idx, (0.0, 0.0, 2.0))
+    mol = rw.GetMol()
+    mol.GetAtomWithIdx(0).SetProp("xyz_original_symbol", "N1")
+    mw.view_3d_manager.current_mol = mol
+    return idx
+
+
+def test_undo_state_keeps_atom_labels(dummy_window):
+    """Ghost-atom labels live on atoms; an undo/redo snapshot must keep them."""
+    mw = dummy_window
+    mw.state_manager.data.add_atom("N", QPointF(5, 5))
+    idx = _mol_with_ghost_label(mw)
+
+    state = mw.get_current_state()
+    mw.view_3d_manager.current_mol = None
+    mw.set_state_from_data(state)
+
+    restored = mw.view_3d_manager.current_mol
+    assert restored.GetAtomWithIdx(idx).GetProp("custom_symbol") == "H:"
+    assert restored.GetAtomWithIdx(0).GetProp("xyz_original_symbol") == "N1"
+
+
+def test_pmeprj_keeps_atom_labels(dummy_window):
+    """The same atom labels survive a project save and load."""
+    mw = dummy_window
+    mw.state_manager.data.add_atom("N", QPointF(5, 5))
+    idx = _mol_with_ghost_label(mw)
+
+    json_data = mw.create_json_data()
+    mw.view_3d_manager.current_mol = None
+    mw.load_from_json_data(json_data)
+
+    restored = mw.view_3d_manager.current_mol
+    assert restored.GetAtomWithIdx(idx).GetProp("custom_symbol") == "H:"
+
+
 def _state_with_3d_mol(mw):
     aid = mw.state_manager.data.add_atom("N", QPointF(5, 5))
     mol = Chem.AddHs(Chem.MolFromSmiles("N"))

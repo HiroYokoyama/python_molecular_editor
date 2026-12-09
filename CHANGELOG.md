@@ -9,6 +9,7 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed
 
 - Undo, redo and saving a project dropped the properties a plugin had recorded on the 3D molecule, such as the periodic cell (`moleditpy_cell`) that the Cell Editor, MD System Builder and the LAMMPS, GROMACS and OpenMM tools share. Any undo erased the cell, and a reopened project came back without it. The 3D molecule is now stored together with its molecule properties.
+- Undo, redo and saving a project also dropped atom labels, which plugins keep on individual atoms: the ghost-atom labels (`Bq`, `H:`) placed by NICS Placer or XYZ Editor, and labels read from an input file. After an undo a ghost turned back into a plain dummy atom, and XYZ Editor's `H:` ghost into a real hydrogen. Atom and bond properties are now stored as well.
 
 ## [5.3.6] - 2026-12-08
 
