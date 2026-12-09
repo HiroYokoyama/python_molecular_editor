@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-10
+
 ### Fixed
 
 - Undo, redo and saving a project dropped the properties a plugin had recorded on the 3D molecule, such as the periodic cell (`moleditpy_cell`) that the Cell Editor, MD System Builder and the LAMMPS, GROMACS and OpenMM tools share. Any undo erased the cell, and a reopened project came back without it. The 3D molecule is now stored together with its molecule properties.
