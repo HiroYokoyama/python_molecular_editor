@@ -474,6 +474,17 @@ Get or set the active RDKit molecule object.
 > [!NOTE]
 > `current_mol` is a shorthand alias for `current_molecule` — both are available.
 
+#### Properties on the active molecule
+RDKit properties set on the 3D molecule are kept with it. An undo/redo snapshot or a saved project file keeps:
+- molecule properties (`mol.SetProp`);
+- atom properties (`atom.SetProp`);
+- bond properties (`bond.SetProp`).
+
+This includes private properties whose names start with `_`. A plugin can therefore record data on the molecule (a periodic cell, ghost-atom labels) without its own undo handling.
+- RDKit's computed properties are not kept, for example `_GasteigerCharge`. Recompute them after an undo or a load.
+- This holds from 5.4.0. Up to 5.3.6, undo/redo and the project file dropped every property except the host's `_original_atom_id`.
+- Coordinates are stored in single precision, about seven significant digits.
+
 #### `load_from_smiles(smiles)`
 Generate a 2D structure from a SMILES string and automatically add it to the 2D editor canvas.
 - **smiles** (`str`): The SMILES string.
