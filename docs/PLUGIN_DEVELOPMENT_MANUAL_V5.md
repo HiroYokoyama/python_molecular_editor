@@ -454,7 +454,7 @@ Plugins cannot import each other, but a few publish an interface for this purpos
 - the CIF Viewer structure API (`mw.moleditpy_cif_viewer`, CIF Viewer 2.1.0 and later);
 - the ORCA NICS Analyzer's `open_file(path)` handoff (NICS Analyzer 0.8.2 and later);
 - the `moleditpy_cell` and `moleditpy_trajectory` molecule properties;
-- the `custom_symbol` atom property: a label written in place of the element symbol, used for ghost atoms (`Bq`, `El-Bq`, `El:` such as `H:`). From the release after 5.3.6 the host keeps atom properties through undo/redo and in the project file; up to 5.3.6 it kept neither, so a plugin that set labels had to save and restore them itself;
+- the `custom_symbol` atom property: a label written in place of the element symbol, used for ghost atoms (`Bq`, `El-Bq`, `El:` such as `H:`). From 5.4.0 the host keeps atom properties through undo/redo and in the project file; up to 5.3.6 it kept neither, so a plugin that set labels had to save and restore them itself;
 - Job Manager's `submit_file()` handoff and its local API;
 - the Job Server and MCP Server APIs.
 
