@@ -448,6 +448,15 @@ context.register_atom_drag_handler(on_atom_drag)
 Check whether an atom or group is currently being dragged in the 3D viewport.
 - **Returns** (`bool`): `True` if dragging is active, `False` otherwise.
 
+#### Working with other plugins
+Plugins cannot import each other, but a few publish an interface for this purpose:
+- the Large System Viewer trajectory hub;
+- the `moleditpy_cell` and `moleditpy_trajectory` molecule properties;
+- Job Manager's `submit_file()` handoff and its local API;
+- the Job Server and MCP Server APIs.
+
+[Public interfaces between plugins](https://github.com/HiroYokoyama/moleditpy-plugins/blob/main/docs/PLUGIN_PUBLIC_INTERFACES.md) lists how to find and call each one. Use only those interfaces. A plugin's other attributes, windows and private functions can change in any release.
+
 ---
 
 ### 2.3 Molecular State & Undo
