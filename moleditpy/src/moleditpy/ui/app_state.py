@@ -43,6 +43,16 @@ if TYPE_CHECKING:
 
 
 # --- Class Definition ---
+def _mol_to_binary(mol: Chem.Mol) -> bytes:
+    """Serialize a molecule for undo/redo and project files.
+
+    RDKit's default pickle drops molecule properties, and plugins keep data
+    there (the ``moleditpy_cell`` periodic cell, for example).
+    """
+    data: bytes = mol.ToBinary(Chem.PropertyPickleOptions.MolProps)
+    return data
+
+
 def _serialize_constraints(constraints: List[Any]) -> List[List[Any]]:
     """Convert internal constraint tuples to JSON-serializable lists."""
     result = []
@@ -107,7 +117,7 @@ class StateManager:
         state["version"] = VERSION
 
         if self.host.view_3d_manager.current_mol:
-            state["mol_3d"] = self.host.view_3d_manager.current_mol.ToBinary()
+            state["mol_3d"] = _mol_to_binary(self.host.view_3d_manager.current_mol)
             # RDKit binary serialization does not preserve custom properties like _original_atom_id.
             # We store them separately to ensure we can restore the 2D-3D link after undo/redo.
             mol_3d_atom_ids = []
@@ -413,7 +423,7 @@ class StateManager:
         ):
             try:
                 # Save as Base64 encoded binary
-                mol_binary = self.host.view_3d_manager.current_mol.ToBinary()
+                mol_binary = _mol_to_binary(self.host.view_3d_manager.current_mol)
                 mol_base64 = base64.b64encode(mol_binary).decode("ascii")
 
                 # Extract 3D coordinates

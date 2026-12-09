@@ -22,7 +22,7 @@ import numpy as np
 
 from ..core.mol_geometry import identify_valence_problems
 from ..core.formal_charge import infer_charge_adjustments
-from .app_state import _serialize_constraints
+from .app_state import _mol_to_binary, _serialize_constraints
 
 # RDKit imports (explicit to satisfy flake8 and used features)
 from PySide6.QtCore import QByteArray, QMimeData, QPointF, Qt, QTimer
@@ -169,7 +169,7 @@ class EditActionsManager:
                 for k, v in self.host.state_manager.data.bonds.items()
             },
             "_next_atom_id": self.host.state_manager.data.next_atom_id,
-            "mol_3d": self.host.view_3d_manager.current_mol.ToBinary()
+            "mol_3d": _mol_to_binary(self.host.view_3d_manager.current_mol)
             if self.host.view_3d_manager.current_mol
             else None,
             "mol_3d_atom_ids": [
