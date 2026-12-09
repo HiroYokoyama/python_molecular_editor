@@ -46,10 +46,14 @@ if TYPE_CHECKING:
 def _mol_to_binary(mol: Chem.Mol) -> bytes:
     """Serialize a molecule for undo/redo and project files.
 
-    RDKit's default pickle drops molecule properties, and plugins keep data
-    there (the ``moleditpy_cell`` periodic cell, for example).
+    RDKit's default pickle drops properties, and plugins keep data there: the
+    ``moleditpy_cell`` periodic cell on the molecule, and ``custom_symbol``
+    labels (ghost atoms such as ``Bq`` or ``H:``) on atoms.
     """
-    data: bytes = mol.ToBinary(Chem.PropertyPickleOptions.MolProps)
+    options = Chem.PropertyPickleOptions
+    data: bytes = mol.ToBinary(
+        options.MolProps | options.AtomProps | options.BondProps | options.PrivateProps
+    )
     return data
 
 
