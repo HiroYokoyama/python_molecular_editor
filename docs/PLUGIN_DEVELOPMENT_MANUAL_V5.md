@@ -452,6 +452,7 @@ Check whether an atom or group is currently being dragged in the 3D viewport.
 Plugins cannot import each other, but a few publish an interface for this purpose:
 - the Large System Viewer trajectory hub;
 - the CIF Viewer structure API (`mw.moleditpy_cif_viewer`, CIF Viewer 2.1.0 and later);
+- the ORCA NICS Analyzer's `open_file(path)` handoff (NICS Analyzer 0.8.2 and later);
 - the `moleditpy_cell` and `moleditpy_trajectory` molecule properties;
 - Job Manager's `submit_file()` handoff and its local API;
 - the Job Server and MCP Server APIs.
