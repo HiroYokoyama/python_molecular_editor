@@ -490,6 +490,43 @@ def test_undo_state_binary_roundtrip(dummy_window):
     )
 
 
+def _mol_with_cell_property(mw):
+    mol = Chem.AddHs(Chem.MolFromSmiles("N"))
+    AllChem.EmbedMolecule(mol, randomSeed=1)
+    mol.SetProp("moleditpy_cell", '{"lattice":[[5,0,0],[0,5,0],[0,0,5]]}')
+    mw.view_3d_manager.current_mol = mol
+    return mol
+
+
+def test_undo_state_keeps_molecule_properties(dummy_window):
+    """Plugins record data such as the periodic cell as molecule properties;
+    an undo/redo snapshot must not drop them."""
+    mw = dummy_window
+    mw.state_manager.data.add_atom("N", QPointF(5, 5))
+    _mol_with_cell_property(mw)
+
+    state = mw.get_current_state()
+    mw.view_3d_manager.current_mol = None
+    mw.set_state_from_data(state)
+
+    restored = mw.view_3d_manager.current_mol
+    assert restored.GetProp("moleditpy_cell") == '{"lattice":[[5,0,0],[0,5,0],[0,0,5]]}'
+
+
+def test_pmeprj_keeps_molecule_properties(dummy_window):
+    """The same molecule properties survive a project save and load."""
+    mw = dummy_window
+    mw.state_manager.data.add_atom("N", QPointF(5, 5))
+    _mol_with_cell_property(mw)
+
+    json_data = mw.create_json_data()
+    mw.view_3d_manager.current_mol = None
+    mw.load_from_json_data(json_data)
+
+    restored = mw.view_3d_manager.current_mol
+    assert restored.GetProp("moleditpy_cell") == '{"lattice":[[5,0,0],[0,5,0],[0,0,5]]}'
+
+
 def _state_with_3d_mol(mw):
     aid = mw.state_manager.data.add_atom("N", QPointF(5, 5))
     mol = Chem.AddHs(Chem.MolFromSmiles("N"))
