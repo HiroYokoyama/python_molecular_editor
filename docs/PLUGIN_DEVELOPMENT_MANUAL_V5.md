@@ -4,12 +4,12 @@
 > [Use this link to download the manual for offline reading or sharing with AI assistants.](https://hiroyokoyama.github.io/python_molecular_editor/docs/PLUGIN_DEVELOPMENT_MANUAL_V5.md)
 
 > [!NOTE]
-> This manual targets **MoleditPy 5**. The namespaced PluginContext API continues from Version 4, while the GUI binding and core dependencies have changed. Historical manuals: [Version 4](old/PLUGIN_DEVELOPMENT_MANUAL_V4.md) and [Version 3](old/PLUGIN_DEVELOPMENT_MANUAL_V3.md).
+> This manual targets **MoleditPy 5**. Everything described here is available on every 5.x host unless a section names a later 5.x version. Manuals for older hosts are archived: [Version 4](old/PLUGIN_DEVELOPMENT_MANUAL_V4.md), [Version 3](old/PLUGIN_DEVELOPMENT_MANUAL_V3.md).
 
 MoleditPy 5 uses PySide6-Essentials, RDKit and PyVista on Python 3.9–3.15. Use the documented PluginContext methods below to extend the editor.
 
 > [!IMPORTANT]
-> **API PHILOSOPHY**: In Version 5.0, it is strongly recommended that you avoid accessing the `MainWindow` directly via monkey-patching or unverified attributes. Instead, you should use the stable methods provided by the `PluginContext`. 
+> **API PHILOSOPHY**: It is strongly recommended that you avoid accessing the `MainWindow` directly via monkey-patching or unverified attributes. Instead, you should use the stable methods provided by the `PluginContext`. 
 > 
 > While we aim to maintain internal stability as much as possible, the application's core structure (e.g., manager names, attribute paths) may change significantly between major versions. By using the `PluginContext`, your plugin is protected by a stable abstraction layer that ensures long-term compatibility even when the core application is refactored.
 
@@ -32,26 +32,10 @@ Project-maintained plugins that pass the dependency/ownership audit are migratin
 
 Review imported libraries, native extensions, bundled JARs/data, generated code and release archives. A GPL or AGPL dependency is not converted to LGPL by changing the plugin's label; separate external programs and combined works require different analysis. Do not relabel third-party notices or historical releases. The retired `_old` collection keeps its existing terms.
 
-### Selecting the host revision in CI
+### Data model notes
 
-Plugin workflows that fetch the application accept `moleditpy_ref` for a branch, tag or full commit SHA. Select the plugin's own branch with the standard workflow ref selector. Blank host input preserves the `MOLEDITPY_REF` repository variable or configured default. Fetch failures must fail the job; record the resolved host commit. A package installation test instead uses the exact published package version input.
-
-## Architecture retained from Version 4
-
-
-Compared to Version 3.0, the Version 4.0 API introduces the following key architectural changes and additions:
-
-1. **Decoupled Data Model**:
-   - The core chemistry data model (`MolecularData`, `data.atoms`, `data.bonds`) has been fully decoupled from the 2D visual scene items (`AtomItem`, `BondItem`).
-   - The `'item'` key has been removed from `data.atoms` and `data.bonds`. Visual scene items must now be accessed via `scene.atom_items` and `scene.bond_items` (or using the registry).
-   - `data._next_atom_id` has been cleaned up and renamed to `data.next_atom_id`.
-
-2. **New stable APIs on `PluginContext`**:
-   - Added `enter_3d_mode()` as a clean, stable alias of `enter_3d_viewer_mode()` to switch the application layout to the 3D viewer.
-   - Standardized scene update methods: direct calls to `scene.update_all_items()` and `scene.update_connected_bonds(atoms)` are now standard and preferred over hasattr-guarded checks.
-
-3. **Memory and Signal Safety**:
-   - Preemptive disconnect of event filters/actions will safely ignore errors at log `DEBUG` level to prevent unnecessary warning logs when signals are not yet bound.
+- `data.atoms` and `data.bonds` hold chemistry only; they have no `'item'` key. Reach the 2D scene items through `scene.atom_items` and `scene.bond_items`.
+- The next free atom ID is `data.next_atom_id`.
 
 ---
 
@@ -247,10 +231,10 @@ Register a custom item in the main menu. MoleditPy will automatically create any
 - **text** (`str`, optional): The label of the menu item. Defaults to the last part of `path`.
 - **icon** (`str`, optional): Path to an image file or a standard icon name.
 - **shortcut** (`str`, optional): Keyboard shortcut (e.g., `"Ctrl+Shift+X"`).
-- **pin** (`str`, optional): Placement request — see [Pinning to the Plugin menu header](#pinning-to-the-plugin-menu-header) below. Added in 4.8.1.
+- **pin** (`str`, optional): Placement request — see [Pinning to the Plugin menu header](#pinning-to-the-plugin-menu-header) below.
 
 > [!NOTE]
-> `register_menu_action` is a deprecated alias kept for V2 compatibility. New plugins should always use `add_menu_action`.
+> `register_menu_action` is a deprecated alias kept for old plugins. New plugins should always use `add_menu_action`.
 
 ##### Pinning to the Plugin menu header
 
@@ -264,16 +248,6 @@ The request is granted only for a direct `Plugin/<entry>` path — a nested path
 
 This is for plugin-management tools. An ordinary plugin that pins itself just crowds the header and pushes the real plugin list further down.
 
-> [!WARNING]
-> `pin` did not exist before 4.8.1, and passing it to an older MoleditPy raises `TypeError` out of `initialize()` — which drops your plugin entirely, not just its placement. If you support older releases, guard the call:
->
-> ```python
-> try:
->     context.add_menu_action("Plugin/My Installer...", open_installer, pin="header")
-> except TypeError:
->     context.add_menu_action("Plugin/My Installer...", open_installer)
-> ```
-
 #### `add_plugin_menu(path, callback, text=None, icon=None, shortcut=None, pin=None)`
 Register an action nested inside the **Plugins** menu. This is the preferred way to keep the main menu bar clean if your plugin has many tools.
 - **path** (`str`): The sub-path within the Plugin menu (e.g., `"Utils/My Tool"`).
@@ -281,7 +255,7 @@ Register an action nested inside the **Plugins** menu. This is the preferred way
 - **text** (`str`, optional): Label for the action.
 - **icon** (`str`, optional): Icon path.
 - **shortcut** (`str`, optional): Keyboard shortcut.
-- **pin** (`str`, optional): Placement request; see `add_menu_action`. Added in 4.8.1.
+- **pin** (`str`, optional): Placement request; see `add_menu_action`.
 
 #### `add_toolbar_action(callback, text, icon=None, tooltip=None)`
 Add a button to the dedicated **Plugin Toolbar**. The toolbar is hidden until at least one plugin registers an action — it appears automatically the first time this method is called.
@@ -395,14 +369,9 @@ Register a handler for files dropped onto the main 2D/3D editor window. **This i
 #### `set_current_file(path)` / `get_current_file()`
 
 Tell the application which file it now has open, and read it back. The window
-title is built from this path — `job.out - MoleditPy Ver. 4.x` — exactly as it
+title is built from this path — `job.out - MoleditPy Ver. 5.x` — exactly as it
 is for a project file, so call `set_current_file()` at the end of a file opener
 or drop handler.
-
-> [!NOTE]
-> Both were added in MoleditPy **4.7.1**. A plugin that also supports earlier
-> 4.x hosts should guard the call:
-> `if hasattr(context, "set_current_file"): context.set_current_file(path)`.
 
 - **path** (`str | None`): Path to show. `None` retitles the window "Untitled".
 - **returns** (`get_current_file`): The path, or `None` when nothing is open.
@@ -709,7 +678,7 @@ Obtain a controller via `ctrl = context.get_3d_controller()`. These overrides ar
 - `set_atom_color(atom_index: int, color_hex: str)`: Override the color of a specific atom (e.g., `"#FF0000"` for red).
 - `set_bond_color(bond_index: int, color_hex: str)`: Override the color of a specific RDKit bond by its index.
 - `set_bond_color_by_atoms(idx1: int, idx2: int, color_hex: str)`: Helper to find and color the bond connecting two atom indices.
-- `set_atom_colors(colors: Mapping[int, str | None])` / `set_bond_colors(colors: Mapping[int, str | None])`: Apply many overrides at once (index → color, `None` removes an override) with a single redraw. *(4.11.1+)* The single-item methods above redraw the whole molecule on every call, so use these when coloring more than a handful of atoms or bonds. On older hosts, guard with `hasattr(ctrl, "set_bond_colors")` and fall back to a loop.
+- `set_atom_colors(colors: Mapping[int, str | None])` / `set_bond_colors(colors: Mapping[int, str | None])`: Apply many overrides at once (index → color, `None` removes an override) with a single redraw. The single-item methods above redraw the whole molecule on every call, so use these when coloring more than a handful of atoms or bonds.
 
 ---
 
@@ -992,9 +961,9 @@ def my_callback(context):
 | `logging.debug()` | Non-important, best-effort failures you deliberately swallow (parse-skip of a malformed line, optional settings load, dialog teardown races). Replaces `except: pass`. |
 | `logging.info()` | Notable lifecycle events (plugin loaded, file imported). |
 | `logging.warning()` | Something recoverable that the user may care about. **Do not** downgrade these to DEBUG just to quiet the log. |
-| `logging.error()` / `logging.exception()` | A real failure. `exception()` adds the traceback. **On app 4.3.0+ these also pop an error dialog** — see below. |
+| `logging.error()` / `logging.exception()` | A real failure. `exception()` adds the traceback. **These also pop an error dialog** — see below. |
 
-**Suppressing "best-effort" blocks at DEBUG level** — instead of a silent `except: pass`, route the swallowed exception to DEBUG so it stays diagnosable. Either call `logging.debug("...", exc_info=True)` directly, or use the host helper `suppress_log` (available since app **4.2.0**), a drop-in `contextlib.suppress` that logs the suppressed exception at DEBUG with a full traceback:
+**Suppressing "best-effort" blocks at DEBUG level** — instead of a silent `except: pass`, route the swallowed exception to DEBUG so it stays diagnosable. Either call `logging.debug("...", exc_info=True)` directly, or use the host helper `suppress_log`, a drop-in `contextlib.suppress` that logs the suppressed exception at DEBUG with a full traceback:
 
 ```python
 from moleditpy.utils.suppress_log import suppress_log
@@ -1003,11 +972,9 @@ with suppress_log(RuntimeError, AttributeError, note="teardown"):
     self._detach_event_filter()   # best-effort; failure is non-fatal but still logged at DEBUG
 ```
 
-> If your plugin must also run against app versions **older than 4.2.0**, guard the import and fall back to `logging.debug(..., exc_info=True)`, since `suppress_log` will not exist there.
+**Error records surface a dialog** — the host attaches a global handler that shows the user a modal **error dialog** for every `logging.error()`, `logging.exception()`, and `logging.critical()` record. `warning`/`info`/`debug` never do. Practical consequences for plugins:
 
-**Error records surface a dialog (app 4.3.0+)** — since **4.3.0** the host attaches a global handler that shows the user a modal **error dialog** for every `logging.error()`, `logging.exception()`, and `logging.critical()` record. `warning`/`info`/`debug` never do. Practical consequences for plugins:
-
-- **Pick the level for the user, not just the log.** Use `error`/`exception` only for a genuine failure the user should be told about; use `logging.warning()` for something recoverable/background — it stays log-only, no dialog. (This is why a noisy `logging.error` in a redraw or polling loop is now user-visible.)
+- **Pick the level for the user, not just the log.** Use `error`/`exception` only for a genuine failure the user should be told about; use `logging.warning()` for something recoverable/background — it stays log-only, no dialog. (A noisy `logging.error` in a redraw or polling loop is user-visible.)
 - **The dialog is deduped and non-blocking.** The same message is shown at most once per ~10 s (a fast repeat from a `QTimer` slot won't storm the user), it never blocks the event loop, and its *Details* expander shows the source `file:line` and traceback. Records logged off the GUI thread (e.g. from a `QThread` worker) stay log-only — a dialog there is unsafe.
 - **Avoid a double dialog when you show your own.** If your plugin logs the error **and** shows its own `QMessageBox.critical`, **log first, then show your dialog** — the host defers its generic dialog one tick and suppresses it when it sees your modal already open. The reverse order (dialog first, then log) pops **two** dialogs.
 
@@ -1022,8 +989,6 @@ except Exception as e:
 ```python
 logging.error("MyPlugin: background sync failed", extra={"no_dialog": True})
 ```
-
-> The `no_dialog` extra is harmless on older apps (<4.3.0), which simply ignore it — no version guard needed.
 
 ---
 
