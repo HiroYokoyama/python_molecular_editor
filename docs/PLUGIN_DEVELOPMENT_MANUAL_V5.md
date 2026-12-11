@@ -24,13 +24,11 @@ MoleditPy 5 uses PySide6-Essentials, RDKit and PyVista on Python 3.9–3.15. Use
 - Open Babel is absent from the core and frozen bundles. Conversion uses RDKit with Direct fallback; Direct preserves supplied coordinates. Additional optimizers use `register_optimization_method`, described below, and declare their own dependencies and license obligations.
 - Every OS uses the `MoleditPy` package. Do not import `moleditpy_linux` or depend on the retired Linux distribution.
 
-### Plugin licensing and distribution
+### Plugin licensing
 
-The core is LGPL-3.0-or-later. Its copyright holder explicitly permits independently developed plugins using the documented API to choose their own license. This permission does not relicense copied core code or third-party components. See [LICENSING.md](../LICENSING.md) and [DISTRIBUTION.md](../DISTRIBUTION.md).
+The core is LGPL-3.0-or-later. Its copyright holder explicitly permits independently developed plugins that use the documented API to choose their own license. This does not relicense core code you copy into your plugin, or third-party components. See [LICENSING.md](../LICENSING.md) and [DISTRIBUTION.md](../DISTRIBUTION.md).
 
-Project-maintained plugins that pass the dependency/ownership audit are migrating to LGPL-3.0-or-later. Include both the LGPL additional permissions (`LICENSE`) and incorporated GPL terms (`COPYING`) in a distribution, retain copyright notices, and clearly identify third-party files and their original licenses. Source headers may use `SPDX-License-Identifier: LGPL-3.0-or-later`. An independently developed plugin may choose a different license.
-
-Review imported libraries, native extensions, bundled JARs/data, generated code and release archives. A GPL or AGPL dependency is not converted to LGPL by changing the plugin's label; separate external programs and combined works require different analysis. Do not relabel third-party notices or historical releases. The retired `_old` collection keeps its existing terms.
+Whatever license you choose, the libraries and data you bundle keep their own terms: a GPL or AGPL dependency does not become something else because your plugin uses another license. Ship their license notices with your plugin.
 
 ### Data model notes
 
@@ -47,7 +45,7 @@ A MoleditPy plugin is either a **single `.py` file** or a **folder package**. Bo
 - **Windows**: `C:\Users\<YourName>\.moleditpy\plugins\`
 - **Linux / macOS**: `~/.moleditpy/plugins/`
 
-Create the folder if it does not exist, drop your `.py` file in, and restart the app (or use **Plugins > Reload All Plugins**).
+Create the folder if it does not exist, drop your `.py` file in, and restart the app (or open **Plugin > Plugin Manager...** and click **Reload Plugins**).
 
 ### 1.1 Quick Start: The Minimal Plugin
 
@@ -84,7 +82,7 @@ Define these at the top of your script. They are used for the UI and the interna
 | `PLUGIN_DESCRIPTION` | A short summary shown in the Plugin Manager. |
 | `PLUGIN_CATEGORY` | Optional category (e.g., `"Analysis"`, `"Visualization"`), used as the sub-menu for `run()`-based plugins. **Applies only when the plugin file sits directly in the plugins root.** If the user filed it inside a category folder, that folder wins — where they put it is their decision, not the plugin's. |
 | `PLUGIN_SUPPORTED_MOLEDITPY_VERSION` | Version specifier matching the host app, e.g. `">=5.0.0, <6.0.0"` for a MoleditPy 5 plugin. |
-| `PLUGIN_SUPPORTED_PYTHON_VERSION` | Optional: supported Python specifier, e.g. `">=3.9, <3.15"`. Registry scripts default visible plugins that omit it to `">=3.10, <3.15"`; declare the actual range explicitly when different. |
+| `PLUGIN_SUPPORTED_PYTHON_VERSION` | Optional: supported Python specifier, e.g. `">=3.9, <3.16"` (the range MoleditPy 5 itself supports). Registry scripts default visible plugins that omit it to `">=3.10, <3.15"`; declare the actual range explicitly when different. |
 | `PLUGIN_SUPPORTED_OS` | Optional: supported platform tokens from `"Windows"`, `"macOS"`, `"Linux"`, `"WSL"`. Declare restrictions when required by the plugin's execution backend; visible registry entries otherwise default to all four. |
 | `PLUGIN_TAGS` | Optional: List of tags/categories (e.g., `["Utility", "Analysis"]`). |
 | `PLUGIN_DEPENDENCIES` | Optional: List of package dependency strings the plugin **requires**. Supports standard PEP-508 version constraints (e.g. `["numpy>=1.20", "rdkit>=2022.03"]`) or packages without version constraints. |
@@ -166,7 +164,7 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | Category | Method / Property | Description |
 |---|---|---|
 | **UI** | `add_menu_action(path, cb, ...)` | Add item to any main menu |
-| **UI** | `add_plugin_menu(path, cb, ...)` | Add item inside the Plugins menu |
+| **UI** | `add_plugin_menu(path, cb, ...)` | Add item inside the Plugin menu |
 | **UI** | `add_analysis_tool(label, cb)` | Add tool to the Analysis menu |
 | **UI** | `add_export_action(label, cb)` | Add option to the Export menu |
 | **UI** | `add_toolbar_action(cb, text, ...)` | Add button to the Plugin Toolbar |
@@ -178,7 +176,6 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **UI** | `set_3d_features_enabled(bool)` | Enable / disable the 3D panel and related actions |
 | **UI** | `set_analysis_enabled(bool)` | Enable / disable the Analysis menu action |
 | **Files** | `register_file_opener(ext, cb, priority)` | Handle a file extension (Import + CLI); return `False` to decline |
-| **App** | `moleditpy_version` | Version of the running application (5.2.0+) |
 | **Files** | `register_drop_handler(cb, priority)` | Handle drag-and-drop onto the window |
 | **Files** | `set_current_file(path)` | Name *path* in the window title as the open file |
 | **Files** | `get_current_file()` | Path the application currently has open, or `None` |
@@ -210,6 +207,7 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **Windows** | `get_window(id)` | Retrieve a registered window |
 | **Access** | `get_main_window()` | Raw `MainWindow` (use sparingly) |
 | **Access** | `scene` | Direct 2D `MoleculeScene` access |
+| **App** | `moleditpy_version` | Version of the running application (5.2.0+) |
 
 ---
 
@@ -249,7 +247,7 @@ The request is granted only for a direct `Plugin/<entry>` path — a nested path
 This is for plugin-management tools. An ordinary plugin that pins itself just crowds the header and pushes the real plugin list further down.
 
 #### `add_plugin_menu(path, callback, text=None, icon=None, shortcut=None, pin=None)`
-Register an action nested inside the **Plugins** menu. This is the preferred way to keep the main menu bar clean if your plugin has many tools.
+Register an action nested inside the **Plugin** menu. This is the preferred way to keep the main menu bar clean if your plugin has many tools.
 - **path** (`str`): The sub-path within the Plugin menu (e.g., `"Utils/My Tool"`).
 - **callback** (`Callable`): Function to execute.
 - **text** (`str`, optional): Label for the action.
@@ -350,12 +348,15 @@ def _can_decline(context):
     except ValueError:
         return False
 
-def open_out(path):
-    if not is_my_format(path):
-        if _can_decline(context):
-            return False
-        raise ValueError(f"{path} is not my format")
-    load(path)
+def initialize(context):
+    def open_out(path):
+        if not is_my_format(path):
+            if _can_decline(context):
+                return False
+            raise ValueError(f"{path} is not my format")
+        load(path)
+
+    context.register_file_opener(".out", open_out, priority=-1)
 ```
 
 #### `moleditpy_version`
@@ -847,7 +848,7 @@ MoleditPy remains compatible with older plugin patterns, though they are conside
 
 ### 7.1 The `run(mw)` Function
 
-The simplest possible plugin with a `run` function. MoleditPy automatically adds an entry under the **Plugins** menu using `PLUGIN_NAME`. No `initialize` needed.
+The simplest possible plugin with a `run` function. MoleditPy automatically adds an entry under the **Plugin** menu using `PLUGIN_NAME`. No `initialize` needed.
 
 ```python
 # plugins/simple_counter.py
@@ -855,7 +856,7 @@ PLUGIN_NAME = "Atom Counter"
 PLUGIN_VERSION = "1.0"
 
 def run(main_window):
-    """Called when the user clicks Plugins > Atom Counter."""
+    """Called when the user clicks Plugin > Atom Counter."""
     mol = main_window.current_mol
     if mol is None:
         main_window.statusBar().showMessage("No molecule loaded.", 3000)
@@ -867,7 +868,7 @@ def run(main_window):
 This is the fastest way to ship a one-action tool. The trade-off is that you get `main_window` directly instead of the stable `PluginContext` proxy. For new plugins, prefer `initialize(context)`.
 
 > [!TIP]
-> You can mix both: define `run(mw)` for the quick Plugins-menu entry **and** `initialize(context)` for additional menu actions or file handlers in the same file.
+> You can mix both: define `run(mw)` for the quick Plugin-menu entry **and** `initialize(context)` for additional menu actions or file handlers in the same file.
 
 ```python
 # Mixing run() and initialize() in the same file
@@ -875,7 +876,7 @@ PLUGIN_NAME = "Bond Inspector"
 PLUGIN_VERSION = "1.0"
 
 def run(main_window):
-    """Quick Plugins-menu action."""
+    """Quick Plugin-menu action."""
     mol = main_window.current_mol
     if mol:
         main_window.statusBar().showMessage(f"Bonds: {mol.GetNumBonds()}", 3000)
@@ -892,7 +893,7 @@ def _show_bonds(context):
 
 ### 7.2 The `autorun(mw)` Function
 
-Executed immediately at startup before the main window is shown. Use sparingly — slow `autorun` code delays application launch.
+Executed once while plugins are loaded at startup. It is called **only when the file has no `initialize()`**: a plugin that defines both never has its `autorun` run. Use sparingly — slow `autorun` code delays application launch.
 
 ```python
 PLUGIN_NAME = "Startup Logger"
@@ -916,13 +917,16 @@ Prefer `initialize(context)` for all modern plugins. `autorun` has no equivalent
 - **Solution**: Use `QThread` or Python's `threading` for heavy work and return results via signals.
 
 ### 8.2 Error Handling
-Always wrap your logic in `try...except` blocks. An uncaught exception in a plugin can cause the entire application to hang or crash silently.
+The host catches an exception that escapes a menu, toolbar or export callback and logs it with its traceback, so an error does not crash the application. That log record is an ERROR, so the user sees the host's generic error dialog (see 8.6). For a failure you expect, such as a file that cannot be parsed, catch it yourself and tell the user what went wrong:
 ```python
+import logging
+
 def my_callback(context):
     try:
-        # unsafe logic
-    except Exception as e:
-        context.show_status_message(f"Plugin Error: {e}", 5000)
+        ...
+    except ValueError as e:
+        logging.warning("MyPlugin: could not read input", exc_info=True)
+        context.show_status_message(f"Could not read input: {e}", 5000)
 ```
 
 ### 8.3 Memory Safety
@@ -932,7 +936,7 @@ Use `context.register_window()` for all persistent UI elements (dialogs, panels)
 MoleditPy uses **0-based RDKit indices**. These may differ from atom numbers in some chemical file formats. Always verify your mappings.
 
 ### 8.5 Hot Reloading
-Use **Plugins > Reload All Plugins** to pick up code changes without restarting. Plugins survive reloads correctly as long as all persistent windows are registered via `context.register_window()`.
+Click **Reload Plugins** in **Plugin > Plugin Manager...** to pick up code changes without restarting. Plugins survive reloads correctly as long as all persistent windows are registered via `context.register_window()`.
 
 ### 8.6 Logging & Debugging
 Use Python's standard `logging` module for all diagnostics — **never `print()`** and **never a silent `except: pass`**. The host configures the root logger at startup, so a plugin only needs to call `logging` and its output is captured automatically.
@@ -1247,11 +1251,8 @@ def toggle_labels(context):
 
 To ensure your plugin feels like a native part of MoleditPy, follow these design principles:
 
-### 11.1 Color Palette
-MoleditPy uses a "Sleek Dark" theme. If you build custom widgets, use these QColor hints:
-- **Background**: `QColor(30, 30, 35)`
-- **Accent**: `QColor(0, 120, 215)`
-- **Secondary Text**: `QColor(180, 180, 180)`
+### 11.1 Colors
+MoleditPy uses the standard Qt style of the user's platform. Build widgets with the default palette (`widget.palette()`) instead of hard-coded colors, so they follow the system's light or dark theme.
 
 ### 11.2 Icons
 Prefer using the system's built-in icons where possible. If you provide your own, use **24x24 pixel PNGs** with transparency for toolbars.
@@ -1290,4 +1291,4 @@ Thank you for contributing to the MoleditPy ecosystem! If you encounter any bugs
 
 ---
 
-*Documents the MoleditPy 5 plugin API and PySide6 migration, as of MoleditPy 5.2.0. Updated 2026-11-10.*
+*Documents the MoleditPy 5 plugin API, as of MoleditPy 5.4.0. Updated 2026-12-12.*
