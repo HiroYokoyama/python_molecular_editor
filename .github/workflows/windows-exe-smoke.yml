@@ -14,8 +14,8 @@ jobs:
     # hold a runner for the default six hours.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
@@ -39,7 +39,7 @@ jobs:
               check=True,
           )
       - name: Upload tested executable
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moleditpy-windows-exe
           path: dist/pyinstaller/MoleditPy/
