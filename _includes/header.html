@@ -26,7 +26,7 @@
     <nav class="site-nav">
       <a href="{% if is_japanese_page %}{{ '/manual/manual-JP' | relative_url }}{% else %}{{ '/manual/manual' | relative_url }}{% endif %}">{% if is_japanese_page %}マニュアル{% else %}Manual{% endif %}</a>
       <a href="{% if is_japanese_page %}{{ '/?lang=ja#install' | relative_url }}{% else %}{{ '/#install' | relative_url }}{% endif %}">{% if is_japanese_page %}インストール{% else %}Install{% endif %}</a>
-      <a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">Plugins</a>
+      <a href="https://hiroyokoyama.github.io/moleditpy-plugins/explorer/" target="_blank" rel="noopener">{% if is_japanese_page %}プラグイン{% else %}Plugins{% endif %}</a>
       <span class="nav-divider"></span>
       {% if language_target != '' %}
       <a class="lang-switch" href="{{ language_target | relative_url }}" title="{% if is_japanese_page %}English{% else %}日本語{% endif %}">{% if is_japanese_page %}EN{% else %}JA{% endif %}</a>

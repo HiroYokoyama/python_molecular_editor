@@ -1867,3 +1867,32 @@ body[data-lang="ja"] .lang-en {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Japanese typography
+   ========================================================================== */
+body.home-page[data-lang="ja"] h1,
+body.home-page[data-lang="ja"] h2,
+body.home-page[data-lang="ja"] h3 {
+  letter-spacing: 0;
+  line-height: 1.35;
+  line-break: strict;
+  word-break: normal;
+  word-break: auto-phrase;
+}
+
+body[data-lang="ja"] .home-hero h1 {
+  font-size: clamp(1.65rem, 3.5vw, 2.6rem);
+}
+
+body.home-page[data-lang="ja"] .section-title,
+body.home-page[data-lang="ja"] .home-section-heading h2,
+body.home-page[data-lang="ja"] .home-plugin-copy h2 {
+  font-size: clamp(1.5rem, 2.8vw, 2.25rem);
+}
+
+body[data-lang="ja"] .home-eyebrow,
+body[data-lang="ja"] .home-kicker {
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
