@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<html lang="en">
+{%- assign page_file = page.name | downcase -%}
+<html lang="{% if page_file contains '-jp.' %}ja{% else %}en{% endif %}">
 <head>
   {%- include head.html -%}
 </head>
