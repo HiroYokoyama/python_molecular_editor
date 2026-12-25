@@ -47,4 +47,4 @@ Every change was reviewed by the author before being committed. Design decisions
 
 Add new tools and models here as they are used.
 
-_Last updated: 2026-12-20._
+_Last updated: 2026-12-26._
