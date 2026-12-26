@@ -59,7 +59,7 @@ MoleditPy is a molecular editing software developed in Python. Through an intuit
 
 ## 2\. Installation and Launch
 
-MoleditPy 5 requires Python 3.9–3.15 (3.9–3.14 on Intel macOS, where RDKit publishes no Python 3.15 wheel) and uses the same `moleditpy` package on Windows, macOS, and Linux, using PySide6-Essentials for the GUI. The core no longer requires Open Babel. When upgrading, first remove the old distributions with `python -m pip uninstall moleditpy-linux openbabel-wheel`, then run `python -m pip install MoleditPy`. The installer helper creates shortcuts and file associations; it does not bundle the application.
+MoleditPy 5 requires Python 3.9–3.15 (3.9–3.14 on Intel macOS, where RDKit publishes no Python 3.15 wheel) and uses the same `moleditpy` package on Windows, macOS, and Linux, using PySide6-Essentials for the GUI. The core no longer requires Open Babel. When upgrading, first remove the old distributions with `python -m pip uninstall moleditpy-linux openbabel-wheel`, then run `python -m pip install MoleditPy`. The installer helper creates shortcuts and file associations; it does not bundle the application. The `moleditpy-installer` helper supports only Python 3.9–3.14; on Python 3.15, run `python -m pip install moleditpy` and start the app with `moleditpy`.
 
 
 
@@ -446,7 +446,9 @@ You can configure various 2D and 3D display settings via `Settings` > `Settings.
         * Wedge Bond Width
         * Dash Count
     * **Atom Settings:**
+        * Atom label font family
         * Atom label font size
+        * Atom label style (bold, italic, underline)
         * Use Bond Color for Atoms (unified color)
     * **Atom Hit / Snap Settings:**
         * Atom Hit / Snap Distance (px) (was "Bond Snapping Distance"): Zoom-independent screen distance for bond snapping, hover highlight, click hit areas, and keyboard instant edit.
@@ -465,7 +467,7 @@ You can configure various 2D and 3D display settings via `Settings` > `Settings.
     * **Straighten Bonds:** Rotates the result so that most bonds sit at 30°/90° angles. This one applies with either generator.
     * **Avoid Clashes:** Samples extra candidate layouts to reduce atom and bond overlap. Mainly affects flexible acyclic chains, and can be slower on large molecules. *(Ignored when Prefer CoordGen is on.)*
 
-* **Scene (3D) Tab:**
+* **3D Scene Tab:**
     * Background color
     * Show/Hide 3D axes
     * Enable/Disable lighting
@@ -489,9 +491,12 @@ You can configure various 2D and 3D display settings via `Settings` > `Settings.
     * Multi-bond options (Offset, Thickness) per model
 * **Other Tab:**
     * Whether to skip chemical validity checks when importing XYZ files
+    * Whether to always ask for the molecular charge when importing XYZ files
     * Whether to use Kekulé structures (alternating double bonds) for aromatic systems (e.g. benzene)
     * Whether to display aromatic rings as circles (torus) in 3D
     * Aromatic torus thickness
+    * Whether to save the log to a file (`~/.moleditpy/moleditpy.log`; applied after a restart)
+    * Whether to enable DEBUG level logging (applied after a restart)
 
 Click the **Apply** button to reflect changes immediately, or the **OK** button to apply changes and close the dialog. You can also revert settings to defaults using **Reset Current Tab** / **Reset All**. Settings are retained for the next launch.
 

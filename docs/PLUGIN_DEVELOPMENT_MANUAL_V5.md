@@ -282,7 +282,7 @@ Switch the application UI layout to 3D viewer mode. Minimizes the 2D panel, maxi
 Signal to the application that the current project has unsaved changes. This updates the title bar with a modification indicator and sets the internal `has_unsaved_changes` flag.
 
 > [!TIP]
-> Call this after any operation that changes project-level state but does not go through the `current_molecule` setter (which already handles undo/redraw). For example, after saving calculation results or updating plugin-managed project data.
+> Call this after any operation that changes project-level state, for example after saving calculation results, updating plugin-managed project data, or replacing the molecule through the `current_molecule` setter (which only updates the 3D view). To make a change undoable, also call `push_undo_checkpoint()`.
 
 ```python
 def on_calculation_finished(self, result_data):
@@ -439,7 +439,7 @@ Methods for interacting with the active molecule and managing the undo stack.
 #### `current_molecule` (Property)
 Get or set the active RDKit molecule object.
 - **Getter**: Returns the `rdkit.Chem.Mol` currently loaded in the editor.
-- **Setter**: Replaces the active molecule. Automatically triggers 2D/3D redrawing of the scene.
+- **Setter**: Replaces the active 3D molecule and redraws the 3D view. It does not redraw the 2D canvas or add an Undo history entry.
 
 > [!NOTE]
 > `current_mol` is a shorthand alias for `current_molecule` — both are available.
@@ -483,7 +483,7 @@ Extracts the current 3D molecule structure and returns it as a string containing
 - **Returns** (`Optional[str]`): XYZ coordinate block, or None if no molecule is loaded.
 
 #### `get_selected_atom_indices()`
-Returns the RDKit indices of atoms currently selected by the user in either the 2D canvas or the 3D viewer.
+Returns the RDKit indices of atoms currently selected by the user in the 2D canvas. Atoms picked in the 3D viewer are not included.
 
 #### `push_undo_checkpoint()`
 Snapshots the current application state and adds it to the Undo history.
@@ -594,7 +594,7 @@ Use the **Namespaced Registry** to keep your windows alive in memory and prevent
 | Method | Description |
 | :--- | :--- |
 | `register_window(id, window)` | Stores a Qt window/dialog. The ID is automatically prefixed with your `PLUGIN_NAME`. |
-| `get_window(id)` | Retrieves your registered window by ID. Returns `None` if not found or if the window was deleted. |
+| `get_window(id)` | Retrieves your registered window by ID. Returns `None` if not found. It does not check whether the underlying Qt window has been deleted. |
 
 ---
 
@@ -782,7 +782,7 @@ def highlight_selection(context):
 | `mw.view_3d_manager.draw_molecule_3d(mol)` | `context.draw_molecule_3d(mol)` |
 
 > [!NOTE]
-> `mw.trigger_conversion()` is still accessible via `context.get_main_window()` and delegates to the internal compute manager. Prefer `context.add_menu_action` or `context.add_analysis_tool` for triggering computation workflows from menus.
+> `MainWindow` has no `trigger_conversion()` method; call `mw.compute_manager.trigger_conversion()` through `context.get_main_window()`. Prefer `context.add_menu_action` or `context.add_analysis_tool` for triggering computation workflows from menus.
 
 ---
 

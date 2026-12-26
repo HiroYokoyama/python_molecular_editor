@@ -40,6 +40,17 @@ python -m pytest tests/integration -v
 | **`test_about_dialog_integration.py`** | **About Dialog 3D Integration** | Integration test for the About dialog hidden shortcut.<br>• **3D Generation**: Verifies that right-clicking the About dialog image loads the sample molecule and triggers conversion to a valid 3D structure in `View3DManager`. |
 | **`test_fused_ring_valence.py`** | **Fused Ring Valence & Chemistry** | Integration test for chemical validity when fusing ring templates.<br>• **Valence Consistency**: Confirms fused ring systems (e.g. Naphthalene, Anthracene) maintain valid Kekulé bonding and valency without invalid hypervalent atoms. |
 | **`test_template_preview_in_editor.py`** | **Template Ghost Preview in Editor** | Integration tests for live template preview rendering in the real 2D scene.<br>• **Visual Rendering**: Validates ghost template preview positioning, bond orders, heteroatoms, and rotation angle scoring on the live canvas. |
+| **`test_atom_fusion.py`** | **Fuse Atoms** | Edit > Fuse Atoms (Ctrl+F): survivor selection, bond and stereo transfer, and action guards. |
+| **`test_geometry_dialog_lifecycle.py`** | **Geometry Dialog Lifecycle** | Stale geometry dialogs after a molecule is replaced, and constrained-optimization threads on close. |
+| **`test_project_load_validation.py`** | **Project Load Validation** | A malformed project file must not destroy the open document. |
+| **`test_qt_binding_selection.py`** | **Qt Binding Selection** | The app selects PySide6 before `pyvistaqt` is imported. |
+| **`test_qt_graphics_lifetime.py`** | **Qt Graphics Lifetime** | Adding and removing scene items does not corrupt interpreter-owned objects. |
+| **`test_save_without_molecule.py`** | **Save Without Molecule** | A project with no molecule still saves and keeps plugin data. |
+| **`test_string_import_rs_labels.py`** | **SMILES/InChI Import** | R/S labels, undo/redo and placement of imported structures on the 2D scene. |
+| **`test_style_menu_selection.py`** | **3D Style Menu** | Exactly one style stays selected, including plugin styles. |
+| **`test_template_stereochemistry.py`** | **User Templates** | R/S annotations survive saving, previewing and placing a template. |
+| **`test_viewer_import_history.py`** | **Viewer Import History** | Viewer-only imports protect the open document and provide an undo baseline. |
+| **`test_xyz_symbol_roundtrip.py`** | **XYZ Export** | Pseudo-atom symbols survive both XYZ export paths. |
 
 ## Requirements
 

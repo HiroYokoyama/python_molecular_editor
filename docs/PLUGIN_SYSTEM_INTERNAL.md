@@ -22,7 +22,7 @@ Plugins are discovered from the `~/.moleditpy/plugins` directory in the user's h
 ### Discovery Strategy
 The `PluginManager` scans the directory for two types of extensions:
 1.  **Package Plugins**: Folders containing an `__init__.py` file. The folder name serves as the module name.
-2.  **Script Plugins**: Individual `.py` files within "Category Folders" (e.g., `plugins/Analysis/calc.py`).
+2.  **Script Plugins**: Individual `.py` files, either directly in `plugins/` or within "Category Folders" (e.g., `plugins/Analysis/calc.py`).
 
 ### Metadata Parsing
 The manager uses Python's `ast` (Abstract Syntax Tree) module to safely extract metadata (e.g., `PLUGIN_NAME`, `PLUGIN_VERSION`) without executing the plugin's code. This allows the Plugin Manager UI to display information even for plugins that might have syntax errors or missing dependencies.
@@ -35,7 +35,7 @@ Plugins interact with the application through the `PluginContext`. Key extension
 
 - **UI Customization**: Adding actions to the main menu or toolbars.
 - **File I/O**: Registering custom file openers or exporters for specialized chemical formats.
-- **Analysis**: Adding new tools to the Analysis window or the 3D viewer.
+- **Analysis**: Adding new tools to the Analysis menu or the 3D viewer.
 - **State Persistence**: Registering custom save/load handlers for plugin-specific data within the `.pmeprj` project file.
 
 ---
