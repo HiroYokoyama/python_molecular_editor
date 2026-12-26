@@ -60,7 +60,7 @@ MoleditPy は、Python で開発された分子エディタです。2D で分子
 
 ## 2\. インストールと起動
 
-MoleditPy 5 には Python 3.9–3.15 が必要です（Intel macOS では、RDKit が Python 3.15 用の wheel を公開していないため 3.9–3.14）。Windows、macOS、Linux のどれでも同じ `moleditpy` パッケージを使います。GUI には PySide6-Essentials を使用しており、本体に Open Babel は不要になりました。ショートカット作成ツール `moleditpy-installer` が対応するのは Python 3.9–3.14 のみです。Python 3.15 では `python -m pip install moleditpy` でインストールし、`moleditpy` で起動してください。
+MoleditPy 5 には Python 3.9–3.15 が必要です（Intel macOS では、RDKit が Python 3.15 用の wheel を公開していないため 3.9–3.14）。Windows、macOS、Linux のどれでも同じ `moleditpy` パッケージを使います。GUI には PySide6-Essentials を使用しており、本体に Open Babel は不要になりました。
 
 以前のバージョンから更新する場合は、先に `python -m pip uninstall moleditpy-linux openbabel-wheel` で古いパッケージを削除してから、`python -m pip install MoleditPy` を実行してください。
 
