@@ -60,7 +60,7 @@ MoleditPy は、Python で開発された分子エディタです。2D で分子
 
 ## 2\. インストールと起動
 
-MoleditPy 5 には Python 3.9–3.15 が必要です（Intel macOS では、RDKit が Python 3.15 用の wheel を公開していないため 3.9–3.14）。Windows、macOS、Linux のどれでも同じ `moleditpy` パッケージを使います。GUI には PySide6-Essentials を使用しており、本体に Open Babel は不要になりました。
+MoleditPy 5 には Python 3.9–3.15 が必要です（Intel macOS では、RDKit が Python 3.15 用の wheel を公開していないため 3.9–3.14）。Windows、macOS、Linux のどれでも同じ `moleditpy` パッケージを使います。GUI には PySide6-Essentials を使用しており、本体に Open Babel は不要になりました。ショートカット作成ツール `moleditpy-installer` が対応するのは Python 3.9–3.14 のみです。Python 3.15 では `python -m pip install moleditpy` でインストールし、`moleditpy` で起動してください。
 
 以前のバージョンから更新する場合は、先に `python -m pip uninstall moleditpy-linux openbabel-wheel` で古いパッケージを削除してから、`python -m pip install MoleditPy` を実行してください。
 
@@ -438,7 +438,9 @@ Undo、Redo、ファイルのインポート、計算結果の反映などで分
           * 立体結合の太さ (Wedge Bond Width)
           * ダッシュ結合の線の数 (Dash Count)
       * **Atom Settings:**
+          * 原子ラベルのフォント
           * 原子ラベルのフォントサイズ
+          * 原子ラベルのスタイル (太字 / 斜体 / 下線)
           * 原子を結合と同じ色で表示するかどうか (Use Bond Color for Atoms)
       * **Atom Hit / Snap Settings:**
           * 原子の判定・スナップ距離 (Atom Hit / Snap Distance, px): 結合のスナップ、カーソルを合わせたときの強調表示、クリックの判定、キーボードでの編集に共通して使われる距離です。画面上のピクセル数で指定し、ズームの影響は受けません。以前の「結合スナップ距離」にあたります。
@@ -457,7 +459,7 @@ Undo、Redo、ファイルのインポート、計算結果の反映などで分
       * **結合の角度を整える (Straighten Bonds):** できるだけ多くの結合が 30° や 90° の角度になるように、構造を回転させます。CoordGen でも標準の方法でも有効です。
       * **原子の重なりを回避 (Avoid Clashes):** 配置の候補を増やして、原子や結合の重なりを減らします。主に、柔軟な鎖を持つ構造に効果があります。大きな分子では時間がかかることがあります。*(Prefer CoordGen がオンのときは無効)*
 
-  * **Scene タブ:**
+  * **3D Scene タブ:**
       * 背景色
       * 3D 座標軸の表示/非表示
       * ライティングの有効/無効
@@ -481,9 +483,12 @@ Undo、Redo、ファイルのインポート、計算結果の反映などで分
       * 多重結合の間隔と太さ (スタイルごと)
   * **Other タブ:**
     * XYZ ファイルを読み込むときに、化学的に妥当な構造かどうかの確認を省略するかどうか
+    * XYZ ファイルを読み込むときに、毎回分子の電荷を尋ねるかどうか
     * 芳香環 (ベンゼンなど) をケクレ構造 (単結合と二重結合の交互表示) で表示するかどうか
     * 芳香環を円 (トーラス) で表示するかどうか
     * 芳香環の円 (トーラス) の太さ
+    * ログをファイル (`~/.moleditpy/moleditpy.log`) に保存するかどうか (再起動後に反映)
+    * DEBUG レベルのログを有効にするかどうか (再起動後に反映)
 
 **Apply** を押すと設定がすぐに反映され、**OK** を押すと反映してダイアログを閉じます。**Reset Current Tab** と **Reset All** で、設定を既定値に戻せます。設定は次回起動時にも引き継がれます。
 

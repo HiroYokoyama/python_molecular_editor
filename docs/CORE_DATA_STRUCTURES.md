@@ -43,7 +43,7 @@ The application maintains a strict separation between the persistent chemical da
 
 - **Template Handling**: Manages ghost-previews of chemical fragments (rings) and handles their merger with existing structures.
 - **Keyboard Interaction**: Maps shortcuts (e.g., `1`, `2`, `3` for bond orders, `C`, `O` for elements) to local editing actions.
-- **Query Logic**: Provides spatial methods (e.g., `get_atom_at(pos)`) used by mouse event handlers.
+- **Query Logic**: Provides spatial methods (e.g., `find_atom_near(pos)`) used by mouse event handlers.
 
 ---
 
