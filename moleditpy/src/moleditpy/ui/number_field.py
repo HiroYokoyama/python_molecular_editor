@@ -12,6 +12,7 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFocusEvent, QMouseEvent
 from PySide6.QtWidgets import QLineEdit
 
@@ -36,8 +37,11 @@ class NumberField(QLineEdit):
             self.selectAll()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Select the value on the first click after the field got the focus."""
+        """Select the value on the first click after the field got the focus.
+
+        The middle button pastes at the clicked place on Linux, so it does not.
+        """
         super().mousePressEvent(event)
-        if self._select_on_click:
+        if self._select_on_click and event.button() == Qt.MouseButton.LeftButton:
             self._select_on_click = False
             self.selectAll()
