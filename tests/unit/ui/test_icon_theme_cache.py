@@ -2,7 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtGui import QColor
+import pytest
+from PySide6.QtGui import QColor, QPalette
 
 from moleditpy.ui.main_window_init import _UNQUERIED, MainInitManager
 
@@ -63,12 +64,23 @@ class TestColourIsStillCorrect:
             )
         detect.assert_not_called()
 
-    def test_falls_back_to_background_luminance(self, app):
-        """With no OS answer, a dark canvas still has to yield light icons."""
-        manager = _manager({"background_color": "#101010"})
-        with patch(
-            "moleditpy.ui.main_window_init.detect_system_dark_mode", return_value=None
-        ):
-            assert MainInitManager._get_icon_foreground_color(manager) == QColor(
-                "#FFFFFF"
-            )
+    @pytest.mark.parametrize(
+        "toolbar, icon", [("#EFEFEF", "#000000"), ("#2D2D2D", "#FFFFFF")]
+    )
+    @pytest.mark.parametrize("background_3d", ["#101010", "#FFFFFF"])
+    def test_without_os_answer_the_toolbar_decides(
+        self, app, toolbar, icon, background_3d
+    ):
+        """A black 3D background gave white icons on a light toolbar (Ubuntu, KDE)."""
+        manager = _manager({"background_color": background_3d})
+        palette = app.palette()
+        try:
+            app.setPalette(QPalette(QColor(toolbar)))
+            with patch(
+                "moleditpy.ui.main_window_init.detect_system_dark_mode",
+                return_value=None,
+            ):
+                color = MainInitManager._get_icon_foreground_color(manager)
+        finally:
+            app.setPalette(palette)
+        assert color == QColor(icon)

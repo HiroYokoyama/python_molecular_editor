@@ -34,6 +34,7 @@ from PySide6.QtGui import (
     QIcon,
     QKeySequence,
     QPainter,
+    QPalette,
     QPen,
     QPixmap,
     QPolygonF,
@@ -1242,12 +1243,10 @@ class MainInitManager:
             if os_pref is not None:
                 return QColor("#FFFFFF") if os_pref else QColor("#000000")
 
-        with suppress_log(Exception):
-            bg = QColor(self.settings.get("background_color", "#919191"))
-            if bg.isValid():
-                lum = 0.2126 * bg.redF() + 0.7152 * bg.greenF() + 0.0722 * bg.blueF()
-                return QColor("#FFFFFF") if lum < 0.5 else QColor("#000000")
-        return QColor("#000000")
+        # The OS could not say. The icons lie on the toolbar, so its own color
+        # decides; the 3D background says nothing about the toolbar.
+        window = QApplication.palette().color(QPalette.ColorRole.Window)
+        return QColor("#FFFFFF") if window.lightnessF() < 0.5 else QColor("#000000")
 
     # --- Menu Bar Initialization Helpers ---
     def _init_file_menu(self, menu_bar: Any) -> None:
