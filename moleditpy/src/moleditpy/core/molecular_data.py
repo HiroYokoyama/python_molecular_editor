@@ -18,6 +18,7 @@ from rdkit import Chem
 from rdkit.Chem import rdCIPLabeler
 
 from ..utils.constants import ANGSTROM_PER_PIXEL
+from .dative_bond import dative_entry, is_dative, separate_dative_charges
 
 
 class PointTuple(Tuple[float, ...]):
@@ -30,6 +31,10 @@ class PointTuple(Tuple[float, ...]):
     def y(self) -> float:
         """Return the y coordinate as a float."""
         return float(self[1])
+
+
+# Dative bond in an MDL V3000 bond line, written from donor to acceptor.
+_MDL_DATIVE = 9
 
 
 def _mdl_radical_code(radical_electrons: int) -> int:
@@ -672,16 +677,26 @@ class MolecularData:
                 self.atoms[atom_id]["pos"] = PointTuple((float(pos[0]), float(pos[1])))
 
     def add_bond(
-        self, id1: int, id2: int, order: Union[int, float] = 1, stereo: int = 0
+        self,
+        id1: int,
+        id2: int,
+        order: Union[int, float] = 1,
+        stereo: int = 0,
+        dative: bool = False,
     ) -> Tuple[Tuple[int, int], str]:
-        """Add or update a bond between two atoms; return its canonical key and 'created'/'updated'."""
-        # For stereo bonds, do not sort because ID order determines direction.
-        # For non-stereo bonds, sort to normalize the key.
-        if stereo == 0:
+        """Add or update a bond between two atoms; return its canonical key and 'created'/'updated'.
+
+        A dative bond (order 1, stereo 0) runs from the donor *id1* to the
+        acceptor *id2*.
+        """
+        bond_data: Dict[str, Any] = {"order": order, "stereo": stereo}
+        bond_data.update(dative_entry({**bond_data, "dative": dative}))
+
+        # For stereo and dative bonds, do not sort because ID order determines direction.
+        # For other bonds, sort to normalize the key.
+        if stereo == 0 and "dative" not in bond_data:
             if id1 > id2:
                 id1, id2 = id2, id1
-
-        bond_data = {"order": order, "stereo": stereo}
 
         # Check if it's a new bond, considering reverse direction keys.
         is_new_bond = (id1, id2) not in self.bonds and (id2, id1) not in self.bonds
@@ -691,11 +706,14 @@ class MolecularData:
                 self.adjacency_list[id2].append(id1)
 
         if (id1, id2) in self.bonds:
-            self.bonds[(id1, id2)].update(bond_data)
+            existing = self.bonds[(id1, id2)]
+            existing.pop("dative", None)
+            existing.update(bond_data)
             return (id1, id2), "updated"
         if (id2, id1) in self.bonds:
             # Re-key reversed entry (stereo direction changed) to avoid duplicates
             existing = self.bonds.pop((id2, id1))
+            existing.pop("dative", None)
             existing.update(bond_data)
             self.bonds[(id1, id2)] = existing
             return (id1, id2), "updated"
@@ -787,6 +805,8 @@ class MolecularData:
                 2.0: Chem.BondType.DOUBLE,
                 3.0: Chem.BondType.TRIPLE,
             }.get(order_val, Chem.BondType.SINGLE)
+            if is_dative(bond_data):
+                order = Chem.BondType.DATIVE
 
             bond_idx = mol.AddBond(idx1, idx2, order) - 1
 
@@ -800,6 +820,7 @@ class MolecularData:
 
         # sanitize
         final_mol = mol.GetMol()
+        separate_dative_charges(final_mol)
         try:
             Chem.SanitizeMol(final_mol)
         except (RuntimeError, ValueError, TypeError):
@@ -998,6 +1019,9 @@ class MolecularData:
                 continue
             # Bond order may be a float (1.5 = aromatic); MDL uses code 4.
             order_val = float(bond["order"])
+            mdl_type = 4 if order_val == 1.5 else int(order_val)
+            if is_dative(bond):
+                mdl_type = _MDL_DATIVE
             stereo_code = 0
             bond_stereo = bond.get("stereo", 0)
             if bond_stereo == 1:
@@ -1009,14 +1033,19 @@ class MolecularData:
                 {
                     "a1": atom_map[id1] + 1,
                     "a2": atom_map[id2] + 1,
-                    "order": 4 if order_val == 1.5 else int(order_val),
+                    "order": mdl_type,
                     "stereo": stereo_code,
                 }
             )
 
         # V2000 packs the counts into three-character fields, so anything past
         # 999 would run the atom count into the bond count and corrupt the file.
-        if len(atom_records) > 999 or len(bond_records) > 999:
+        # It has no dative bond either.
+        if (
+            len(atom_records) > 999
+            or len(bond_records) > 999
+            or any(rec["order"] == _MDL_DATIVE for rec in bond_records)
+        ):
             return _to_v3000_block(atom_records, bond_records)
         return _to_v2000_block(atom_records, bond_records)
 
@@ -1050,6 +1079,7 @@ class MolecularData:
                     "atom2": id2,
                     "order": bond_info["order"],
                     "stereo": bond_info.get("stereo", 0),
+                    **dative_entry(bond_info),
                 }
             )
 

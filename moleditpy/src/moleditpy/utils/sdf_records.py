@@ -15,10 +15,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from io import BytesIO
-from typing import List, Optional
+from itertools import count
+from typing import Iterator, List, Optional
 
 from rdkit import Chem
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+
+from ..core.dative_bond import parse_with_dative
 
 
 @dataclass(frozen=True)
@@ -67,16 +70,9 @@ def read_sdf_records(sdf_text: str) -> List[SdfRecord]:
     text = sdf_text.rstrip() + "\n"
     titles = _record_titles(text)
     records: List[SdfRecord] = []
-    supplier = Chem.ForwardSDMolSupplier(BytesIO(text.encode("utf-8")), removeHs=False)
-    index = 0
-    while True:
-        try:
-            mol = next(supplier)
-        except StopIteration:
-            break
-        except (RuntimeError, ValueError) as e:
-            logging.warning("SDF record %d could not be read: %s", index + 1, e)
-            mol = None
+    pairs = zip(_molecules(text, False), _molecules(text, True))
+    for index, (raw, sanitized) in enumerate(pairs):
+        mol = parse_with_dative({False: raw, True: sanitized}.get)
         if mol is not None:
             name = mol.GetProp("_Name").strip()
         else:
@@ -84,8 +80,22 @@ def read_sdf_records(sdf_text: str) -> List[SdfRecord]:
             # line from the text so the list still names it.
             name = titles[index] if index < len(titles) else ""
         records.append(SdfRecord(index=index, mol=mol, name=name))
-        index += 1
     return records
+
+
+def _molecules(sdf_text: str, sanitize: bool) -> Iterator[Optional[Chem.Mol]]:
+    """The molecule of each record in file order, None where RDKit reads none."""
+    supplier = Chem.ForwardSDMolSupplier(
+        BytesIO(sdf_text.encode("utf-8")), sanitize=sanitize, removeHs=False
+    )
+    for number in count(1):
+        try:
+            yield next(supplier)
+        except StopIteration:
+            return
+        except (RuntimeError, ValueError) as e:
+            logging.warning("SDF record %d could not be read: %s", number, e)
+            yield None
 
 
 def _record_titles(sdf_text: str) -> List[str]:

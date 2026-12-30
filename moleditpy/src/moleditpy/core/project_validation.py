@@ -60,6 +60,8 @@ def _validate_2d(structure: Any) -> None:
             raise ValueError("Project bond order is invalid")
         if _integer(bond.get("stereo", 0)) not in (0, 1, 2, 3, 4):
             raise ValueError("Project bond stereochemistry is invalid")
+        if not isinstance(bond.get("dative", False), bool):
+            raise ValueError("Project dative bond mark is invalid")
     minimum = max(ids) + 1 if ids else 0
     _integer(structure.get("next_atom_id", minimum), minimum)
 

@@ -56,6 +56,7 @@ class BondItem(QGraphicsItem):
     atom2: "AtomItem"
     order: int
     stereo: int
+    dative: bool
 
     def get_ez_label_rect(self) -> Optional[QRectF]:
         """Returns the drawing range for E/Z labels (scene coords). Returns None if no label."""
@@ -158,8 +159,13 @@ class BondItem(QGraphicsItem):
         atom2_item: AtomItem,
         order: int = 1,
         stereo: int = 0,
+        dative: bool = False,
     ) -> None:
-        """Initialize 2D bond graphics item between two atoms."""
+        """Initialize 2D bond graphics item between two atoms.
+
+        A dative bond is a plain single bond drawn as an arrow from
+        *atom1_item* (donor) to *atom2_item* (acceptor).
+        """
         super().__init__()
         # Validate input parameters
         if atom1_item is None or atom2_item is None:
@@ -168,6 +174,7 @@ class BondItem(QGraphicsItem):
         self.atom2 = atom2_item
         self.order = order
         self.stereo = stereo
+        self.dative = dative
 
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.pen: QPen = QPen(Qt.GlobalColor.black, 2)
@@ -455,7 +462,9 @@ class BondItem(QGraphicsItem):
 
         # --- Draw Regular Bonds (Single/Double/Triple) ---
         else:
-            if self.order == 1:
+            if self.order == 1 and self.stereo == 0 and self.dative:
+                self._paint_dative_arrow(painter, line)
+            elif self.order == 1:
                 painter.drawLine(line)
             else:
                 v = line.unitVector().normalVector()
@@ -600,6 +609,33 @@ class BondItem(QGraphicsItem):
                 # Safe defensive fallback catching AttributeError, RuntimeError, TypeError, ValueError
                 logging.debug("Suppressed non-critical error", exc_info=True)
 
+        painter.restore()
+
+    @staticmethod
+    def _paint_dative_arrow(painter: QPainter, line: QLineF) -> None:
+        """Draw *line* as an arrow with a filled head at its second point."""
+        width = painter.pen().widthF()
+        length = line.length()
+        head_length = min(6.0 + 3.0 * width, 0.6 * length)
+        half_width = head_length * 0.42
+        tip = line.p2()
+        along = (line.p2() - line.p1()) / length
+        across = QPointF(-along.y(), along.x())
+        # The shaft ends inside the head, so its cap never blunts the tip.
+        painter.drawLine(QLineF(line.p1(), tip - along * head_length * 0.7))
+        painter.save()
+        painter.setBrush(painter.pen().color())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPolygon(
+            QPolygonF(
+                [
+                    tip,
+                    tip - along * head_length + across * half_width,
+                    tip - along * head_length * 0.8,
+                    tip - along * head_length - across * half_width,
+                ]
+            )
+        )
         painter.restore()
 
     def update_position(self, notify: bool = True) -> None:

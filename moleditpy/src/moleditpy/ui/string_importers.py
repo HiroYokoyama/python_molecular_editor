@@ -23,6 +23,12 @@ from rdkit.Chem import rdCIPLabeler, rdDepictor, rdmolops
 from PySide6.QtCore import QPointF, QTimer
 from PySide6.QtWidgets import QInputDialog
 
+from ..core.dative_bond import (
+    drawn_charge,
+    is_arrow,
+    parse_with_dative,
+    wedge_beside_arrows,
+)
 from ..core.molecular_data import RS_LABELS
 
 # Scene pixels per RDKit 2D-depiction unit (one bond length is ~1.5 units).
@@ -105,7 +111,11 @@ class StringImporterManager:
                 a1_item = self.host.init_manager.scene.atom_items[a1_id]
                 a2_item = self.host.init_manager.scene.atom_items[a2_id]
                 self.host.init_manager.scene.create_bond(
-                    a1_item, a2_item, bond_order=int(b_type), bond_stereo=stereo
+                    a1_item,
+                    a2_item,
+                    bond_order=int(b_type),
+                    bond_stereo=stereo,
+                    bond_dative=is_arrow(bond),
                 )
 
     def _label_stereocenters(
@@ -162,7 +172,7 @@ class StringImporterManager:
             atom_id = self.host.init_manager.scene.create_atom(
                 atom.GetSymbol(),
                 QPointF(scene_x, scene_y),
-                charge=atom.GetFormalCharge(),
+                charge=drawn_charge(atom),
                 radical=atom.GetNumRadicalElectrons(),
             )
             rdkit_idx_to_my_id[i] = atom_id
@@ -174,7 +184,7 @@ class StringImporterManager:
         rdDepictor.Compute2DCoords(mol)
         Chem.Kekulize(mol)
         rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
-        rdmolops.WedgeMolBonds(mol, mol.GetConformer())
+        wedge_beside_arrows(mol)
 
     def _add_to_scene(self, mol: Any, source: str) -> None:
         """Draw a prepared *mol* right of any existing atoms; *source* names the format."""
@@ -202,7 +212,9 @@ class StringImporterManager:
             # RDKit parses "" as an empty molecule, not None.
             if not cleaned_smiles:
                 raise ValueError("SMILES string was empty.")
-            mol = Chem.MolFromSmiles(cleaned_smiles)
+            mol = parse_with_dative(
+                lambda sanitize: Chem.MolFromSmiles(cleaned_smiles, sanitize=sanitize)
+            )
             if mol is None:
                 raise ValueError("Invalid SMILES string.")
             self._prepare_2d(mol)

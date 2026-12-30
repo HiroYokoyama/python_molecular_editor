@@ -31,6 +31,7 @@ MoleditPy 5 uses PySide6-Essentials, RDKit and PyVista on Python 3.9–3.15. Use
 | Calling `mw.edit_actions_manager.clear_all()` and resetting the undo history to open a file | [`new_document()` / `finish_new_document()`](#new_document--finish_new_documentpathnone) |
 | Polling with a timer, or replacing `draw_molecule_3d()`, to put an overlay back after a redraw | [`register_after_draw_handler()`](#register_after_draw_handlercallback) |
 | Setting `mw.is_xyz_derived` for a structure with unknown bond orders | [`is_xyz_derived`](#is_xyz_derived-property) |
+| Drawing a coordinate bond as a plain single bond | [`"dative"` bond mark and `create_bond(..., bond_dative=True)`](#data-model-notes) |
 | Estimating the charge and multiplicity in each plugin | [`set_charge_and_multiplicity()` / `get_charge_and_multiplicity()`](#set_charge_and_multiplicitycharge-multiplicity--get_charge_and_multiplicity) |
 
 The old ways keep working. A plugin that relies on the new methods sets `PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"`. One that also supports older 5.x hosts checks for each method, for example with `hasattr(context, "new_document")`. [Section 10.8](#108-result-viewer-a-new-document-with-an-overlay) shows all of them together.
@@ -45,6 +46,7 @@ Whatever license you choose, the libraries and data you bundle keep their own te
 
 - `data.atoms` and `data.bonds` hold chemistry only; they have no `'item'` key. Reach the 2D scene items through `scene.atom_items` and `scene.bond_items`.
 - The next free atom ID is `data.next_atom_id`.
+- **Dative bonds (5.5.0+):** a bond record may carry `"dative": True`. Its order is 1 and its stereo 0, so code that does not know the mark sees a plain single bond. The key is `(donor, acceptor)`, and `bond_item.dative` tells the same of the 2D item, whose `atom1` is the donor. To draw one, call `scene.create_bond(donor_item, acceptor_item, bond_order=1, bond_stereo=0, bond_dative=True)`; hosts before 5.5.0 do not take `bond_dative`. A plugin that copies bonds with `create_bond()` should pass the mark on: without it the donor is counted with one hydrogen fewer. `data.to_rdkit_mol()` returns RDKit `DATIVE` bonds for metal acceptors, and a single bond with charges on both ends for main-group ones.
 
 ---
 

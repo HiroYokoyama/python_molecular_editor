@@ -10,10 +10,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Dative (coordinate) bonds. The new arrow button between Triple Bond and Wedge, or the **A** key, draws a bond as an arrow from the donor to the acceptor; clicking the arrow again reverses it. The bond is not counted in the donor's valence, so the ligands keep their hydrogens (cisplatin is H₆Cl₂N₂Pt), and adducts such as BF₃·OEt₂ and H₃N→BH₃ are accepted and converted to 3D. Arrows are kept by undo, copy and paste, templates and project files, and are read from and written to SMILES and MOL files; a MOL file with a dative bond to a metal is written as V3000. Until now such a bond was imported as a plain single bond, which cost the donor a hydrogen. MoleditPy 5.4 and older open these projects with a plain single bond instead of the arrow, and mark the atoms of an adduct such as BF₃·OEt₂ as valence errors. For plugins, the bond record has an optional `"dative"` mark and `create_bond()` an optional `bond_dative` argument.
 - Plugin API: `context.new_document()` offers to save unsaved work and clears the document as **File > New** does, returning `False` if the user cancels. The calling plugin's own document reset handlers are left out, so a window that is opening a file stays open. `context.finish_new_document(path)` then makes the structure just drawn the first undo state of a saved document named after the file. Plugins no longer need the internal `clear_all()` for this; it keeps working as before.
 - Plugin API: `context.register_after_draw_handler(callback)` calls the plugin each time the 3D molecule was drawn, in any style, or the view was cleared. A redraw removes everything plugins added to the scene; a plugin can now add its overlay again right away instead of polling for it or replacing the draw method.
 - Plugin API: `context.is_xyz_derived` reads and sets whether the bond orders of the 3D structure are unknown, which plugins so far set on the main window directly. That keeps working.
 - Plugin API: `context.set_charge_and_multiplicity(charge, multiplicity)` records the charge and spin multiplicity of the 3D structure, for example from an output file, and `context.get_charge_and_multiplicity()` returns them, or an estimate if none were recorded. A record ends when atoms, charges or radicals change, and is kept when atoms move, through **Optimize 3D**, undo and project files. The XYZ export writes recorded values into its comment line.
+
+### Changed
+
+- The **Select**, charge and **Radical** buttons of the toolbar show an icon instead of text: a dashed square, a circled plus, a circled minus and C•.
 
 ## [5.4.0] - 2026-12-10
 

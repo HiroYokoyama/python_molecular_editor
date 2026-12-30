@@ -352,6 +352,7 @@ def _perform_direct_conversion(
     place and never rebinds it, so the result is never None.
     """
     parsed_coords, stereo_dirs = [], []
+    base2d_all: Optional[Chem.Mol] = None
     # Best-effort attempt to parse 2D coordinates from MOL block for direct conversion.
     # We suppress AttributeError/RuntimeError if the block is malformed or RDKit fails internally.
     with suppress_log(AttributeError, RuntimeError, ValueError, TypeError):
@@ -394,6 +395,21 @@ def _perform_direct_conversion(
                 )
                 if a1 in atom_map and a2 in atom_map and stereo_flag in (1, 6):
                     stereo_dirs.append((atom_map[a1], atom_map[a2], stereo_flag))
+
+    # RDKit writes a molecule with a dative bond as V3000, whose lines the
+    # parse above cannot read.
+    if base2d_all is not None and "V3000" in mol_block:
+        for bond in base2d_all.GetBonds():
+            if bond.HasProp("_MolFileBondCfg"):
+                cfg = int(bond.GetProp("_MolFileBondCfg"))
+                if cfg in (1, 3):
+                    stereo_dirs.append(
+                        (
+                            bond.GetBeginAtomIdx(),
+                            bond.GetEndAtomIdx(),
+                            1 if cfg == 1 else 6,
+                        )
+                    )
 
     if not parsed_coords:
         # Fallback manual parse of atom coordinates from MOL block text.

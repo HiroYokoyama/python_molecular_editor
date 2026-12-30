@@ -850,6 +850,8 @@ class MainInitManager:
             if text == "C":
                 toolbar.addSeparator()
             action = QAction(text, self.host)
+            if mode == "select":
+                action.setIcon(self._create_tool_icon(mode))
             if mode != "atom_other":
                 action.setCheckable(True)
             if shortcut:
@@ -875,6 +877,7 @@ class MainInitManager:
             ("Single Bond", "bond_1_0", "1", "single"),
             ("Double Bond", "bond_2_0", "2", "double"),
             ("Triple Bond", "bond_3_0", "3", "triple"),
+            ("Dative Bond (donor → acceptor)", "bond_dative", "A", "dative"),
             ("Wedge Bond", "bond_1_1", "W", "wedge"),
             ("Dash Bond", "bond_1_2", "D", "dash"),
             ("Toggle R/S", "rs_label", "R", "rs_toggle"),
@@ -915,6 +918,7 @@ class MainInitManager:
 
         for text, mode, tooltip in ops:
             action = QAction(text, self.host)
+            action.setIcon(self._create_tool_icon(mode))
             action.setCheckable(True)
             action.setToolTip(tooltip)
             action.triggered.connect(lambda c, m=mode: self.host.ui_manager.set_mode(m))
@@ -1033,6 +1037,20 @@ class MainInitManager:
             painter.drawLine(line)
             painter.drawLine(line.translated(offset))
             painter.drawLine(line.translated(-offset))
+        elif bond_type == "dative":
+            head = size * 0.34
+            painter.drawLine(p1, p2 - QPointF(head * 0.7, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        p2,
+                        p2 + QPointF(-head, head * 0.45),
+                        p2 + QPointF(-head * 0.8, 0),
+                        p2 + QPointF(-head, -head * 0.45),
+                    ]
+                )
+            )
         elif bond_type == "wedge":
             normal = line.unitVector().normalVector()
             offset = QPointF(normal.dx(), normal.dy()) * 5.0
@@ -1059,6 +1077,43 @@ class MainInitManager:
             offset = QPointF(normal.dx(), normal.dy()) * 3.0
             painter.drawPolygon(QPolygonF([p1z, p2z + offset, p2z - offset]))
             self._draw_icon_caption(painter, size, "R⇌S")
+
+        painter.end()
+        return QIcon(pixmap)
+
+    def _create_tool_icon(self, mode: str, size: int = 32) -> QIcon:
+        """Icon of the select, charge_plus, charge_minus or radical tool."""
+        fg = self._get_icon_foreground_color()
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(size / 32.0, size / 32.0)
+        pen = QPen(fg, 2)
+
+        if mode == "select":
+            # Three dash periods a side, shifted so that a dash turns each corner.
+            pen.setDashPattern([2, 4 / 3])
+            pen.setDashOffset(1)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            painter.setPen(pen)
+            painter.drawRect(QRectF(6, 6, 20, 20))
+        elif mode == "radical":
+            font = painter.font()
+            font.setPixelSize(20)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(pen)
+            painter.drawText(QRectF(3, 4, 20, 24), Qt.AlignmentFlag.AlignCenter, "C")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(fg))
+            painter.drawEllipse(QPointF(25.5, 16), 2.8, 2.8)
+        else:
+            painter.setPen(pen)
+            painter.drawEllipse(QPointF(16, 16), 9.5, 9.5)
+            painter.drawLine(QPointF(11, 16), QPointF(21, 16))
+            if mode == "charge_plus":
+                painter.drawLine(QPointF(16, 11), QPointF(16, 21))
 
         painter.end()
         return QIcon(pixmap)
