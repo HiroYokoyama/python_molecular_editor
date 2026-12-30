@@ -97,7 +97,7 @@ class SettingsDialog(QDialog):
         self.tab_widget.addTab(self.tab_2d_cleanup, "2D Cleanup")
         self.tab_widget.addTab(self.tab_scene, "3D Scene")
         self.tab_widget.addTab(self.tab_labels, "3D Labels")
-        self.tab_widget.addTab(self.tab_bs, "Ball & Stick")
+        self.tab_widget.addTab(self.tab_bs, "Ball && Stick")
         self.tab_widget.addTab(self.tab_cpk, "CPK (Space-filling)")
         self.tab_widget.addTab(self.tab_wf, "Wireframe")
         self.tab_widget.addTab(self.tab_stick, "Stick")

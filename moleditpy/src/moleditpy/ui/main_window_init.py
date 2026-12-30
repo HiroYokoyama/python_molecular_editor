@@ -1005,7 +1005,7 @@ class MainInitManager:
         style_group.setExclusive(True)
 
         for name, key in [
-            ("Ball & Stick", "ball_and_stick"),
+            ("Ball && Stick", "ball_and_stick"),
             ("CPK (Space-filling)", "cpk"),
             ("Wireframe", "wireframe"),
             ("Stick", "stick"),

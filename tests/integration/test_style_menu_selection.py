@@ -88,6 +88,6 @@ def test_a_plugin_style_goes_with_its_plugin(window, monkeypatch):
     actions = _style_actions(window)
     assert "Test style" not in [a.text() for a in actions]
     assert view.current_3d_style == "ball_and_stick"
-    assert [a.text() for a in actions if a.isChecked()] == ["Ball & Stick"]
+    assert [a.text() for a in actions if a.isChecked()] == ["Ball && Stick"]
     assert drawn == [view.current_mol]
     view.current_mol = None

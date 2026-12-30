@@ -30,7 +30,7 @@ def test_init_tab_labels(app):
     assert "2D Settings" in tab_titles
     assert "2D Cleanup" in tab_titles
     assert "3D Scene" in tab_titles
-    assert "Ball & Stick" in tab_titles
+    assert "Ball && Stick" in tab_titles  # && is shown as one &
     assert "Other" in tab_titles
 
 
