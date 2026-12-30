@@ -515,6 +515,18 @@ def test_closing_the_template_window_keeps_the_tool_chosen_since(
     assert canvas.scene.mode == "atom_C"
 
 
+def test_closing_the_template_window_unused_shows_the_tool_again(canvas, template_dir):
+    """USER stayed pressed although N was still the tool."""
+    canvas.window.ui_manager.set_mode_and_update_toolbar("atom_N")
+    actions = canvas.window.init_manager.mode_actions
+    actions["template_user"].trigger()
+    canvas.window.template_dialog.close()
+    assert canvas.scene.mode == "atom_N"
+    assert [mode for mode, action in actions.items() if action.isChecked()] == [
+        "atom_N"
+    ]
+
+
 def test_saving_updates_the_open_window_and_the_active_template(
     canvas, template_dir, monkeypatch
 ):

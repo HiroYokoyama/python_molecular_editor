@@ -159,6 +159,8 @@ class UserTemplateDialog(QDialog):
         if active_scene is not None and not active_scene.mode.startswith(
             "template_user"
         ):
+            # Only the USER button was pressed: show that tool as active again
+            self.main_window.ui_manager.set_mode_and_update_toolbar(active_scene.mode)
             return
 
         # 2. Reset Main Window Mode (UI/Toolbar)
