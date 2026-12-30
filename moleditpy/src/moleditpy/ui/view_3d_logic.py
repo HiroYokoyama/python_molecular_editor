@@ -166,7 +166,11 @@ class View3DManager:
             "invoke_after_draw_handlers",
             None,
         )
-        if invoke is None or self._drawing_3d or self._in_after_draw:
+        if (
+            invoke is None
+            or getattr(self, "_drawing_3d", False)
+            or getattr(self, "_in_after_draw", False)
+        ):
             return
         self._in_after_draw = True
         try:
