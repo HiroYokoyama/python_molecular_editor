@@ -105,6 +105,8 @@ class IOManager:
 
     # Why the last load_xyz_file returned None.
     _xyz_error = ""
+    # What prompt_for_charge starts with.
+    _proposed_charge = 0
 
     def __init__(self, host: Any = None) -> None:
         """Initialize IOManager handling molecular file loading and saving."""
@@ -536,7 +538,8 @@ class IOManager:
             # First try with the charge the file states, or else 0 (per user's
             # 'first try with 0 then ask' requirement), but only if "Always ask"
             # is not explicitly enabled in settings.
-            if not settings.get("always_ask_charge", False):
+            always_ask = settings.get("always_ask_charge", False)
+            if not always_ask:
                 try:
                     final_mol = _process(charge or 0, use_rd_determine=True)
                 except (RuntimeError, ValueError, TypeError):
@@ -547,7 +550,13 @@ class IOManager:
                 while True:
                     prompt_fn = getattr(self, "prompt_for_charge", None)
                     if callable(prompt_fn):
-                        result = prompt_fn()
+                        # A charge that did not work is not proposed again.
+                        self._proposed_charge = (charge or 0) if always_ask else 0
+                        always_ask = False
+                        try:
+                            result = prompt_fn()
+                        finally:
+                            self._proposed_charge = 0
                         if isinstance(result, tuple) and len(result) == 3:
                             charge_val, ok, skip_flag = result
                         else:
@@ -709,8 +718,8 @@ class IOManager:
         dialog.setWindowTitle("Import XYZ Charge")
         layout = QVBoxLayout(dialog)
         line_edit = QLineEdit(dialog)
-        line_edit.setText("0")
-        line_edit.selectAll()  # typing has to replace the 0
+        line_edit.setText(str(self._proposed_charge))
+        line_edit.selectAll()  # typing has to replace the value
         error_label = QLabel("", dialog)
         error_label.setStyleSheet("color: red;")
         btn_box = QDialogButtonBox(
