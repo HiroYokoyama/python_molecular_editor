@@ -20,6 +20,29 @@ All notable changes to this project are recorded here. The format follows
 
 - The **Select**, charge and **Radical** buttons of the toolbar show an icon instead of text: a dashed square, a circled plus, a circled minus and C•.
 
+### Fixed
+
+- **Project data of plugins survives a plugin reload**: installing, removing, enabling or disabling any plugin, or **Reload Plugins**, emptied the data that plugins keep for the open project (project notes, embedded settings), and the next save wrote the loss into the file. The data is now handed to the reloaded plugins, and the data of a disabled or removed plugin stays in the project.
+- **Failing plugins no longer cost project data or saves**: data a plugin cannot read, for example from a newer version, is kept unchanged in the project. A plugin that fails while saving, or returns data that cannot be stored, no longer drops its entry or blocks every save: its last known data is written. A message names the plugin in both cases.
+- **Unsaved plugin data without a molecule**: File > New, Open and the imports now ask before dropping it, as closing the window already did.
+- Data of a missing or disabled plugin is no longer written into the next, unrelated project.
+- **Installing plugins no longer removes others**: dropping a category folder or its ZIP adds to the folder of the same name instead of replacing it; an update keeps the plugin's `settings.json`; an update that fails (damaged ZIP, password, unreadable file) leaves the installed plugin as it was; and `--install-plugin MyTool/__init__.py` installs the package `MyTool` instead of hiding all other plugins.
+- **`sys.exit()` in a plugin** no longer stops MoleditPy at every start, or ends it with unsaved work when it happens in a menu entry. The Plugin Manager shows the error.
+- A plugin 3D style that fails, or whose plugin was removed, is drawn as Ball & Stick instead of atoms without bonds, and its entry leaves the 3D Style menu.
+- **`settings.json` is written completely or not at all**: one value that JSON cannot store, or an interrupted write, no longer resets all settings. `context.set_setting()` raises an error for such a value.
+- Settings that were not saved: a plugin's list changed in place, a plugin setting stored while its window closes, and **Reset All** and the bond color of the CPK Colors dialog (these only at a normal exit).
+- **Reset All Settings** unchecks **Show Chiral Labels** and reports a settings file that cannot be deleted.
+- Plugin Manager: the plugins of a just installed category folder are listed one by one, so each can be disabled or removed before the reload.
+- File > Import of a plugin says so when the plugin does not read the chosen file, and uses the plugin's opener with the highest priority.
+- Command line: the value of a Qt option (`-platform xcb`, `-style fusion`) is no longer taken as the file to open, and a file that does not exist is reported.
+- Of several files dropped on the window, the first supported one is opened.
+- Plugins are loaded in the order of their names on every system.
+- The `icon` of `context.add_menu_action()` is shown, and `context.get_window()` no longer returns a closed window of the version before a plugin update.
+
+### Documentation
+
+- Plugin manual: corrected the undo example (4.2), what `get_setting()` reads (5) and when `autorun()` runs (7.2); described the order of the load handlers, failing save and load handlers, and what a plugin reload keeps (8.5).
+
 ## [5.4.0] - 2026-12-10
 
 ### Fixed
