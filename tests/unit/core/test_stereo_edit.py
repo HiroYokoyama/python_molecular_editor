@@ -396,3 +396,29 @@ def test_copied_center_without_wedges_gets_the_letter_of_the_part():
     assert _smiles(data) == Chem.CanonSmiles(smiles)
     part = copied_part(data, set(data.atoms) - {7, 8, 9})
     assert _smiles(part) == Chem.CanonSmiles("C[C@H](O)[C@H](O)CO")
+
+
+@pytest.mark.parametrize("smiles", ["C[C@H](F)[CH2]", "C[C@@H](F)[CH2]"])
+def test_label_is_renewed_beside_a_radical(smiles):
+    """RDKit takes CH2 with an unpaired electron for CH3: no stereocenter."""
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    data = MolecularData()
+    for atom, (x, y, _z) in zip(mol.GetAtoms(), mol.GetConformer().GetPositions()):
+        radical = atom.GetNumRadicalElectrons()
+        data.add_atom(atom.GetSymbol(), (50 * x, -50 * y), radical=radical)
+    wedge = {Chem.BondDir.BEGINWEDGE: 1, Chem.BondDir.BEGINDASH: 2}
+    for bond in mol.GetBonds():
+        stereo = wedge.get(bond.GetBondDir(), 0)
+        data.add_bond(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), stereo=stereo)
+    data.atoms[1]["rs"] = letter = drawn_chirality(data)[1]
+    before = _state(data)
+    data.add_atom("O", (200, 0), radical=1)  # now the CH2 ranks higher
+    data.atoms[3]["radical"] = 0
+    data.add_bond(3, 4)
+    after = _state(data)
+    del data.atoms[1]["rs"]
+    new = drawn_chirality(data)[1]
+    changes = renewed_labels([before], *after)
+    assert (changes or {1: letter}) == {1: new}

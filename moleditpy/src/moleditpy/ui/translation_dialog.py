@@ -290,8 +290,10 @@ class TranslationDialog(BasePickingDialog):
         self.abs_z_input.setText(f"{centroid[2]:.4f}")
 
     def refresh_after_move(self) -> None:
-        """Also replace the old position of the selection as the target."""
-        self._populate_abs_inputs_from_centroid()
+        """Also replace the old position of the selection, but no typed target."""
+        target = (self.abs_x_input, self.abs_y_input, self.abs_z_input)
+        if not any(field.isModified() for field in target):
+            self._populate_abs_inputs_from_centroid()
         super().refresh_after_move()
 
     def _abs_clear_selection(self) -> None:

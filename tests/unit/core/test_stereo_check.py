@@ -1060,8 +1060,9 @@ def test_check_sees_a_wrong_center_beside_a_cage(smiles):
     """RDKit gives up on the 3D labels of the cage, not on the side chain."""
     drawing = _draw(smiles)
     assert len(drawn_chirality(drawing)) == 1
-    mol = Chem.AddHs(drawing.to_rdkit_mol(), addCoords=True)
-    Chem.AssignChiralTypesFromBondDirs(mol)
+    mol = drawing.to_rdkit_mol()
+    Chem.AssignChiralTypesFromBondDirs(mol)  # before a hydrogen covers a bond
+    mol = Chem.AddHs(mol)
     assert AllChem.EmbedMolecule(mol, randomSeed=7, useRandomCoords=True) == 0
     assert find_chirality_mismatches(drawing, mol) == []
 
