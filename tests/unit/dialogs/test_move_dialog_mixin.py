@@ -464,3 +464,16 @@ class TestHighlightAndSelection:
         assert dlg.x_rot_input.text() == "0.0"
         assert dlg.y_rot_input.text() == "0.0"
         assert dlg.z_rot_input.text() == "0.0"
+
+
+@pytest.mark.parametrize("cls", _dialog_classes())
+def test_highlight_is_larger_than_a_cpk_atom(make_dialog, cls):
+    """At the ball-and-stick size it would be hidden inside the CPK sphere."""
+    dlg, _, mw = make_dialog(cls)
+    mw.view_3d_manager.current_3d_style = "cpk"
+    mw.view_3d_manager.host.init_manager.settings = {}
+    dlg.group_atoms = {0}
+    with patch(f"{_MIXIN}.pv") as pv:
+        dlg.show_atom_labels()
+    radii = pv.PolyData.return_value.__setitem__.call_args.args[1]
+    assert radii[0] > 1.7

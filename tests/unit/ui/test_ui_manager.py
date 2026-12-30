@@ -500,6 +500,23 @@ def test_drop_unsupported_extension_reports_status():
     )
 
 
+def test_drop_of_several_files_takes_the_first_supported_one():
+    ui = _make_ui_manager()
+    handler = MagicMock(return_value=False)
+    ui.host.plugin_manager.drop_handlers = [{"callback": handler}]
+    event = _drag_event_with_files("C:/a/notes.txt", "C:/a/w.xyz", "C:/a/x.pmeprj")
+    with patch("moleditpy.ui.ui_manager.QTimer.singleShot"):
+        ui.handle_drop_event(event)
+    ui.host.io_manager.load_xyz_for_3d_viewing.assert_called_once_with(
+        file_path="C:/a/w.xyz"
+    )
+    ui.host.io_manager.open_project_file.assert_not_called()
+    assert [c.args[0] for c in handler.call_args_list] == [
+        "C:/a/notes.txt",
+        "C:/a/w.xyz",
+    ]
+
+
 def test_drop_without_local_file_ignored():
     ui = _make_ui_manager()
     event = _drag_event_with_files("http://x/foo.mol", local=False)

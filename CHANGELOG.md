@@ -10,10 +10,53 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Dative (coordinate) bonds. The new arrow button between Triple Bond and Wedge, or the **A** key, draws a bond as an arrow from the donor to the acceptor; clicking the arrow again reverses it. The bond is not counted in the donor's valence, so the ligands keep their hydrogens (cisplatin is H₆Cl₂N₂Pt), and adducts such as BF₃·OEt₂ and H₃N→BH₃ are accepted and converted to 3D. Arrows are kept by undo, copy and paste, templates and project files, and are read from and written to SMILES and MOL files; a MOL file with a dative bond to a metal is written as V3000. Until now such a bond was imported as a plain single bond, which cost the donor a hydrogen. MoleditPy 5.4 and older open these projects with a plain single bond instead of the arrow, and mark the atoms of an adduct such as BF₃·OEt₂ as valence errors. For plugins, the bond record has an optional `"dative"` mark and `create_bond()` an optional `bond_dative` argument.
 - Plugin API: `context.new_document()` offers to save unsaved work and clears the document as **File > New** does, returning `False` if the user cancels. The calling plugin's own document reset handlers are left out, so a window that is opening a file stays open. `context.finish_new_document(path)` then makes the structure just drawn the first undo state of a saved document named after the file. Plugins no longer need the internal `clear_all()` for this; it keeps working as before.
 - Plugin API: `context.register_after_draw_handler(callback)` calls the plugin each time the 3D molecule was drawn, in any style, or the view was cleared. A redraw removes everything plugins added to the scene; a plugin can now add its overlay again right away instead of polling for it or replacing the draw method.
 - Plugin API: `context.is_xyz_derived` reads and sets whether the bond orders of the 3D structure are unknown, which plugins so far set on the main window directly. That keeps working.
 - Plugin API: `context.set_charge_and_multiplicity(charge, multiplicity)` records the charge and spin multiplicity of the 3D structure, for example from an output file, and `context.get_charge_and_multiplicity()` returns them, or an estimate if none were recorded. A record ends when atoms, charges or radicals change, and is kept when atoms move, through **Optimize 3D**, undo and project files. The XYZ export writes recorded values into its comment line.
+
+### Changed
+
+- The **Select**, charge and **Radical** buttons of the toolbar show an icon instead of text: a dashed square, a circled plus, a circled minus and C•.
+
+### Fixed
+
+- **Project data of plugins survives a plugin reload**: installing, removing, enabling or disabling any plugin, or **Reload Plugins**, emptied the data that plugins keep for the open project (project notes, embedded settings), and the next save wrote the loss into the file. The data is now handed to the reloaded plugins, and the data of a disabled or removed plugin stays in the project.
+- **Failing plugins no longer cost project data or saves**: data a plugin cannot read, for example from a newer version, is kept unchanged in the project. A plugin that fails while saving, or returns data that cannot be stored, no longer drops its entry or blocks every save: its last known data is written. A message names the plugin in both cases.
+- **Unsaved plugin data without a molecule**: File > New, Open and the imports now ask before dropping it, as closing the window already did.
+- Data of a missing or disabled plugin is no longer written into the next, unrelated project.
+- **Installing plugins no longer removes others**: dropping a category folder or its ZIP adds to the folder of the same name instead of replacing it; an update keeps the plugin's `settings.json`; an update that fails (damaged ZIP, password, unreadable file) leaves the installed plugin as it was; and `--install-plugin MyTool/__init__.py` installs the package `MyTool` instead of hiding all other plugins.
+- **`sys.exit()` in a plugin** no longer stops MoleditPy at every start, or ends it with unsaved work when it happens in a menu entry. The Plugin Manager shows the error.
+- A plugin 3D style that fails, or whose plugin was removed, is drawn as Ball & Stick instead of atoms without bonds, and its entry leaves the 3D Style menu.
+- **`settings.json` is written completely or not at all**: one value that JSON cannot store, or an interrupted write, no longer resets all settings. `context.set_setting()` raises an error for such a value.
+- Settings that were not saved: a plugin's list changed in place, a plugin setting stored while its window closes, and **Reset All** and the bond color of the CPK Colors dialog (these only at a normal exit).
+- **Reset All Settings** unchecks **Show Chiral Labels** and reports a settings file that cannot be deleted.
+- Plugin Manager: the plugins of a just installed category folder are listed one by one, so each can be disabled or removed before the reload.
+- File > Import of a plugin says so when the plugin does not read the chosen file, and uses the plugin's opener with the highest priority.
+- Command line: the value of a Qt option (`-platform xcb`, `-style fusion`) is no longer taken as the file to open, and a file that does not exist is reported.
+- Of several files dropped on the window, the first supported one is opened.
+- Plugins are loaded in the order of their names on every system.
+- The `icon` of `context.add_menu_action()` is shown, and `context.get_window()` no longer returns a closed window of the version before a plugin update.
+- **Slider edits are known to Undo and to the "unsaved changes" question at once.** With Adjust Bond Length, Angle or Dihedral open, `New` or closing the window dropped a slider edit without asking, and Undo also removed the step before it. Each slider gesture is now one undo step. The same holds for `Align to` > `Plane` and for each change to the constraint list of Constrained Optimization, which is now also saved while the dialog is open.
+- **Adjust Angle:** pressing `Apply` after a negative slider value no longer moves the arm to the mirror position; "Both arms rotate equally" no longer jumps at large negative angles; angles of 180°, below 0° or above 180° that were applied are no longer reported as "unchanged".
+- Changing the movement option in Adjust Angle or Adjust Dihedral no longer takes back part of the last edit.
+- `Align to` > `Axis` turns the molecule when the two atoms point exactly the wrong way, instead of only reporting success.
+- **SMILES in Molecule Analysis and in the project file follow the 3D structure.** After a stereocenter or double bond was changed in 3D, or came out inverted from a Direct conversion, they still named the other isomer, unlike the InChI beside them. A stereocenter drawn without a wedge now also has its 3D configuration in the SMILES, as it already had in the InChI.
+- **R/S labels in the 3D view show the 3D structure.** They kept the old letter after an edit, and used older CIP rules than the 2D labels, so a correct structure could read S in 2D and R in 3D.
+- **Stereochemistry Check:** the red labels in the 3D view show the current configuration and return to the usual color once it matches the drawing. The window closes when the molecule is replaced; before, its red marks passed on to the same atom numbers of the next molecule.
+- **Clicks in the 3D view take the atom drawn under the cursor.** Depth was ignored, so in CPK style clicks in the middle of a visible atom often took a hidden neighbor for measurements, edit dialogs and 3D Drag.
+- With several 3D edit dialogs open, only the one opened last takes clicks and drags. Before, a drag could do nothing or move the atoms of the other dialog.
+- Clicking the other mouse button while a group is dragged or rotated no longer leaves the group moved without an undo step; a rotation released where it started is taken back completely.
+- STL, color STL and OBJ export no longer contain the yellow selection spheres of an open move dialog, nor hidden objects.
+- The yellow selection is visible in CPK style and with a larger ball-and-stick atom size.
+- The measurement text disappears when the atoms are deselected.
+- Aromatic circles are no longer drawn in rings that are not aromatic, such as the four-membered ring of biphenylene.
+- Atom numbers of a removed molecule can no longer appear in the empty 3D view.
+
+### Documentation
+
+- Plugin manual: corrected the undo example (4.2), what `get_setting()` reads (5) and when `autorun()` runs (7.2); described the order of the load handlers, failing save and load handlers, and what a plugin reload keeps (8.5).
 
 ## [5.4.0] - 2026-12-10
 

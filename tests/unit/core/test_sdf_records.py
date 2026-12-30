@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QDialog
 from rdkit import Chem, RDLogger
 
 from moleditpy.ui.io_logic import IOManager, SdfSelectionCancelled
+from moleditpy.core.dative_bond import is_arrow
 from moleditpy.ui.sdf_record_dialog import SdfRecordDialog
 from moleditpy.utils.sdf_records import read_sdf_records
 
@@ -90,6 +91,23 @@ def test_explicit_hydrogens_are_kept():
     mol.SetProp("_Name", "methane")
     records = read_sdf_records(Chem.MolToMolBlock(mol) + "$$$$\n")
     assert records[0].num_atoms == 5
+
+
+def test_dative_bond_to_a_main_group_atom_is_read():
+    """RDKit rejects F3B<-NH3 and counts H3N->BH3 one H short by itself."""
+    blocks = []
+    for smiles in ("N->B(F)(F)F", "N->B", "N->[Pt](Cl)Cl", "CCO"):
+        mol = Chem.MolFromSmiles(smiles, sanitize=False)
+        mol.UpdatePropertyCache(strict=False)
+        mol.SetProp("_Name", smiles)
+        block = Chem.MolToMolBlock(mol, kekulize=False, forceV3000=True)
+        blocks.append(f"{block}> <SOURCE>\n{smiles}\n\n$$$$\n")
+    records = read_sdf_records(_sdf(*blocks, UNREADABLE))
+
+    assert [r.formula for r in records] == ["H3BF3N", "H6BN", "H3Cl2NPt", "C2H6O", ""]
+    assert [r.display_name() for r in records][:2] == ["N->B(F)(F)F", "N->B"]
+    assert records[0].mol.GetProp("SOURCE") == "N->B(F)(F)F"
+    assert is_arrow(records[0].mol.GetBondWithIdx(0))
 
 
 # --- ui.sdf_record_dialog -------------------------------------------------
@@ -254,9 +272,10 @@ def test_record_that_raises_is_kept_as_unreadable():
 
     good = Chem.MolFromSmiles("CC")
     good.SetProp("_Name", "One")  # a real supplier always sets the title
-    calls = {"n": 0}
 
     def fake_supplier(*_a, **_k):
+        calls = {"n": 0}
+
         class S:
             def __iter__(self):
                 return self

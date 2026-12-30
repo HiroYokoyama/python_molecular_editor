@@ -15,6 +15,7 @@ from moleditpy.plugins.plugin_manager_window import PluginManagerWindow
 def mock_plugin_manager():
     manager = MagicMock()
     manager.plugin_dir = "/fake/plugins"
+    manager.last_installed_entries = []
     manager.plugins = [
         {
             "name": "Test Plugin 1",
@@ -854,6 +855,7 @@ def test_pending_install_from_a_folder_with_one_python_file(
     dest.mkdir()
     (dest / "solo.py").write_text("")
     (dest / "notes.txt").write_text("")
+    mock_plugin_manager.last_installed_entries = [str(dest / "solo.py")]
     fallback = {
         "name": "flat_zip",
         "version": "Unknown",
@@ -1194,3 +1196,39 @@ def test_plugin_for_row_boundary_conditions(mock_plugin_manager, qtbot):
     mock_plugin_manager.plugins = mock_plugin_manager.plugins[:1]
     assert window.table.rowCount() == 3
     assert window._plugin_for_row(2) is None
+
+
+def test_a_category_folder_gets_a_pending_row_for_each_plugin(
+    mock_plugin_manager, qtbot, tmp_path
+):
+    """Each one can be switched off or removed before it was ever loaded."""
+    dest = tmp_path / "Pack"
+    (dest / "p2").mkdir(parents=True)
+    single, package = dest / "p1.py", dest / "p2" / "__init__.py"
+    for path in (single, package, dest / "older.py"):
+        path.write_text("")
+    mock_plugin_manager.last_installed_entries = [str(single), str(package)]
+    mock_plugin_manager.get_plugin_info_safe.side_effect = lambda path, fallback_name: {
+        "name": fallback_name
+    }
+    mock_plugin_manager.plugin_path_key.side_effect = lambda path: path
+    window = PluginManagerWindow(mock_plugin_manager)
+    qtbot.addWidget(window)
+
+    window._note_pending_install(str(dest), {"name": "Pack"})
+    window.refresh_plugin_list()
+
+    assert [p["name"] for p in window._pending_plugins] == ["p1.py", "p2"]
+    window._status_checkbox(3).setChecked(False)
+    assert window._save_checkbox_preferences() == {str(single)}
+
+    window.table.setCurrentCell(4, 1)
+    with (
+        patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes
+        ),
+        patch.object(QMessageBox, "information"),
+    ):
+        window.on_remove_plugin()
+    assert not package.exists()
+    assert [p["name"] for p in window._pending_plugins] == ["p1.py"]

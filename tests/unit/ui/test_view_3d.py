@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
+from moleditpy.core.stereo_check import stereocenter_labels
 from moleditpy.ui.view_3d_logic import View3DManager
 
 
@@ -395,6 +396,23 @@ def test_add_3d_aromatic_rings(app, mock_parser_host, mock_pv):
     assert view3d.plotter.add_mesh.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "smiles, circles",
+    [("c1ccc2c(c1)-c1ccccc1-2", 2), ("c1ccc2ccccc2c1", 2)],
+)
+def test_no_aromatic_circle_between_aromatic_rings(
+    app, mock_parser_host, mock_pv, smiles, circles
+):
+    """The four-membered ring of biphenylene has aromatic atoms, not bonds."""
+    view3d = _make_view3d_ext(mock_parser_host)
+    mol = Chem.MolFromSmiles(smiles)
+    AllChem.EmbedMolecule(mol, randomSeed=1)
+    view3d.atom_positions_3d = mol.GetConformer().GetPositions()
+    mock_parser_host.init_manager.settings["display_aromatic_circles_3d"] = True
+    view3d._add_3d_aromatic_rings(mol, "ball_and_stick", {})
+    assert mock_pv.Spline.call_count == circles
+
+
 def test_calculate_double_bond_offset(app, mock_parser_host):
     """Verify neighbor-based plane calculation for double bond offset."""
     view3d = _make_view3d_ext(mock_parser_host)
@@ -460,7 +478,7 @@ def test_chiral_labels_logic(app, mock_parser_host, mock_pv):
     mock_parser_host.init_manager.scene.atom_items[2] = atom_item
 
     with patch(
-        "moleditpy.ui.view_3d_logic.Chem.FindMolChiralCenters", return_value=[(1, "S")]
+        "moleditpy.ui.view_3d_logic.stereocenter_labels", return_value=[(1, "S")]
     ):
         view3d.update_chiral_labels()
         assert atom_item.chiral_label == "S"
@@ -594,6 +612,29 @@ def test_draw_molecule_3d_broken_plugin_falls_back_to_standard(
     view3d.draw_molecule_3d(mol)
 
     view3d.draw_standard_3d_style.assert_called_once_with(mol)
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_failed_or_missing_plugin_style_draws_ball_and_stick(
+    mock_parser_host, registered
+):
+    """The standard drawing knew no bonds for the name of a plugin style."""
+    view3d = _make_view3d(mock_parser_host)
+    view3d.plotter = MagicMock()
+    view3d.current_3d_style = "plugin_style"
+    broken = {"callback": MagicMock(side_effect=RuntimeError("bug"))}
+    mock_parser_host.plugin_manager.custom_3d_styles = (
+        {"plugin_style": broken} if registered else {}
+    )
+    view3d._add_3d_bond_cylinders = MagicMock()
+    view3d._add_3d_aromatic_rings = MagicMock()
+    mol = Chem.MolFromSmiles("CCO")
+    AllChem.EmbedMolecule(mol)
+
+    with patch("moleditpy.ui.view_3d_logic.pv"):
+        view3d.draw_molecule_3d(mol)
+
+    assert view3d._add_3d_bond_cylinders.call_args[0][3] == "ball_and_stick"
 
 
 def test_draw_molecule_3d_standard_when_style_not_custom(mock_parser_host):
@@ -1661,7 +1702,8 @@ def test_wrong_chiral_centers_are_drawn_in_red(mock_parser_host):
     AllChem.EmbedMolecule(mol, randomSeed=7)
     Chem.AssignStereochemistryFrom3D(mol)
     view3d.atom_positions_3d = mol.GetConformer().GetPositions()
-    centers = [idx for idx, _ in Chem.FindMolChiralCenters(mol)]
+    labels = stereocenter_labels(mol)
+    centers = [idx for idx, _ in labels]
     view3d.chirality_mismatches = {centers[0]: "S"}
 
     view3d._add_3d_labels(mol, mol)
@@ -1670,7 +1712,8 @@ def test_wrong_chiral_centers_are_drawn_in_red(mock_parser_host):
         c.kwargs["name"]: c for c in view3d.plotter.add_point_labels.call_args_list
     }
     assert calls["chiral_labels_wrong"].kwargs["text_color"] == "#FF0000"
-    assert calls["chiral_labels_wrong"].args[1] == ["S"]
+    # The letter comes from the coordinates, not from the check.
+    assert calls["chiral_labels_wrong"].args[1] == [labels[0][1]]
     assert calls["chiral_labels"].kwargs["text_color"] == "#0000FF"
     assert len(calls["chiral_labels"].args[1]) == len(centers) - 1
 

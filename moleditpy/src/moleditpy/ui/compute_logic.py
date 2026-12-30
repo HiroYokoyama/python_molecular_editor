@@ -881,6 +881,14 @@ class ComputeManager:
                 optimized.GetProp("_pme_optimization_method"),
             )
 
+    def close_chirality_warning(self) -> None:
+        """Close the stereochemistry warning, whose atoms are of one molecule."""
+        dialog = getattr(self, "_chirality_dialog", None)
+        if dialog is not None:
+            self._chirality_dialog = None
+            with suppress_log(RuntimeError):
+                dialog.close()
+
     def check_chirality_against_2d(
         self, after_optimization: bool = False, report_status: bool = True
     ) -> None:
@@ -891,12 +899,8 @@ class ComputeManager:
         check_stereo_after_conversion is on (default), and after Optimize 3D
         only when check_stereo_after_optimization is on (default off).
         """
-        dialog = getattr(self, "_chirality_dialog", None)
-        if dialog is not None:
-            # A new result replaces the warning about the previous one.
-            self._chirality_dialog = None
-            with suppress_log(RuntimeError):
-                dialog.close()
+        # A new result replaces the warning about the previous one.
+        self.close_chirality_warning()
 
         settings = getattr(self.host.init_manager, "settings", {}) or {}
         key, default = (

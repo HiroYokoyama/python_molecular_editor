@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QGraphicsSceneMouseEvent,
 )
 
+from ..core.dative_bond import dative_entry, is_dative, points_to_acceptor
 from ..core.molecular_data import rs_entry
 
 if TYPE_CHECKING:
@@ -68,6 +69,7 @@ class MoleculeScene(
         self.current_atom_symbol: str = "C"
         self.bond_order: int = 1
         self.bond_stereo: int = 0
+        self.bond_dative: bool = False
         self.start_atom: Optional[AtomItem] = None  # type: ignore[assignment]
         self.temp_line: Optional[QGraphicsLineItem] = None  # type: ignore[assignment]
         self.start_pos: Optional[QPointF] = None  # type: ignore[assignment]
@@ -250,11 +252,16 @@ class MoleculeScene(
                 atom1_item = self.atom_items[id1]
                 atom2_item = self.atom_items[id2]
                 bond_item = BondItem(
-                    atom1_item, atom2_item, data.get("order", 1), data.get("stereo", 0)
+                    atom1_item,
+                    atom2_item,
+                    data.get("order", 1),
+                    data.get("stereo", 0),
+                    is_dative(data),
                 )
                 self.data.bonds[key_tuple] = {
                     "order": data.get("order", 1),
                     "stereo": data.get("stereo", 0),
+                    **dative_entry(data),
                 }
                 self.data.adjacency_list[id1].append(id2)
                 self.data.adjacency_list[id2].append(id1)
@@ -299,12 +306,19 @@ class MoleculeScene(
                 atom2_item = self.atom_items[atom2_id]
                 bond_order = bond_data["order"]
                 stereo = bond_data.get("stereo", 0)
-                bond_item = BondItem(atom1_item, atom2_item, bond_order, stereo=stereo)
+                bond_item = BondItem(
+                    atom1_item,
+                    atom2_item,
+                    bond_order,
+                    stereo=stereo,
+                    dative=is_dative(bond_data),
+                )
                 atom1_item.bonds.append(bond_item)
                 atom2_item.bonds.append(bond_item)
                 self.data.bonds[(atom1_id, atom2_id)] = {
                     "order": bond_order,
                     "stereo": stereo,
+                    **dative_entry(bond_data),
                 }
                 self.data.adjacency_list[atom1_id].append(atom2_id)
                 self.data.adjacency_list[atom2_id].append(atom1_id)
@@ -775,9 +789,10 @@ class MoleculeScene(
                     self.update_all_items()  # Redraw even on error to maintain consistency
                 return  # Do not proceed further
             elif (
-                self.bond_stereo != 0
+                (self.bond_stereo != 0 or self.bond_dative)
                 and b.order == self.bond_order
                 and b.stereo == self.bond_stereo
+                and b.dative == self.bond_dative
             ):
                 # Invert bond direction
                 old_id1, old_id2 = b.atom1.atom_id, b.atom2.atom_id
@@ -785,7 +800,11 @@ class MoleculeScene(
                 self.data.remove_bond(old_id1, old_id2)
                 # 2. Add bond in reverse direction
                 new_key, _ = self.data.add_bond(
-                    old_id2, old_id1, self.bond_order, self.bond_stereo
+                    old_id2,
+                    old_id1,
+                    self.bond_order,
+                    self.bond_stereo,
+                    self.bond_dative,
                 )
                 # 3. Swap atom references and link to new data in BondItem
                 b.atom1, b.atom2 = b.atom2, b.atom1
@@ -793,17 +812,27 @@ class MoleculeScene(
                 # 4. Update visual state
                 b.update_position()
             else:
+                if self.bond_dative and not points_to_acceptor(
+                    b.atom1.symbol, b.atom2.symbol
+                ):
+                    b.atom1, b.atom2 = b.atom2, b.atom1
+                    b.update_position()
                 # Remove existing bond once
                 self.data.remove_bond(b.atom1.atom_id, b.atom2.atom_id)
                 # Recreate bond in the direction recorded by BondItem (b.atom1 -> b.atom2)
                 # This ensures the corrected add_bond is called and saved with proper directionality.
                 new_key, _ = self.data.add_bond(
-                    b.atom1.atom_id, b.atom2.atom_id, self.bond_order, self.bond_stereo
+                    b.atom1.atom_id,
+                    b.atom2.atom_id,
+                    self.bond_order,
+                    self.bond_stereo,
+                    self.bond_dative,
                 )
                 # Update BondItem visual state and data reference
                 b.prepareGeometryChange()
                 b.order = self.bond_order
                 b.stereo = self.bond_stereo
+                b.dative = self.bond_dative
                 self.rekey_bond_item(b, new_key)
                 b.update()
             self.clearSelection()
@@ -826,6 +855,7 @@ class MoleculeScene(
             # In bond_* modes, use current settings (self.bond_order/stereo)
             order_to_use = self.bond_order if self.mode.startswith("bond") else None
             stereo_to_use = self.bond_stereo if self.mode.startswith("bond") else None
+            dative_to_use = self.bond_dative and self.mode.startswith("bond")
             if is_click:
                 # Short click on a carbon in carbon mode grows a chain like key 1
                 if (
@@ -854,6 +884,7 @@ class MoleculeScene(
                         end_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 else:
                     new_id = self.create_atom(self.current_atom_symbol, end_pos)
@@ -863,6 +894,7 @@ class MoleculeScene(
                         new_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 self.data_changed_in_event = True
         # 4. Create new from empty area (allowed in atom_* and all bond_* modes)
@@ -873,6 +905,7 @@ class MoleculeScene(
             # Determine bond type to use
             order_to_use = self.bond_order if self.mode.startswith("bond") else None
             stereo_to_use = self.bond_stereo if self.mode.startswith("bond") else None
+            dative_to_use = self.bond_dative and self.mode.startswith("bond")
             if line.length() < 10:
                 self.create_atom(self.current_atom_symbol, end_pos)
                 self.data_changed_in_event = True
@@ -895,6 +928,7 @@ class MoleculeScene(
                         end_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 else:
                     start_id = self.create_atom(
@@ -906,6 +940,7 @@ class MoleculeScene(
                         self.atom_items[end_id],
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 self.data_changed_in_event = True
         # 5. Other processing (Select mode, etc.)

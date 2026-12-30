@@ -135,11 +135,11 @@ In the 2D Edit View, you create and edit molecular structures using the mouse, t
 
 Select a drawing mode by clicking a button on the main toolbar or pressing the corresponding keyboard shortcut.
 
-  * **Select (Space):** Mode for selecting and moving atoms or bonds.
+  * **Select (Space, dashed square icon):** Mode for selecting and moving atoms or bonds.
   * **Atom buttons (C, H, N, O, etc.):** Mode for adding the corresponding element's atom. Click to place an atom; drag to add an atom and a bond.
   * **Bond buttons (Single bond, Double bond, etc.):** Mode for adding or changing the corresponding type of bond. Drag between atoms to create a bond; click an existing bond to change its type.
-  * **Charge buttons (+/-):** Mode for increasing or decreasing the charge on an atom by clicking it. Right-click to reset the charge to 0.
-  * **Radical button (Radical):** Mode for toggling the number of radical electrons on an atom (0 -\> 1 -\> 2 -\> 0) by clicking it. Right-click to reset to 0.
+  * **Charge buttons (⊕/⊖):** Mode for increasing or decreasing the charge on an atom by clicking it. Right-click to reset the charge to 0.
+  * **Radical button (C•):** Mode for toggling the number of radical electrons on an atom (0 -\> 1 -\> 2 -\> 0) by clicking it. Right-click to reset to 0.
   * **Template buttons (Benzene ring, etc.):** Mode for adding a template structure by clicking on the canvas. It can also snap to and merge with existing atoms or bonds.
   * **Alkyl chain button (`-(-)n-` icon, at the end of the template toolbar):** Mode for drawing a zigzag carbon chain of any length by dragging on the canvas.
 
@@ -174,6 +174,13 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
     1.  Select the Wedge (solid) or Dash (dashed) button from the toolbar.
     2.  Click an existing single bond to set the stereo display. Click again to reverse the direction.
     3.  Alternatively, in 'Select' mode, select a single bond and press 'W' (Wedge) or 'D' (Dash).
+  * **Dative (Coordinate) Bonds:**
+    1.  Select the 'Dative Bond' button (arrow icon, between Triple Bond and Wedge) from the toolbar.
+    2.  Drag from the donor atom to the acceptor, for example from N to Pt. The bond is drawn as an arrow pointing to the acceptor. It does not count toward the donor's valence, so the NH₃ ligands of cisplatin keep their three hydrogens.
+    3.  Click an existing bond to turn it into a dative bond; the arrow points to the metal. Click again to reverse it. Any other bond button turns it back.
+    4.  Alternatively, hover the mouse cursor over the bond or select it and press the 'A' key.
+    5.  An arrow cannot be a wedge or hash at the same time. MoleditPy 5.4 and older open such a project with a plain single bond in its place, and so count fewer hydrogens on the donor.
+    6.  Where the acceptor is not a metal (B, Al, Si, O, ...), the 3D structure and exported MOL files hold the equivalent form with charges, for example H₃N⁺–B⁻H₃ for H₃N→BH₃. Hydrogens and total charge are the same.
   * **R/S Configuration of Stereocenters:**
     1.  Select the 'Toggle R/S' button (R⇌S icon) from the toolbar.
     2.  Click a stereocenter atom to set its label in the order R -\> S -\> (unspecified). Right-click removes the label.
@@ -243,7 +250,7 @@ While it runs, the button reads **Halt conversion**. If you halt it, or it fails
 *   **RDKit Mode**: Uses RDKit's ETKDGv2 (Experimental-Torsion Knowledge Distance Geometry) algorithm for conformer generation. If the initial embedding fails, it applies bounds matrix triangle smoothing with explicit stereochemistry constraints before trying again.
 *   **Direct Mode**: Bypasses 3D conformer embedding to retain your exact 2D layout. Atoms are placed on the $Z = 0.0$ plane, with missing hydrogen atoms added geometrically. Stereochemistry is preserved by adding offset Z-coordinates ($Z = \pm 1.5$ Å) to wedge/dash atoms.
 
-**Stereo Check:** After each conversion, every stereocenter you drew with a wedge or hash or labelled R or S, and every double bond you labelled E or Z is compared with the 3D result. If any of them comes out inverted or lost, a **Stereochemistry Check** window lists each one with its drawn and 3D configuration. It also lists stereocenters whose wedges are drawn ambiguously, for example a wedge and a hash on opposite bonds, with "ambiguous" as the drawn configuration: such a drawing specifies no configuration, so the 3D one is arbitrary. Redraw them with a single wedge or hash, or with the wedge and hash on adjacent bonds. The window stays on top but does not block the main window, and while it is open the 3D view shows chiral and E/Z labels, with the wrong ones in red and the correct ones in the usual color; closing it restores the `View` \> `Show Chiral Labels` setting. This happens most often with Direct Mode, which does not reliably reproduce stereochemistry. Flip the listed stereocenters and double bonds manually in the 3D structure. The check can be turned off in `Settings` \> `Settings...` \> **3D Scene** (Check After 3D Conversion). It can also be run after `Optimize 3D` (Check After 3D Optimization, off by default).
+**Stereo Check:** After each conversion, every stereocenter you drew with a wedge or hash or labelled R or S, and every double bond you labelled E or Z is compared with the 3D result. If any of them comes out inverted or lost, a **Stereochemistry Check** window lists each one with its drawn and 3D configuration. It also lists stereocenters whose wedges are drawn ambiguously, for example a wedge and a hash on opposite bonds, with "ambiguous" as the drawn configuration: such a drawing specifies no configuration, so the 3D one is arbitrary. Redraw them with a single wedge or hash, or with the wedge and hash on adjacent bonds. The window stays on top but does not block the main window, and while it is open the 3D view shows chiral and E/Z labels, with the wrong ones in red until they match the drawing and the correct ones in the usual color; closing it restores the `View` \> `Show Chiral Labels` setting. It closes by itself when the 3D structure is replaced. This happens most often with Direct Mode, which does not reliably reproduce stereochemistry. Flip the listed stereocenters and double bonds manually in the 3D structure. The check can be turned off in `Settings` \> `Settings...` \> **3D Scene** (Check After 3D Conversion). It can also be run after `Optimize 3D` (Check After 3D Optimization, off by default).
 
 ### 5.2. 3D Structure Optimization
 
@@ -347,7 +354,7 @@ Geometry dialogs close when Undo, Redo, importing a document, or a 2D to 3D conv
 
 This is an advanced feature that performs a molecular structure optimization (force field calculation) while keeping the values of specific atomic distances, angles, or dihedral angles fixed (constrained).
 
-Closing the dialog while optimization is running discards its result without changing the molecule's coordinates. A result is also discarded if the molecule or its geometry changes before completion. Accepted results can be undone. Closing the dialog normally keeps changes made to the constraint list. Closing a running optimization stays responsive; application shutdown completes after the worker exits.
+Closing the dialog while optimization is running discards its result without changing the molecule's coordinates. A result is also discarded if the molecule or its geometry changes before completion. Accepted results can be undone. Each change to the constraint list becomes part of the project at once and can be undone. Closing a running optimization stays responsive; application shutdown completes after the worker exits.
 
   * **Adding Constraints:**
     1.  Select `3D Edit` \> `Constrained Optimization...` to open the dialog.
@@ -393,7 +400,7 @@ Perform various file operations from the `File` menu in the menu bar.
 ### 6.2. Import
 
   * **Import \> MOL/SDF File...:** Loads a MOL or SDF file and displays it as a 2D structure. Even if the file contains 3D coordinates, 2D coordinates will be recalculated (stereochemistry is preserved). The imported molecule is automatically appended to the current canvas without overwriting existing structures. If an SDF file holds more than one molecule, a **Select Molecule** window lists them (number, name and formula) so you can choose which one to load; records that cannot be read are shown greyed out.
-  * **Import \> SMILES...:** Opens a dialog to input a SMILES string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label.
+  * **Import \> SMILES...:** Opens a dialog to input a SMILES string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label. Dative bonds (`->` and `<-` in SMILES, bond type 9 in MOL files) are drawn as arrows.
   * **Import \> InChI...:** Opens a dialog to input an InChI string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label.
   * **Import \> 3D MOL/SDF (3D View Only)...:** Loads a MOL/SDF file with 3D coordinates and displays it **in the 3D view only** (the 2D editor is cleared). This enters 3D viewer mode. A multi-molecule SDF asks which molecule to open, as above.
   * **Import \> 3D XYZ (3D View Only)...:** Loads an XYZ file and displays it **in the 3D view only** (the 2D editor is cleared). Bonds are estimated based on interatomic distances. This enters 3D viewer mode.
@@ -403,7 +410,7 @@ In 3D viewer mode the 2D editor is hidden, and `Convert 2D to 3D` and `Paste` do
 ### 6.3. Export
 
   * **Export \> PME Raw Format...:** Saves project data in the legacy binary format (.pmeraw).
-  * **Export \> 2D Formats \> MOL File...:** Saves the current 2D structure as a MOL file.
+  * **Export \> 2D Formats \> MOL File...:** Saves the current 2D structure as a MOL file. The file is in V2000 format, or in V3000 format if the structure has a dative bond to a metal, which V2000 cannot hold.
   * **Export \> 2D Formats \> PNG Image...:** Saves the current 2D Edit View content as a PNG image file. You can choose whether to make the background transparent.
   * **Export \> 2D Formats \> SVG Image...:** Saves the current 2D Edit View content as an SVG vector image file. You can choose whether to make the background transparent.
   * **Export \> 3D Formats \> MOL File...:** Saves the currently displayed 3D structure as a MOL file with 3D coordinates.
@@ -556,6 +563,7 @@ You can explore and download official plugins from the **Plugin Explorer**: [htt
 | `2` | Double bond draw mode / Change selected or hovered bond to double bond | Double bond draw mode |
 | `3` | Triple bond draw mode / Change selected or hovered bond to triple bond | Triple bond draw mode |
 | `4` | (In empty space) Switch to Benzene mode / (On atom/bond) Place Benzene | Benzene mode |
+| `A` | Dative bond draw mode / Change selected or hovered bond to a dative bond (press again to reverse) | Dative bond draw mode |
 | `W` | Wedge bond draw mode / Change selected or hovered bond to Wedge (click to reverse) | Wedge bond draw mode |
 | `D` | Dash bond draw mode / Change selected or hovered bond to Dash (click to reverse) | Dash bond draw mode |
 | `Z` / `E` | (On hovered double bond) Set Z / E configuration | (On hovered double bond) Set Z / E configuration |

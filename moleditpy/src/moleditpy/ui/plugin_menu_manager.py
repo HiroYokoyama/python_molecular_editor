@@ -63,7 +63,7 @@ class PluginMenuManager:
             """Execute plugin callback safely catching unhandled exceptions."""
             try:
                 callback()
-            except Exception:
+            except (Exception, SystemExit):
                 logging.exception("Plugin callback error (%s)", plugin_name)
 
         return _safe
@@ -386,6 +386,8 @@ class PluginMenuManager:
             )
             if action_def.get("shortcut"):
                 action.setShortcut(QKeySequence(action_def["shortcut"]))
+            if action_def.get("icon") and os.path.exists(action_def["icon"]):
+                action.setIcon(QIcon(action_def["icon"]))
             action.setData(self._PLUGIN_ACTION_TAG)
             if pinned:
                 self._add_beside_plugin_manager(current_menu, action)
@@ -454,6 +456,7 @@ class PluginMenuManager:
             (a.actionGroup() for a in style_menu.actions() if a.actionGroup()), None
         )
 
+        view_3d = self._im.host.view_3d_manager
         if style_group and self._im.host.plugin_manager.custom_3d_styles:
             if style_menu.actions() and not style_menu.actions()[-1].isSeparator():
                 sep = style_menu.addSeparator()
@@ -464,6 +467,7 @@ class PluginMenuManager:
                     action = QAction(style_name, self._im.host)
                     action.setCheckable(True)
                     action.setProperty("moleditpy_3d_style", style_name)
+                    action.setChecked(style_name == view_3d.current_3d_style)
                     action.triggered.connect(
                         lambda checked=False, s=style_name: (
                             self._im.host.view_3d_manager.set_3d_style(s)
@@ -472,6 +476,12 @@ class PluginMenuManager:
                     action.setData(self._PLUGIN_ACTION_TAG)
                     style_menu.addAction(action)
                     style_group.addAction(action)
+
+        if style_group and not any(
+            a.property("moleditpy_3d_style") == view_3d.current_3d_style
+            for a in style_menu.actions()
+        ):
+            view_3d.set_3d_style("ball_and_stick")  # its plugin is gone
 
     def _add_legacy_plugin_actions(
         self, plugin_menu: QMenu, plugins: List[Any]
@@ -635,9 +645,10 @@ class PluginMenuManager:
         plugin_map: Dict[str, Any] = {}
         for ext, openers in self._im.host.plugin_manager.file_openers.items():
             for info in openers:
-                plugin_map.setdefault(info.get("plugin", "Plugin"), {})[ext] = info[
-                    "callback"
-                ]
+                # Highest priority first
+                plugin_map.setdefault(info.get("plugin", "Plugin"), {}).setdefault(
+                    ext, info["callback"]
+                )
 
         for p_name, ext_map in sorted(plugin_map.items()):
             exts = sorted(ext_map.keys())
@@ -663,7 +674,7 @@ class PluginMenuManager:
                         if ext in m:
                             try:
                                 handled = m[ext](fpath)
-                            except Exception:
+                            except (Exception, SystemExit):
                                 logging.exception("Plugin file opener error (%s)", n)
                                 handled = False
                             if handled is False:
@@ -673,6 +684,11 @@ class PluginMenuManager:
                                 return
                             self._im.current_file_path = fpath
                             self._im.host.state_manager.update_window_title()
+                        else:
+                            self._im.host.statusBar().showMessage(
+                                f"{n} cannot open {os.path.basename(fpath)}: "
+                                f"it reads {', '.join(sorted(m))} files"
+                            )
 
                 return _cb
 

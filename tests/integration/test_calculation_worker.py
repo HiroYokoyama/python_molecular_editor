@@ -1196,3 +1196,33 @@ def test_calculation_worker_fallback_to_direct_with_optimize(qtbot, app):
     mol_3d = blocker.args[0][1]
     assert mol_3d is not None
     assert mol_3d.GetNumConformers() >= 1
+
+
+def test_direct_mode_reads_wedges_of_a_v3000_block(qtbot, app):
+    """A dative bond makes the block V3000; its wedge must still lift the atom."""
+    data = MolecularData()
+    for symbol, x, y in (
+        ("P", 0, 0),
+        ("C", 75, 0),
+        ("F", 0, 75),
+        ("Cl", -75, 0),
+        ("Pd", 0, -75),
+    ):
+        data.add_atom(symbol, (x, y))
+    data.add_bond(0, 1, 1, 1)
+    data.add_bond(0, 2, 1, 2)
+    data.add_bond(0, 3)
+    data.add_bond(0, 4, dative=True)
+    block = data.to_mol_block()
+    assert "V3000" in block
+
+    worker = CalculationWorker()
+    results = []
+    worker.finished.connect(results.append)
+    worker.run_calculation(block, {"conversion_mode": "direct", "do_optimize": False})
+
+    assert results
+    mol = results[0][1] if isinstance(results[0], tuple) else results[0]
+    z = [mol.GetConformer().GetAtomPosition(i).z for i in range(5)]
+    assert z[1] - z[0] > 0.5
+    assert z[2] - z[0] < -0.5

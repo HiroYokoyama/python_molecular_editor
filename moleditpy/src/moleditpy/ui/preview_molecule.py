@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 from .atom_item import AtomItem
 from .bond_item import BondItem
+from ..core.dative_bond import separate_dative_charges
 from ..core.molecular_data import rs_entry
 
 
@@ -83,7 +84,7 @@ def build_preview_items(
     """Build the atom/bond items that draw a template the way the editor draws it.
 
     ``atoms`` entries need ``pos`` plus the usual ``symbol``/``charge``/``radical``;
-    ``bonds`` are ``(index1, index2[, order[, stereo]])``. The items are returned
+    ``bonds`` are ``(index1, index2[, order[, stereo[, dative]]])``. The items are returned
     unparented — the caller decides which scene they belong to — together with the
     ring each bond belongs to, so a moved preview can recompute its ring centres.
     """
@@ -119,7 +120,8 @@ def build_preview_items(
         order = int(bond[2]) if len(bond) > 2 else 1
         stereo = int(bond[3]) if len(bond) > 3 else 0
         atom1, atom2 = atom_items[i], atom_items[j]
-        bond_item = BondItem(atom1, atom2, order, stereo)
+        dative = bool(bond[4]) if len(bond) > 4 else False
+        bond_item = BondItem(atom1, atom2, order, stereo, dative)
         bond_item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
         bond_item.setAcceptHoverEvents(False)
         # create_bond() does this too; without it carbons never turn invisible
@@ -176,8 +178,11 @@ def apply_preview_topology(
             mol.AddBond(
                 index_of[id(bond.atom1)],
                 index_of[id(bond.atom2)],
-                bond_types.get(bond.order, Chem.BondType.SINGLE),
+                Chem.BondType.DATIVE
+                if bond.dative
+                else bond_types.get(bond.order, Chem.BondType.SINGLE),
             )
+        separate_dative_charges(mol)
         mol.UpdatePropertyCache(strict=False)
         Chem.FastFindRings(mol)
     except (ValueError, RuntimeError, TypeError, AttributeError, ImportError):
