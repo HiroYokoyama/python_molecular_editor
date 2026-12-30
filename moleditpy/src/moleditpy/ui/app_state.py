@@ -88,8 +88,12 @@ def _deserialize_constraints(raw: List[Any]) -> List[Tuple[Any, ...]]:
 
 
 def _json_copy(data: Any) -> Any:
-    """Return *data* as a project file would give it back."""
-    return json.loads(json.dumps(data))
+    """Return *data* as a project file would give it back.
+
+    UTF-8 has no lone surrogates, which Linux puts for undecodable bytes into a
+    file name, so they have to fail here and not in the write of the project.
+    """
+    return json.loads(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
 class StateManager:

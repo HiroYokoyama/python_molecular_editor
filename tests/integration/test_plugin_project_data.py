@@ -40,6 +40,8 @@ PICKY = """
             raise ValueError("boom")
         if mode == "exit":
             sys.exit(1)
+        if mode == "surrogate":
+            return {"log": "caf" + chr(0xDCE9) + ".log"}
         return {"ids": {1, 2}} if mode == "set" else dict(state)
     def load(data):
         if data.get("schema", 1) > 1:
@@ -317,7 +319,7 @@ def test_data_a_load_handler_cannot_read_is_saved_unchanged(
     assert _saved(window, path) == {"Picky": entry}
 
 
-@pytest.mark.parametrize("mode", ["raise", "exit", "set"])
+@pytest.mark.parametrize("mode", ["raise", "exit", "set", "surrogate"])
 def test_a_failing_save_handler_keeps_the_entry_and_the_save(
     window, plugins, tmp_path, caplog, mode
 ):
