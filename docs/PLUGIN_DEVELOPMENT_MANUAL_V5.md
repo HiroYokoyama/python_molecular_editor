@@ -182,6 +182,8 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **Molecule** | `current_molecule` | Get / set the active RDKit mol |
 | **Molecule** | `load_from_smiles(smiles)` | Add molecule from SMILES string |
 | **Molecule** | `show_xyz_data(xyz_text, source_name="XYZ data")` | Display XYZ text in the 3D viewer |
+| **Molecule** | `set_charge_and_multiplicity(charge, multiplicity)` | Record both on the 3D molecule until its atoms change |
+| **Molecule** | `get_charge_and_multiplicity()` | The recorded values, else an estimate |
 | **Molecule** | `to_xyz_block()` | Export current 3D coordinates as an XYZ block |
 | **Molecule** | `get_selected_atom_indices()` | Indices of user-selected atoms |
 | **Molecule** | `push_undo_checkpoint()` | Snapshot state to undo stack |
@@ -477,6 +479,28 @@ mol = context.show_xyz_data(xyz_text, source_name="ORCA result")
 if mol is None:
     context.show_status_message("Failed to display XYZ data.", 3000)
 ```
+
+#### `set_charge_and_multiplicity(charge, multiplicity)` / `get_charge_and_multiplicity()`
+Pass the total charge and the spin multiplicity of a structure on to other plugins. Both methods come with the release after 5.4.0.
+
+- **`set_charge_and_multiplicity(charge, multiplicity)`** records them on the active 3D molecule. Use it when you know them, for example from an output file. Call it before `push_undo_checkpoint()`, so that undo keeps them. A multiplicity below 1 raises `ValueError`.
+- **`get_charge_and_multiplicity()`** returns `(charge, multiplicity)`, or `None` without a 3D molecule. Without a valid record it returns an estimate: the charge the structure was loaded or drawn with, and the lowest multiplicity that fits its radicals and number of electrons. Ghost and dummy atoms count no electrons.
+
+```python
+# in a result analyzer
+context.current_molecule = mol
+context.set_charge_and_multiplicity(0, 3)     # triplet O2
+
+# in an input generator or a calculator
+state = context.get_charge_and_multiplicity()
+if state is not None:
+    charge, multiplicity = state
+```
+
+- The record ends as soon as an atom is added, removed, reordered or replaced, or a charge, radical or label changes, whichever plugin does it. Moving atoms and **Optimize 3D** keep it, and so do undo and project files. A conversion from the 2D drawing starts without one.
+- The two calls do not tell a recorded value from an estimate. An estimate cannot know a high-spin state, so let the user see and change the values.
+- The XYZ export writes recorded values into the comment line.
+- Older hosts do not have these methods: check `hasattr(context, "get_charge_and_multiplicity")`.
 
 #### `to_xyz_block()`
 Extracts the current 3D molecule structure and returns it as a string containing only the atomic elements and X, Y, Z coordinates. Omits standard XYZ headers (like atom count).

@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Plugin API: `context.set_charge_and_multiplicity(charge, multiplicity)` records the charge and spin multiplicity of the 3D structure, for example from an output file, and `context.get_charge_and_multiplicity()` returns them, or an estimate if none were recorded. A record ends when atoms, charges or radicals change, and is kept when atoms move, through **Optimize 3D**, undo and project files. The XYZ export writes recorded values into its comment line.
+
 ## [5.4.0] - 2026-12-10
 
 ### Fixed
