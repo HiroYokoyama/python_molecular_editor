@@ -27,7 +27,7 @@ from .molecular_data import (
     _rdkit_rewedge,
     _rdkit_tags,
 )
-from .stereo_check import can_be_ez, drawn_ez
+from .stereo_check import can_be_ez, drawn_ez, possible_stereocenters
 
 Atoms = Dict[int, Dict[str, Any]]
 Bonds = Dict[Tuple[int, int], Dict[str, Any]]
@@ -70,6 +70,11 @@ def _handedness(mol: Chem.Mol) -> Dict[int, bool]:
     return out
 
 
+def _tag_for_handedness(atom: Chem.Atom, hand: bool) -> Chem.ChiralType:
+    """Chiral tag of *atom* that _handedness() reads as *hand*."""
+    return _CW if hand != bool(_odd_neighbor_order(atom)) else _CCW
+
+
 def _with_bonds(data: MolecularData, bonds: Bonds) -> MolecularData:
     """*data*'s atoms joined by *bonds*, for reading only."""
     other = MolecularData()
@@ -78,14 +83,24 @@ def _with_bonds(data: MolecularData, bonds: Bonds) -> MolecularData:
     return other
 
 
-def drawn_handedness(data: MolecularData) -> Dict[int, bool]:
+def snapshot(data: MolecularData) -> MolecularData:
+    """The atoms and bonds *data* has now, to compare with after an edit."""
+    copied = _with_bonds(data, {key: dict(bond) for key, bond in data.bonds.items()})
+    copied.atoms = {atom_id: dict(atom) for atom_id, atom in data.atoms.items()}
+    return copied
+
+
+def drawn_handedness(data: MolecularData, label_only: bool = False) -> Dict[int, bool]:
     """Handedness of every center of *data* that is drawn with a wedge or hash.
 
     Where such a center also has an R/S label, the label decides. A center
-    with a label but plain bonds is left out: nothing is drawn there that an
-    edit could turn round.
+    with a label but plain bonds is left out, as nothing is drawn there that a
+    new layout could turn round; *label_only* includes it.
     """
-    if not any(bond.get("stereo") in (1, 2) for bond in data.bonds.values()):
+    has_label = any(atom.get("rs") in RS_LABELS for atom in data.atoms.values())
+    if not (label_only and has_label) and not any(
+        bond.get("stereo") in (1, 2) for bond in data.bonds.values()
+    ):
         return {}
     mol = data.to_rdkit_mol(use_rs_labels=False)
     if mol is None:
@@ -96,7 +111,7 @@ def drawn_handedness(data: MolecularData) -> Dict[int, bool]:
         if mol is None:
             return {}
     handedness = _handedness(mol)
-    if any(atom.get("rs") in RS_LABELS for atom in data.atoms.values()):
+    if has_label:
         wedged = {
             key[0] for key, b in data.bonds.items() if b.get("stereo") in (1, 2)
         } | handedness.keys()
@@ -105,31 +120,171 @@ def drawn_handedness(data: MolecularData) -> Dict[int, bool]:
             handedness = {
                 atom_id: hand
                 for atom_id, hand in _handedness(labelled).items()
-                if atom_id in wedged
+                if label_only or atom_id in wedged
             }
     return handedness
 
 
-def handedness_without_hydrogens(
-    data: MolecularData, atom_ids: Set[int], bonds: Set[FrozenSet[int]]
-) -> Dict[int, bool]:
-    """drawn_handedness() of the centers of *data* that lose only their H.
+def kept_stereo(
+    before: MolecularData, after: MolecularData
+) -> Tuple[Dict[Tuple[int, int], int], Dict[Any, Optional[str]]]:
+    """What to redraw so that an edit keeps the configuration of its centers.
 
-    *atom_ids* and *bonds* are about to be deleted. The wedge may be drawn to
-    the H, or read the other way once the H opposite to it is gone.
+    *after* is the drawing *before* with atoms or bonds removed or added by the
+    program. A center that lost or got one substituent still has the others
+    where they were in space: a hydrogen (or lone pair) takes the place of the
+    lost one, or gives its place to the new one. Its wedge may be gone, though,
+    or read the other way, and its R/S letter may be another one. Returns the
+    bond changes as wedges_for_handedness() does, and the letter by atom ID,
+    None where the center has no R/S any more. A center with only a label gets
+    no wedge, unless no letter can state its configuration any more. Centers
+    whose substituents did not change, and atoms that are no stereocenter after
+    the edit, are left alone.
     """
-    lose_h: Set[int] = set()
-    lose_more: Set[int] = set()
-    for key in data.bonds:
-        if frozenset(key) not in bonds and atom_ids.isdisjoint(key):
+    old, new = _heavy_neighbors(before), _heavy_neighbors(after)
+    changed = {
+        atom_id
+        for pair in {frozenset(k) for k in before.bonds}
+        ^ {frozenset(k) for k in after.bonds}
+        for atom_id in pair
+        if atom_id in before.atoms and atom_id in after.atoms
+    }
+    moved = {i: _replacement_is_odd(old[i], new[i]) for i in changed}
+    if all(odd is None for odd in moved.values()):
+        return {}, {}
+    hands = drawn_handedness(before, label_only=True)
+    wanted = {
+        i: hand != moved[i] for i, hand in hands.items() if moved.get(i) is not None
+    }
+    if not wanted:
+        return {}, {}
+    if after.to_rdkit_mol(use_rs_labels=False) is None:
+        after = _without_surplus_hydrogens(after)
+    possible = possible_stereocenters(after)
+    wanted = {i: hand for i, hand in wanted.items() if i in possible}
+    wedges = wedges_for_handedness(after, wanted)
+    unchanged = {i: hand for i, hand in hands.items() if i in possible - changed}
+    letters = _letters_for_handedness(
+        _with_bonds(after, _wedged_bonds(after.bonds, wedges)), wanted, unchanged
+    )
+    wedged = {key[0] for key, b in before.bonds.items() if b.get("stereo") in (1, 2)}
+    label_only = {i for i, letter in letters.items() if letter and i not in wedged}
+    if label_only:
+        wedges = wedges_for_handedness(
+            after, {i: hand for i, hand in wanted.items() if i not in label_only}
+        )
+    return wedges, letters
+
+
+def _wedged_bonds(bonds: Bonds, changes: Dict[Tuple[int, int], int]) -> Bonds:
+    """Copy of *bonds* with the *changes* that wedges_for_handedness() returns."""
+    wedged = {key: dict(bond) for key, bond in bonds.items()}
+    for (begin, end), stereo in changes.items():
+        bond = wedged.pop((begin, end), None) or wedged.pop((end, begin))
+        wedged[(begin, end)] = dict(bond, stereo=stereo)
+    return wedged
+
+
+def copied_part(data: MolecularData, atom_ids: Set[int]) -> MolecularData:
+    """Copy of the atoms *atom_ids* of *data* and the bonds between them.
+
+    It gets wedges and labels of its own: without the rest of the molecule
+    those of *data* may be missing or stand for the other configuration.
+    """
+    part = snapshot(data)
+    part.atoms = {i: atom for i, atom in part.atoms.items() if i in atom_ids}
+    part.bonds = {k: bond for k, bond in part.bonds.items() if atom_ids.issuperset(k)}
+    wedges, letters = kept_stereo(data, part)
+    part.bonds = _wedged_bonds(part.bonds, wedges)
+    _set_labels(part, letters)
+    _set_labels(
+        part, renewed_labels([(data.atoms, data.bonds)], part.atoms, part.bonds)
+    )
+    return part
+
+
+def _set_labels(data: MolecularData, letters: Dict[Any, Optional[str]]) -> None:
+    """Store R/S and E/Z letters keyed as renewed_labels() returns them."""
+    for target, letter in letters.items():
+        if isinstance(target, int):
+            data.atoms[target].pop("rs", None)
+            if letter:
+                data.atoms[target]["rs"] = letter
             continue
+        id1, id2 = target
+        key = (id1, id2) if (id1, id2) in data.bonds else (id2, id1)
+        data.bonds[key]["stereo"] = {"Z": 3, "E": 4}.get(letter or "", 0)
+
+
+def _heavy_neighbors(data: MolecularData) -> Dict[int, Set[int]]:
+    """IDs of the neighbors that are not H, for every atom of *data*."""
+    neighbors: Dict[int, Set[int]] = {atom_id: set() for atom_id in data.atoms}
+    for key in data.bonds:
         for atom_id, other in (key, key[::-1]):
-            is_h = data.atoms[other]["symbol"] == "H"
-            (lose_h if is_h else lose_more).add(atom_id)
-    centers = lose_h - lose_more - atom_ids
-    if not centers:
+            if data.atoms[other]["symbol"] != "H":
+                neighbors[atom_id].add(other)
+    return neighbors
+
+
+def _replacement_is_odd(old: Set[int], new: Set[int]) -> Optional[bool]:
+    """Whether one substituent taking the place of another turns the handedness.
+
+    The handedness counts the neighbors in the order of their atom IDs, the H
+    last; the new substituent is counted elsewhere than the one it replaces.
+    None when more than one place changed, or for less than three neighbors,
+    which are no stereocenter that a wedge can show.
+    """
+    lost, gained = old - new, new - old
+    if len(lost) > 1 or len(gained) > 1 or min(len(old), len(new)) < 3:
+        return None
+    last = max(old | new) + 1
+    gone = lost.pop() if lost else last
+    place = gained.pop() if gained else last
+    between = range(min(gone, place) + 1, max(gone, place))
+    return sum(i in between for i in old & new) % 2 == 1
+
+
+def _letters_for_handedness(
+    data: MolecularData, wanted: Dict[int, bool], unchanged: Dict[int, bool]
+) -> Dict[Any, Optional[str]]:
+    """R/S letter that each labelled center of *wanted* has with that handedness.
+
+    It can depend on the other centers. Their handedness is *unchanged*, while
+    the edit may have made their letters wrong. None where a center has none.
+    Empty when the letters cannot be read.
+    """
+    labelled = [i for i in wanted if data.atoms[i].get("rs") in RS_LABELS]
+    if not labelled:
         return {}
-    return {i: hand for i, hand in drawn_handedness(data).items() if i in centers}
+    known = {**unchanged, **wanted}
+    others = _with_bonds(data, data.bonds)
+    others.atoms = {
+        i: {k: v for k, v in atom.items() if k != "rs"} if i in known else atom
+        for i, atom in data.atoms.items()
+    }
+    mol = others.to_rdkit_mol()
+    if mol is None:
+        return {}
+    centers: Dict[int, int] = {}
+    Chem.AssignChiralTypesFromBondDirs(mol)
+    _clear_impossible_tags(mol, data)
+    for atom in mol.GetAtoms():
+        atom_id = atom.GetIntProp("_original_atom_id")
+        if atom_id in known:
+            atom.SetChiralTag(_tag_for_handedness(atom, known[atom_id]))
+        if atom_id in labelled:
+            centers[atom.GetIdx()] = atom_id
+    try:
+        rdCIPLabeler.AssignCIPLabels(mol, list(centers), [], _MAX_CIP_ITERATIONS)
+    except (RuntimeError, ValueError) as e:
+        logging.debug("CIP labels of the edited structure not read: %s", e)
+        return {}
+    letters: Dict[Any, Optional[str]] = {}
+    for idx, atom_id in centers.items():
+        atom = mol.GetAtomWithIdx(idx)
+        code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else None
+        letters[atom_id] = code if code in RS_LABELS else None
+    return letters
 
 
 def _without_surplus_hydrogens(data: MolecularData) -> MolecularData:
@@ -226,8 +381,7 @@ def _rewedged(
         for atom in trial.GetAtoms():
             atom_id = atom.GetIntProp("_original_atom_id")
             if atom_id in centers:
-                odd = bool(_odd_neighbor_order(atom))
-                fixes[atom.GetIdx()] = _CW if wanted[atom_id] != odd else _CCW
+                fixes[atom.GetIdx()] = _tag_for_handedness(atom, wanted[atom_id])
         rewedge(trial, fixes)
         candidate = dict(bonds)
         for bond in trial.GetBonds():
@@ -266,6 +420,17 @@ def _graph(
     }
 
 
+def _clear_impossible_tags(mol: Chem.Mol, data: MolecularData) -> None:
+    """Drop the chiral tags of atoms that are no stereocenter.
+
+    A wedge gives them one as well, and the CIP labeler a letter for it.
+    """
+    possible = possible_stereocenters(data)
+    for atom in mol.GetAtoms():
+        if atom.GetIntProp("_original_atom_id") not in possible:
+            atom.SetChiralTag(Chem.ChiralType.CHI_UNSPECIFIED)
+
+
 def _drawing_letters(
     atoms: Atoms, bonds: Bonds, centers: List[int], double_bonds: List[FrozenSet[int]]
 ) -> Optional[Dict[Any, str]]:
@@ -299,6 +464,7 @@ def _drawing_letters(
     if not wanted_atoms and not wanted_bonds:
         return {}
     Chem.AssignChiralTypesFromBondDirs(mol)
+    _clear_impossible_tags(mol, plain)
     try:
         rdCIPLabeler.AssignCIPLabels(
             mol, list(wanted_atoms), list(wanted_bonds), _MAX_CIP_ITERATIONS
@@ -361,8 +527,8 @@ def renewed_labels(
     substituents changed: the drawing still shows the same configuration, but
     its letter is another one now. A label that the user set against the
     drawing, or on a center without wedges, stays, and so does every label
-    when only wedges or positions changed; an E/Z label goes in any case when
-    its bond cannot be E or Z any more. Returns the new letter by atom ID
+    when only wedges or positions changed; a label goes in any case when its
+    atom or bond cannot be R/S or E/Z any more. Returns the new letter by atom ID
     (R/S) or atom ID pair (E/Z), None where the drawing has no letter any more.
     """
     labels: Dict[Any, str] = {
@@ -408,14 +574,24 @@ def renewed_labels(
         edited, original = MolecularData(), MolecularData()
         edited.atoms, edited.bonds = atoms, bonds
         original.atoms, original.bonds = old_atoms, old_bonds
+        lost = (
+            possible_stereocenters(original) - possible_stereocenters(edited)
+            if centers
+            else set()
+        )
         return {
             key: now.get(key) if now.get(key) in ("R", "S", "E", "Z") else None
             for key in kept
             if before.get(key) == labels[key]
             or (
-                isinstance(key, frozenset)
-                and not can_be_ez(edited, *key)
-                and can_be_ez(original, *key)
+                key in lost if isinstance(key, int) else _lost_ez(edited, original, key)
             )
         }
     return {}
+
+
+def _lost_ez(
+    edited: MolecularData, original: MolecularData, pair: FrozenSet[int]
+) -> bool:
+    """Whether the bond could be E or Z in *original* and cannot in *edited*."""
+    return not can_be_ez(edited, *pair) and can_be_ez(original, *pair)

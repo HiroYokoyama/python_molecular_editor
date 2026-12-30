@@ -50,7 +50,7 @@ from .bond_item import BondItem
 from ..utils.constants import CLIPBOARD_MIME_TYPE, UNDO_STACK_MAX_DEPTH
 from ..core.dative_bond import dative_entry, is_dative
 from ..core.molecular_data import RS_LABELS, MolecularData, rs_entry
-from ..core.stereo_edit import drawn_handedness, renewed_labels
+from ..core.stereo_edit import copied_part, drawn_handedness, renewed_labels
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
 
@@ -391,6 +391,8 @@ class EditActionsManager:
                 sum(atom.pos().y() for atom in selected_atoms) / len(selected_atoms),
             )
 
+            part = copied_part(self.host.state_manager.data, selected_atom_ids)
+
             # Store atom data with relative positions and map IDs to new indices
             atom_id_to_idx_map = {}
             fragment_atoms: List[Dict[str, Any]] = []
@@ -402,48 +404,22 @@ class EditActionsManager:
                         "rel_pos": atom.pos() - center,
                         "charge": atom.charge,
                         "radical": atom.radical,
-                        **rs_entry(
-                            self.host.state_manager.data.atoms.get(atom.atom_id, {})
-                        ),
+                        **rs_entry(part.atoms.get(atom.atom_id, {})),
                     }
                 )
 
             # Store bonds between selected atoms
             fragment_bonds = []
-            for (id1, id2), bond_data in self.host.state_manager.data.bonds.items():
-                if id1 in selected_atom_ids and id2 in selected_atom_ids:
-                    fragment_bonds.append(
-                        {
-                            "idx1": atom_id_to_idx_map[id1],
-                            "idx2": atom_id_to_idx_map[id2],
-                            "order": bond_data["order"],
-                            "stereo": bond_data.get(
-                                "stereo", 0
-                            ),  # Also save E/Z stereochemistry info
-                            **dative_entry(bond_data),
-                        }
-                    )
-
-            # Without the rest of the molecule a label may stand for the other
-            # configuration.
-            data = self.host.state_manager.data
-            copied_bonds = {
-                key: bond
-                for key, bond in data.bonds.items()
-                if key[0] in selected_atom_ids and key[1] in selected_atom_ids
-            }
-            renewed = renewed_labels(
-                [(data.atoms, data.bonds)],
-                {i: data.atoms[i] for i in atom_id_to_idx_map if i in data.atoms},
-                copied_bonds,
-            )
-            for i, atom in enumerate(selected_atoms):
-                if atom.atom_id in renewed:
-                    fragment_atoms[i]["rs"] = renewed[atom.atom_id]
-            for key, fragment_bond in zip(copied_bonds, fragment_bonds):
-                if frozenset(key) in renewed:
-                    letter = renewed[frozenset(key)]
-                    fragment_bond["stereo"] = {"Z": 3, "E": 4}.get(letter or "", 0)
+            for (id1, id2), bond_data in part.bonds.items():
+                fragment_bonds.append(
+                    {
+                        "idx1": atom_id_to_idx_map[id1],
+                        "idx2": atom_id_to_idx_map[id2],
+                        "order": bond_data["order"],
+                        "stereo": bond_data.get("stereo", 0),  # wedge, hash, E or Z
+                        **dative_entry(bond_data),
+                    }
+                )
 
             # Serialize data to a JSON byte array.
             # Each atom's rel_pos (QPointF) is stored as a plain [x, y] list so

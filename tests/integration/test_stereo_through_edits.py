@@ -5,6 +5,7 @@ left out) or reads back an exported file, so it does not depend on the code
 under test.
 """
 
+import copy
 import json
 import math
 from unittest.mock import MagicMock, patch
@@ -12,11 +13,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PySide6.QtCore import QPointF, QTimer
 from rdkit import Chem
-from rdkit.Chem import AllChem, rdDepictor
+from rdkit.Chem import AllChem, rdCIPLabeler, rdDepictor
 from rdkit.Geometry import Point3D
 
 from moleditpy.core.dative_bond import is_dative
 from moleditpy.core.stereo_edit import drawn_handedness
+from moleditpy.ui.calculation_worker import (
+    _apply_explicit_stereo,
+    _parse_explicit_stereo,
+)
 from moleditpy.utils.constants import CLIPBOARD_MIME_TYPE
 
 SCALE = 50.0
@@ -532,6 +537,288 @@ def test_ez_label_is_renewed_when_a_substituent_changes(window):
     _items_match_data(window)
 
 
+# --- A substituent lost or added by the program ------------------------------
+
+
+def _to_3d(window):
+    """SMILES of the MOL block that the 3D conversion starts from."""
+    mol = window.state_manager.data.to_rdkit_mol()
+    block = window.compute_manager._setup_mol_block_for_worker(mol)
+    return Chem.MolToSmiles(Chem.MolFromMolBlock(block))
+
+
+def _wide_end(window):
+    """The atom at the wide end of the only wedge or hash."""
+    bonds = window.state_manager.data.bonds
+    [(_center, end)] = [k for k, b in bonds.items() if b["stereo"] in (1, 2)]
+    return end
+
+
+DELETED_BESIDE_THE_WEDGE = [
+    ("C[C@]1(N)CCCC1=O", "N[C@H]1CCCC1=O"),
+    ("C[C@@]1(N)CCCC1=O", "N[C@@H]1CCCC1=O"),
+    ("C[C@](N)(Cc1ccccc1)C(=O)O", "[H][C@](N)(Cc1ccccc1)C(=O)O"),
+    ("C[C@@](N)(Cc1ccccc1)C(=O)O", "[H][C@@](N)(Cc1ccccc1)C(=O)O"),
+    ("CC[P@](C)(=O)OC(C)C", "CC[P@]([H])(=O)OC(C)C"),
+    ("CC[N@@+](C)(CC=C)C(C)C", "CC[N@@+]([H])(CC=C)C(C)C"),
+]
+
+
+@pytest.mark.parametrize("what", ["atom", "bond"])
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("smiles,left", DELETED_BESIDE_THE_WEDGE)
+def test_center_keeps_its_hand_without_the_wedged_substituent(
+    window, smiles, left, labelled, what
+):
+    """An H takes the place of the methyl: another bond gets the wedge."""
+    _import_smiles(window, smiles)
+    scene, data = window.init_manager.scene, window.state_manager.data
+    end = _wide_end(window)
+    [(center, _)] = [k for k, b in data.bonds.items() if b["stereo"] in (1, 2)]
+    assert len(data.adjacency_list[end]) == 1
+    if not labelled:
+        scene.set_atom_rs_label(scene.atom_items[center], None)
+        window.edit_actions_manager.push_undo_state()
+    before = copy.deepcopy((data.atoms, data.bonds))
+    items = scene.atom_items if what == "atom" else scene.bond_items
+    scene.delete_items({items[end if what == "atom" else (center, end)]})
+    window.edit_actions_manager.push_undo_state()
+
+    if what == "bond":  # the methyl stays beside it, as methane
+        left += ".C"
+    expected = Chem.MolFromSmiles(left)
+    if "+" not in smiles:  # _drawn() writes no charges
+        assert _drawn(window) == _canonical(left)
+    assert _to_3d(window) == _canonical(left)
+    rdCIPLabeler.AssignCIPLabels(expected)
+    letters = [
+        a.GetProp("_CIPCode") for a in expected.GetAtoms() if a.HasProp("_CIPCode")
+    ]
+    assert _labels(window)[0] == ({center: letters[0]} if labelled else {})
+    _items_match_data(window)
+
+    window.edit_actions_manager.undo()
+    data = window.state_manager.data
+    assert (data.atoms, data.bonds) == before
+    window.edit_actions_manager.redo()
+    assert _to_3d(window) == _canonical(left)
+
+
+def _cross(window, *symbols):
+    """Carbon with *symbols* up (on a wedge), right, down and left; atom IDs."""
+    scene = window.init_manager.scene
+    ids = [scene.create_atom("C", QPointF(0, 0))]
+    for symbol, (x, y) in zip(symbols, ((0, -75), (75, 0), (0, 75), (-75, 0))):
+        if symbol is None:
+            continue
+        ids.append(scene.create_atom(symbol, QPointF(x, y)))
+        ends = (scene.atom_items[ids[0]], scene.atom_items[ids[-1]])
+        scene.create_bond(*ends, bond_order=1, bond_stereo=int(len(ids) == 2))
+    window.edit_actions_manager.push_undo_state()
+    return ids
+
+
+def test_center_keeps_its_hand_without_the_bond_opposite_the_wedge(window):
+    """The wedge stays, but reads the other way once that bond is gone."""
+    ids = _cross(window, "F", "Cl", "Br", "I")
+    assert _drawn(window) == _canonical("F[C@@](Cl)(Br)I")
+    scene = window.init_manager.scene
+    scene.delete_items({scene.atom_items[ids[3]]})
+
+    assert _to_3d(window) == _canonical("F[C@@](Cl)([H])I")
+    _items_match_data(window)
+
+
+def test_center_keeps_its_hand_when_its_ring_is_opened(window):
+    """The deleted ring bond lies opposite the wedge."""
+    ids = _cross(window, "F", "Cl", "C", "O")
+    scene = window.init_manager.scene
+    down, left = (scene.atom_items[i] for i in ids[3:])
+    corner = scene.atom_items[scene.create_atom("C", QPointF(-75, 75))]
+    scene.create_bond(down, corner, 1, 0)
+    scene.create_bond(corner, left, 1, 0)
+    window.edit_actions_manager.push_undo_state()
+    assert _drawn(window) == _canonical("F[C@@](Cl)(C1)OC1")
+
+    scene.delete_items({scene.find_bond_between(scene.atom_items[ids[0]], down)})
+
+    assert _to_3d(window) == _canonical("F[C@@](Cl)([H])OCC")
+    _items_match_data(window)
+
+
+@pytest.mark.parametrize("hands", [("@", "@"), ("@", "@@"), ("@@", "@"), ("@@", "@@")])
+def test_opened_ring_keeps_both_ends(window, hands):
+    """Both ends of the deleted bond get an H in its place."""
+    _import_smiles(window, "F[C%s]1(O)CCC[C%s]1(C)N" % hands)
+    scene = window.init_manager.scene
+    ends = (scene.atom_items[1], scene.atom_items[6])
+    scene.delete_items({scene.find_bond_between(*ends)})
+    window.edit_actions_manager.push_undo_state()
+
+    assert _to_3d(window) == _canonical("F[C%s]([H])(O)CCC[C%s]([H])(C)N" % hands)
+    _items_match_data(window)
+
+
+@pytest.mark.parametrize("others", [("Cl", "Br"), ("C", "O", "C")])
+def test_no_wedge_is_drawn_where_no_stereocenter_is_left(window, others):
+    """Without the wedged F the carbon has two hydrogens or two methyls."""
+    ids = _cross(window, "F", *others)
+    scene = window.init_manager.scene
+    scene.delete_items({scene.atom_items[ids[1]]})
+
+    assert not any(b["stereo"] for b in window.state_manager.data.bonds.values())
+
+
+def test_label_without_wedges_follows_a_deleted_substituent(window):
+    """The label alone gives the hand; its letter is another one without the Cl."""
+    smiles, left = "Cl[C@](F)(C)CO", "[H][C@](F)(C)CO"
+    mol = _layout(smiles)
+    letters = []
+    for each in (mol, Chem.MolFromSmiles(left)):
+        rdCIPLabeler.AssignCIPLabels(each)
+        letters += [
+            a.GetProp("_CIPCode") for a in each.GetAtoms() if a.HasProp("_CIPCode")
+        ]
+    for bond in mol.GetBonds():
+        bond.SetBondDir(Chem.BondDir.NONE)
+    ids = _draw(window, mol)
+    scene = window.init_manager.scene
+    scene.set_atom_rs_label(scene.atom_items[ids[1]], letters[0])
+    window.edit_actions_manager.push_undo_state()
+    scene.delete_items({scene.atom_items[ids[0]]})
+    window.edit_actions_manager.push_undo_state()
+
+    assert letters[0] != letters[1]
+    assert _labels(window)[0] == {ids[1]: letters[1]}
+    assert not any(b["stereo"] for b in window.state_manager.data.bonds.values())
+    assert _to_3d(window) == _canonical(left)
+
+    scene.delete_items({scene.atom_items[ids[2]]})  # the F: CH2 now
+    window.edit_actions_manager.push_undo_state()
+    assert _labels(window)[0] == {}
+
+
+@pytest.mark.parametrize("smiles,left", DELETED_BESIDE_THE_WEDGE[:4])
+@pytest.mark.parametrize("cut", [False, True])
+def test_copied_part_keeps_its_hand_without_the_wedged_substituent(
+    window, smiles, left, cut
+):
+    """Copy or cut all but the wedged methyl, and paste."""
+    _import_smiles(window, smiles)
+    scene, end = window.init_manager.scene, _wide_end(window)
+    scene.clearSelection()
+    for atom_id, item in scene.atom_items.items():
+        item.setSelected(atom_id != end)
+    clipboard = MagicMock()
+    manager = window.edit_actions_manager
+    with patch(
+        "moleditpy.ui.edit_actions_logic.QApplication.clipboard",
+        return_value=clipboard,
+    ):
+        (manager.cut_selection if cut else manager.copy_selection)()
+        clipboard.mimeData.return_value = clipboard.setMimeData.call_args.args[0]
+        if not cut:
+            assert _drawn(window) == _canonical(smiles)  # the original is untouched
+            scene.delete_items(set(scene.atom_items.values()))
+        manager.paste_from_clipboard()
+
+    expected = _canonical(left + ".C" if cut else left)
+    assert _drawn(window) == expected
+    assert _to_3d(window) == expected
+    assert len(_labels(window)[0]) == 1
+    _items_match_data(window)
+
+
+@pytest.mark.parametrize(
+    "smiles,center,grown",
+    [
+        ("CO[C@@H](O)F", 2, "CO[C@@](C)(O)F"),
+        ("CO[C@H](N)S", 2, "CO[C@](C)(N)S"),
+        (GLUCOSE, 6, "OC[C@H]1O[C@@H](O)[C@](C)(O)[C@@H](O)[C@@H]1O"),
+        (GLUCOSE, 8, "OC[C@H]1O[C@@H](O)[C@H](O)[C@@](C)(O)[C@@H]1O"),
+    ],
+)
+def test_grown_carbon_takes_the_place_of_the_hydrogen(window, smiles, center, grown):
+    """The program chooses the place of the new bond, so it turns no center."""
+    ids = _draw(window, _layout(smiles))
+    scene = window.init_manager.scene
+    scene.grow_carbon_from_atom(scene.atom_items[ids[center]])
+    window.edit_actions_manager.push_undo_state()
+
+    assert _to_3d(window) == _canonical(grown)
+    _items_match_data(window)
+
+
+def test_letter_beside_centers_whose_own_letters_change(window):
+    """Six labelled centers that differ only through each other."""
+    smiles = "O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O"
+    grown = "O[C@H]1[C@H](O)[C@@H](O)[C@](C)(O)[C@@H](O)[C@H]1O"
+    for seed in range(6):
+        window.edit_actions_manager.clear_all(skip_check=True)
+        ids = _draw(window, _layout(smiles, seed=seed))
+        scene = window.init_manager.scene
+        mol = Chem.MolFromSmiles(smiles)
+        rdCIPLabeler.AssignCIPLabels(mol)
+        for atom in mol.GetAtoms():
+            code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else ""
+            if code in ("R", "S"):
+                scene.set_atom_rs_label(scene.atom_items[ids[atom.GetIdx()]], code)
+        window.edit_actions_manager.push_undo_state()
+        assert _to_3d(window) == _canonical(smiles)
+
+        scene.grow_carbon_from_atom(scene.atom_items[ids[6]])
+        window.edit_actions_manager.push_undo_state()
+        assert _drawn(window) == _canonical(grown)
+        assert _to_3d(window) == _canonical(grown)
+
+
+def test_grown_carbon_takes_the_place_of_a_drawn_hydrogen(window):
+    """The carbon has five bonds until the H is removed."""
+    ids = _cross(window, "F", "Cl", None, "Br")
+    scene = window.init_manager.scene
+    hydrogen = scene.create_atom("H", QPointF(-40, -60))
+    scene.create_bond(scene.atom_items[ids[0]], scene.atom_items[hydrogen], 1, 0)
+    window.edit_actions_manager.push_undo_state()
+    before = _drawn(window)
+    assert before in ("F[C@H](Cl)Br", "F[C@@H](Cl)Br")
+
+    scene.grow_carbon_from_atom(scene.atom_items[ids[0]])
+    window.edit_actions_manager.push_undo_state()
+    window.edit_actions_manager.remove_hydrogen_atoms()
+
+    hand = before.split("[")[1].split("H")[0]
+    assert _to_3d(window) == _canonical(f"F[{hand}](C)(Cl)Br")
+    _items_match_data(window)
+
+
+def test_substituent_fused_into_the_center_gives_its_place_to_an_h(window):
+    """The wedge was on the bond that the fusion takes away."""
+    ids = _cross(window, "C", "N", "O", "S")
+    before = _drawn(window)
+    hand = before.split("[")[1].split("]")[0]
+    assert before == _canonical(f"C[{hand}](N)(O)S")
+    scene = window.init_manager.scene
+
+    assert scene.fuse_atoms(scene.atom_items[ids[0]], scene.atom_items[ids[1]])
+
+    assert _to_3d(window) == _canonical(f"[H][{hand}](N)(O)S")
+    _items_match_data(window)
+
+
+def test_fused_substituent_is_replaced_in_its_place(window):
+    """The methyl becomes the S of another fragment."""
+    smiles = "C[C@](N)(O)CCl"
+    ids = _draw(window, _layout(smiles))
+    scene = window.init_manager.scene
+    methyl = scene.atom_items[ids[0]]
+    sulfur = scene.atom_items[scene.create_atom("S", methyl.pos() + QPointF(9, 5))]
+
+    assert scene.fuse_atoms(methyl, sulfur)
+
+    assert _to_3d(window) == _canonical("S[C@](N)(O)CCl")
+    _items_match_data(window)
+
+
 # --- Import and export -------------------------------------------------------
 
 
@@ -658,3 +945,63 @@ def test_edits_beside_an_arrow_keep_it_and_the_stereocenter(window, smiles, mirr
         assert [k for k, b in data.bonds.items() if is_dative(b)] == arrow
         assert drawn_handedness(data) == before
         _items_match_data(window)
+
+
+# --- Double bonds whose substituents differ only in R/S (CIP e/z) -------------
+
+PSEUDO_EZ = [
+    "C/C=C(/[C@H](C)O)[C@@H](C)O",
+    "C/C=C(\\[C@H](C)O)[C@@H](C)O",
+    "C[C@H]1C/C(=C/C)C[C@@H](C)C1",
+    "C/C=C1/C[C@H](C)C[C@H](C)C1",
+    "O/N=C1/C[C@H](C)C[C@H](C)C1",
+    "OC(=O)/C=C(/[C@H](C)N)[C@@H](C)N",
+]
+
+
+@pytest.mark.parametrize("smiles", PSEUDO_EZ)
+def test_clean_up_keeps_a_double_bond_between_mirror_image_groups(
+    window, tmp_path, smiles
+):
+    _import_smiles(window, smiles)
+    actions = window.edit_actions_manager
+    for step in (
+        actions.clean_up_2d_structure,
+        actions.add_hydrogen_atoms,
+        actions.clean_up_2d_structure,
+        actions.remove_hydrogen_atoms,
+        actions.clean_up_2d_structure,
+    ):
+        step()
+        assert _exported(window, tmp_path) == _canonical(smiles)
+
+
+@pytest.mark.parametrize("label", [3, 4])
+@pytest.mark.parametrize("smiles", PSEUDO_EZ)
+def test_a_label_does_not_turn_such_a_bond_round(window, tmp_path, smiles, label):
+    """It has no E or Z, so the drawing says which isomer it is."""
+    _draw(window, _layout(smiles, seed=4))
+    data = window.state_manager.data
+    [key] = [
+        k
+        for k, b in data.bonds.items()
+        if b["order"] == 2 and "O" not in {data.atoms[i]["symbol"] for i in k}
+    ]
+    window.init_manager.scene.update_bond_stereo(
+        window.init_manager.scene.bond_items[key], label
+    )
+    assert data.bonds[key]["stereo"] == label
+    block = window.compute_manager._setup_mol_block_for_worker(data.to_rdkit_mol())
+    mol = Chem.MolFromMolBlock(block, removeHs=False)
+    _apply_explicit_stereo(mol, _parse_explicit_stereo(block))
+    assert Chem.MolToSmiles(mol) == _canonical(smiles)
+    window.edit_actions_manager.clean_up_2d_structure()
+    assert _exported(window, tmp_path) == _canonical(smiles)
+
+
+def test_cis_trans_is_not_made_up_beside_a_label(window):
+    """Only double bonds that can be cis or trans are read from the drawing."""
+    smiles = "CC(C)=CC/C=C/CC=C1CCCCC1"
+    _import_smiles(window, smiles)
+    mol = window.state_manager.data.to_rdkit_mol()
+    assert Chem.MolToSmiles(mol) == _canonical(smiles)

@@ -93,9 +93,11 @@ All notable changes to this project are recorded here. The format follows
 - 2D pictures (PNG, SVG) no longer show the selection, and the E/Z and R/S labels no longer get a black outline on a transparent background.
 - `.pmeraw` files written by the old `moleditpy-linux` package open again.
 - Clean Up 2D no longer turns stereocenters drawn with a wedge or hash into the other enantiomer. The wedges are redrawn for the new layout, and a wedge beside an R/S label shows what the label says.
+- A stereocenter drawn as a T with the wedge or hash on its stem was read as the other enantiomer if the molecule also contained a sulfoxide, phosphate or similar group.
 - Add Hydrogens and Remove Hydrogens keep every drawn stereocenter. A wedge drawn to a hydrogen moves to another bond when that hydrogen is removed, also when it is deleted by hand.
+- Deleting, cutting or copying without one substituent of a stereocenter keeps its configuration, also when the wedge was drawn to that substituent: a hydrogen takes its place and another bond gets the wedge where needed. The same holds for fusing atoms, and for the `1`, `2` and `3` keys and a click with the C tool on a stereocenter, which could turn it into the other isomer.
 - R/S and E/Z labels follow an edit of elements or bonds. When a substituent is changed, deleted, fused, copied without the rest or attached with a template, a label that agreed with the drawing gets the new CIP letter, within the same undo step, and disappears when the atom is no longer a stereocenter. Before, L-alanine from SMILES extended to cysteine was built as the D isomer.
-- A label on one double bond, or a wedge next to it, no longer makes the other double bonds lose their drawn cis/trans geometry in the 3D structure, in the MOL file or in Clean Up 2D.
+- A label on one double bond, or a wedge next to it, no longer makes the other double bonds lose their drawn cis/trans geometry in the 3D structure, in the MOL file or in Clean Up 2D. This includes double bonds whose two groups differ only in R/S, such as those of 3,5-dimethylcyclohexylidene compounds; they have no E or Z, so the drawing decides and a label there changes nothing.
 - Imported double bonds are labelled with the same CIP rules that the 3D conversion uses, so for example `C/C=C(/C=C)C1CCCCC1` is no longer built as the other isomer.
 - The exported 2D MOL file shows an E/Z label that differs from the drawing.
 - Importing a 3D MOL/SDF file into the 2D editor makes a new 2D layout, as the manual says, instead of a flat projection with atoms on top of each other.

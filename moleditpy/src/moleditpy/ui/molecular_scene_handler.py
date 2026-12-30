@@ -28,11 +28,12 @@ from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
 from ..core.dative_bond import is_dative, points_to_acceptor
 from ..core.mol_geometry import is_problematic_valence
-from ..core.molecular_data import RS_LABELS
+from ..core.molecular_data import RS_LABELS, MolecularData
 from ..core.stereo_check import align_wedges_to_label, can_be_ez, drawn_chirality
 from ..core.stereo_edit import (
-    handedness_without_hydrogens,
+    kept_stereo,
     renewed_labels,
+    snapshot,
     wedges_for_handedness,
 )
 from ..utils.constants import DEFAULT_BOND_LENGTH, SUM_TOLERANCE, VALID_ELEMENT_SYMBOLS
@@ -942,6 +943,7 @@ class KeyboardMixin:
     get_setting: Any
     hovered_item: Any
     items: Any
+    keep_stereo: Any
     key_to_bond_mode_map: Any
     key_to_symbol_map: Any
     key_to_symbol_map_shift: Any
@@ -970,6 +972,7 @@ class KeyboardMixin:
 
     def grow_carbon_from_atom(self, start_atom: Any, target_order: int = 1) -> None:
         """Bond a new carbon (or a nearby atom) to start_atom, as the 1/2/3 keys do."""
+        before = snapshot(self.data)
         new_pos_offset = self._calculate_new_atom_position(
             start_atom, DEFAULT_BOND_LENGTH, target_order
         )
@@ -990,6 +993,8 @@ class KeyboardMixin:
                 bond_order=target_order,
                 bond_stereo=0,
             )
+        # A bond the program places opposite a wedge would invert the center
+        self.keep_stereo(before)
 
         if target_order != 3:
             self.placement_direction_clockwise = not getattr(
@@ -1765,8 +1770,12 @@ class SceneQueryMixin:
             logging.warning(f"Error creating bond: {e}", exc_info=True)
             self.update_all_items()
 
-    def delete_items(self, items_to_delete: Any) -> bool:
-        """Safely delete specified items (atoms/bonds) in order"""
+    def delete_items(self, items_to_delete: Any, keep_stereo: bool = True) -> bool:
+        """Safely delete specified items (atoms/bonds) in order.
+
+        A hydrogen takes the place of a deleted substituent; *keep_stereo*
+        redraws the wedges and R/S labels for that.
+        """
         if not items_to_delete:
             return False
 
@@ -1788,15 +1797,7 @@ class SceneQueryMixin:
                     for b in list(atom.bonds):
                         bonds_to_delete.add(b)
 
-            handedness = handedness_without_hydrogens(
-                self.data,
-                {atom.atom_id for atom in atoms_to_delete},
-                {
-                    frozenset((bond.atom1.atom_id, bond.atom2.atom_id))
-                    for bond in bonds_to_delete
-                    if bond.atom1 and bond.atom2
-                },
-            )
+            before = snapshot(self.data) if keep_stereo else None
 
             # Remove from scene-level item caches
             for bond in list(bonds_to_delete):
@@ -1904,7 +1905,8 @@ class SceneQueryMixin:
             for atom in list(atoms_to_update):
                 atom.update_style()
 
-            self.restore_handedness(handedness)
+            if before is not None:
+                self.keep_stereo(before)
             self.update_all_items()
             if self.mode.startswith("template"):
                 # The planned placement may hold a deleted atom
@@ -1977,6 +1979,7 @@ class SceneQueryMixin:
             survivor, removed = first, second
         else:
             survivor, removed = second, first
+        before = snapshot(self.data)
         for bond in list(removed.bonds):
             if bond.atom1 is removed:
                 other, removed_first = bond.atom2, True
@@ -2000,7 +2003,8 @@ class SceneQueryMixin:
                     bond_stereo=bond.stereo,
                     bond_dative=bond.dative,
                 )
-        self.delete_items({removed})
+        self.delete_items({removed}, keep_stereo=False)
+        self.keep_stereo(before)
         self.update_all_items()
         return True
 
@@ -2163,9 +2167,23 @@ class SceneQueryMixin:
         """Redraw wedges and hashes so that every center reads as *wanted*.
 
         *wanted* is drawn_handedness() from before a new layout, or before
-        hydrogens were added or removed.
+        hydrogens were added.
         """
-        for (begin, end), stereo in wedges_for_handedness(self.data, wanted).items():
+        self._apply_wedges(wedges_for_handedness(self.data, wanted))
+
+    def keep_stereo(self, before: MolecularData) -> None:
+        """Keep the configuration of the centers that got or lost a substituent.
+
+        *before* is a snapshot() from before the program added or removed atoms
+        or bonds.
+        """
+        wedges, letters = kept_stereo(before, self.data)
+        self._apply_wedges(wedges)
+        self.apply_renewed_labels(letters)
+
+    def _apply_wedges(self, changes: Dict[Tuple[int, int], int]) -> None:
+        """Set {(narrow end, wide end): stereo}, turning bonds where needed."""
+        for (begin, end), stereo in changes.items():
             if (begin, end) not in self.data.bonds:
                 self.data.bonds[(begin, end)] = self.data.bonds.pop((end, begin))
                 bond_item = self.bond_items.get((end, begin))
