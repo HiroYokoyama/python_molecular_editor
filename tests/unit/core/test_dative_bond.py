@@ -260,6 +260,14 @@ def test_inchi_of_a_complex():
     assert mol.GetNumBonds() == 4
 
 
+def test_cutting_an_arrow_adds_no_hydrogen_to_the_acceptor():
+    """A sodium atom that loses its only bond would turn into NaH."""
+    mol = _build([("N", 0, 0), ("Na", 75, 0)], [(0, 1, 1, 0, True)]).to_rdkit_mol()
+
+    assert CalcMolFormula(mol) == "H3NNa"
+    assert CalcMolFormula(without_dative_bonds(mol)) == "H3NNa"
+
+
 # --- project files ----------------------------------------------------------
 
 

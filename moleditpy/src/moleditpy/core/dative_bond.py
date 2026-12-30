@@ -166,7 +166,9 @@ def without_dative_bonds(mol: Chem.Mol) -> Chem.Mol:
     if not donors_and_acceptors:
         return mol
     hydrogens = {
-        idx: cut.GetAtomWithIdx(idx).GetTotalNumHs() for idx, _ in donors_and_acceptors
+        idx: cut.GetAtomWithIdx(idx).GetTotalNumHs()
+        for pair in donors_and_acceptors
+        for idx in pair
     }
     for donor, acceptor in donors_and_acceptors:
         cut.RemoveBond(donor, acceptor)
