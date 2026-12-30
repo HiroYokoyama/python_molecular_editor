@@ -23,6 +23,7 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera  # 
 
 
 from .atom_picking import pick_atom_index_from_screen
+from .dialog_3d_picking_mixin import newest_picking_dialog
 from ..core.mol_geometry import get_connected_group
 from ..utils.constants import MOVE_DIALOG_TYPES
 
@@ -132,7 +133,20 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
                 logging.debug("Suppressed non-critical error", exc_info=True)
 
     def _find_move_dialog(self) -> Any:
-        """Return the visible Move Group / Move Selected Atoms dialog, if any."""
+        """Return the Move Group / Move Selected Atoms dialog to drag for, if any.
+
+        With several edit dialogs open only the newest one takes part, but a
+        drag stays with its dialog when another one opens before the release.
+        """
+        newest = newest_picking_dialog(self.main_window)
+        if newest is not None:
+            for dialog in self.main_window.edit_3d_manager.active_3d_dialogs:
+                if (
+                    getattr(dialog, "is_dragging_group_vtk", False) is True
+                    or getattr(dialog, "is_rotating_group_vtk", False) is True
+                ):
+                    return dialog
+            return newest if type(newest).__name__ in MOVE_DIALOG_TYPES else None
         try:
             for widget in QApplication.topLevelWidgets():
                 if type(widget).__name__ in MOVE_DIALOG_TYPES and widget.isVisible():
@@ -368,6 +382,11 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
         Dispatch click events.
         Use custom action if atom handles, else camera rotation.
         """
+        rotating_dialog = self._find_move_dialog()
+        self._heal_stuck_pointer_state(rotating_dialog)
+        if getattr(rotating_dialog, "is_rotating_group_vtk", False) is True:
+            return  # The right button is still rotating the group
+
         # Defensively reset VTK state at the start of every new press so that
         # any previously stuck state (e.g. from a missed OnLeftButtonDown call)
         # is cleared before we process the new event.
@@ -574,6 +593,13 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
 
         move_group_dialog = self._find_move_dialog()
 
+        self._heal_stuck_pointer_state(move_group_dialog)
+        if (
+            self._is_dragging_atom
+            or getattr(move_group_dialog, "is_dragging_group_vtk", False) is True
+        ):
+            return  # The left button is still dragging
+
         if move_group_dialog and move_group_dialog.group_atoms:
             # Start rotation drag if group selected
             click_pos = self.GetInteractor().GetEventPosition()
@@ -625,6 +651,11 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
 
         # Standard right-click
         super().OnRightButtonDown()
+
+    @staticmethod
+    def _button_held(button: Qt.MouseButton) -> bool:
+        """Return True while the mouse button is really held down."""
+        return bool(QApplication.mouseButtons() & button)
 
     def _heal_stuck_pointer_state(self, move_group_dialog: Any) -> None:
         """Self-heal drag/rotate state whose release event was lost.
@@ -1065,6 +1096,16 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
         mw = self.main_window
 
         move_group_dialog = self._find_move_dialog()
+        if getattr(move_group_dialog, "is_rotating_group_vtk", False) is True:
+            # The VTK widget reports each release for the button pressed last,
+            # so this can be the end of the rotation.
+            if not self._button_held(Qt.MouseButton.RightButton):
+                self.on_right_button_up(obj, event)
+                return
+            # Only end a camera move that the left button began before it.
+            self._stop_vtk_left_button_state()
+            self._mouse_press_pos = None
+            return
         # Prevent multi-click issues
         if move_group_dialog:
             if getattr(
@@ -1382,6 +1423,14 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
         mw = self.main_window
 
         move_group_dialog = self._find_move_dialog()
+        if (
+            self._is_dragging_atom
+            or getattr(move_group_dialog, "is_dragging_group_vtk", False) is True
+        ):
+            # A right click during a left drag; see on_left_button_up.
+            if not self._button_held(Qt.MouseButton.LeftButton):
+                self.on_left_button_up(obj, event)
+            return
         if move_group_dialog and getattr(
             move_group_dialog, "is_rotating_group_vtk", False
         ):
@@ -1397,53 +1446,55 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
                     rot_matrix = self._get_group_rotation_matrix(
                         mw, move_group_dialog, current_pos
                     )
-                    if rot_matrix is not None:
-                        for atom_idx in move_group_dialog.group_atoms:
-                            initial_pos = move_group_dialog.initial_positions[atom_idx]
-                            relative_pos = initial_pos - centroid
-                            rotated_pos = rot_matrix @ relative_pos
-                            new_pos = rotated_pos + centroid
+                    if rot_matrix is None:
+                        # Released where it started: undo the live rotation.
+                        rot_matrix = np.eye(3)
+                    for atom_idx in move_group_dialog.group_atoms:
+                        initial_pos = move_group_dialog.initial_positions[atom_idx]
+                        relative_pos = initial_pos - centroid
+                        rotated_pos = rot_matrix @ relative_pos
+                        new_pos = rotated_pos + centroid
 
-                            conf.SetAtomPosition(
-                                atom_idx,
-                                Geometry.Point3D(
-                                    float(new_pos[0]),
-                                    float(new_pos[1]),
-                                    float(new_pos[2]),
-                                ),
+                        conf.SetAtomPosition(
+                            atom_idx,
+                            Geometry.Point3D(
+                                float(new_pos[0]),
+                                float(new_pos[1]),
+                                float(new_pos[2]),
+                            ),
+                        )
+                        mw.view_3d_manager.atom_positions_3d[atom_idx] = new_pos
+
+                    # Defer out of the VTK observer callback, as on left
+                    # release: a re-entrant plotter.render() can deadlock
+                    # the render window on some OS/driver combinations.
+                    _rot_mol = mw.view_3d_manager.current_mol
+                    _rot_dlg = move_group_dialog
+
+                    def _deferred_rotation_redraw() -> None:
+                        """Redraw the rotated group and record it for undo.
+
+                        Runs after the event returns, when the dialog may
+                        already be closed; a failed redraw must not escape
+                        into Qt or skip the undo push.
+                        """
+                        try:
+                            mw.view_3d_manager.draw_molecule_3d(_rot_mol)
+                            mw.view_3d_manager.update_chiral_labels()
+                            _rot_dlg.show_atom_labels()
+                        except (
+                            AttributeError,
+                            RuntimeError,
+                            TypeError,
+                            ValueError,
+                        ):
+                            logging.warning(
+                                "Error redrawing rotated group", exc_info=True
                             )
-                            mw.view_3d_manager.atom_positions_3d[atom_idx] = new_pos
+                        finally:
+                            mw.edit_actions_manager.push_undo_state()
 
-                        # Defer out of the VTK observer callback, as on left
-                        # release: a re-entrant plotter.render() can deadlock
-                        # the render window on some OS/driver combinations.
-                        _rot_mol = mw.view_3d_manager.current_mol
-                        _rot_dlg = move_group_dialog
-
-                        def _deferred_rotation_redraw() -> None:
-                            """Redraw the rotated group and record it for undo.
-
-                            Runs after the event returns, when the dialog may
-                            already be closed; a failed redraw must not escape
-                            into Qt or skip the undo push.
-                            """
-                            try:
-                                mw.view_3d_manager.draw_molecule_3d(_rot_mol)
-                                mw.view_3d_manager.update_chiral_labels()
-                                _rot_dlg.show_atom_labels()
-                            except (
-                                AttributeError,
-                                RuntimeError,
-                                TypeError,
-                                ValueError,
-                            ):
-                                logging.warning(
-                                    "Error redrawing rotated group", exc_info=True
-                                )
-                            finally:
-                                mw.edit_actions_manager.push_undo_state()
-
-                        QTimer.singleShot(0, _deferred_rotation_redraw)
+                    QTimer.singleShot(0, _deferred_rotation_redraw)
                 except (AttributeError, RuntimeError, TypeError, ValueError):
                     logging.warning("Error finalizing group rotation", exc_info=True)
             self._end_drag_event()

@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from moleditpy.ui.custom_interactor_style import (
     _REALTIME_DRAG_MAX_ATOMS,
@@ -1599,3 +1600,203 @@ def test_measurement_pick_error_is_logged_not_raised():
     assert len(deferred) == 1
     deferred[0]()  # must not raise
     host.edit_3d_manager.handle_measurement_atom_selection.assert_called_once_with(0)
+
+
+# ---------------------------------------------------------------------------
+# Whole gestures on a real conformer: second button
+# ---------------------------------------------------------------------------
+
+
+class _FlatRenderer:
+    """Display = world * 50 px, so 50 px of mouse travel are 1 A."""
+
+    def SetWorldPoint(self, x, y, z, _w):
+        self._world = (x, y, z)
+
+    def WorldToDisplay(self):
+        self._display = (self._world[0] * 50, self._world[1] * 50, self._world[2])
+
+    def GetDisplayPoint(self):
+        return self._display
+
+    def SetDisplayPoint(self, x, y, z):
+        self._display = (x, y, z)
+
+    def DisplayToWorld(self):
+        self._world = (self._display[0] / 50, self._display[1] / 50, self._display[2])
+
+    def GetWorldPoint(self):
+        return (*self._world, 1.0)
+
+    def GetActiveCamera(self):
+        camera = MagicMock()
+        camera.GetViewUp.return_value = (0.0, 1.0, 0.0)
+        camera.GetDirectionOfProjection.return_value = (0.0, 0.0, -1.0)
+        return camera
+
+
+class _Gesture:
+    """Drive the real event handlers with a tracked mouse button state."""
+
+    def __init__(self, monkeypatch, group=None, realtime=True, follow=False):
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+
+        self.mol = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+        AllChem.EmbedMolecule(self.mol, randomSeed=5)
+        self.pushed = 0
+        self.events = []
+        host = MagicMock()
+        view = host.view_3d_manager
+        view.current_mol = self.mol
+        view.atom_positions_3d = self.positions()
+        view.plotter.renderer = _FlatRenderer()
+        host.edit_3d_manager.is_3d_edit_mode = group is None
+        host.edit_3d_manager.measurement_mode = False
+        host.edit_3d_manager.active_3d_dialogs = []
+        host.edit_actions_manager.push_undo_state = self._push
+        host.get_settings.return_value = {
+            "realtime_3d_drag": realtime,
+            "rotate_group_follow_mouse": follow,
+        }
+        host.plugin_manager.invoke_atom_drag_handlers = lambda kind, atoms, positions: (
+            self.events.append(kind)
+        )
+        host.dragged_atom_info = None
+        self.dialog = None
+        if group is not None:
+            self.dialog = _move_dialog(
+                group_atoms=set(group),
+                picking_enabled=True,
+                is_dragging_group_vtk=False,
+                is_rotating_group_vtk=False,
+                mouse_moved_vtk=False,
+                rotation_mouse_moved=False,
+            )
+            host.edit_3d_manager.active_3d_dialogs = [self.dialog]
+        self.style = _style_at(host)
+        self.held = Qt.MouseButton.NoButton
+        qapp = MagicMock()
+        qapp.mouseButtons.side_effect = lambda: self.held
+        qapp.keyboardModifiers.return_value = Qt.KeyboardModifier.NoModifier
+        module = "moleditpy.ui.custom_interactor_style"
+        monkeypatch.setattr(f"{module}.QApplication", qapp)
+        monkeypatch.setattr(
+            f"{module}.QTimer", MagicMock(singleShot=lambda _ms, call: call())
+        )
+        monkeypatch.setattr(f"{module}._DRAG_REDRAW_INTERVAL", 0.0)
+        monkeypatch.setattr(f"{module}.pick_atom_index_from_screen", lambda *a: 1)
+
+    def _push(self):
+        self.pushed += 1
+
+    def positions(self):
+        return self.mol.GetConformer().GetPositions().copy()
+
+    def screen(self, idx):
+        return self.positions()[idx][:2] * 50
+
+    def _at(self, pos):
+        self.style.GetInteractor().GetEventPosition.return_value = tuple(pos)
+
+    def press(self, pos, button=Qt.MouseButton.LeftButton):
+        self._at(pos)
+        self.held |= button
+        if button == Qt.MouseButton.LeftButton:
+            self.style.on_left_button_down(None, None)
+        else:
+            self.style.on_right_button_down(None, None)
+
+    def move(self, *path):
+        for pos in path:
+            self._at(pos)
+            self.style.on_mouse_move(None, None)
+
+    def release(self, pos, button=Qt.MouseButton.LeftButton, reported_as=None):
+        self._at(pos)
+        self.held &= ~button
+        if (reported_as or button) == Qt.MouseButton.LeftButton:
+            self.style.on_left_button_up(None, None)
+        else:
+            self.style.on_right_button_up(None, None)
+
+
+@pytest.mark.parametrize("group", [None, {0, 1, 3}])
+def test_right_click_during_a_left_drag_is_ignored(app, monkeypatch, group):
+    """The drag goes on and ends as one undo step.
+
+    The VTK widget reports a release for the button pressed last, so the left
+    release arrives as a right one.
+    """
+    g = _Gesture(monkeypatch, group=group)
+    before = g.positions()
+    start = g.screen(1)
+    right = Qt.MouseButton.RightButton
+    g.press(start)
+    g.move(start + [20, 0])
+    g.press(start + [20, 0], right)
+    g.release(start + [20, 0], right)
+    assert g.pushed == 0
+    g.move(start + [50, 0])
+    g.release(start + [50, 0], reported_as=right)
+    np.testing.assert_allclose(g.positions()[1] - before[1], [1, 0, 0], atol=1e-9)
+    assert g.pushed == 1
+    assert (g.events.count("start"), g.events.count("end")) == (1, 1)
+    assert g.style._is_dragging_atom is False
+
+
+def test_left_click_during_a_group_rotation_is_ignored(app, monkeypatch):
+    """The other way round; the rotation keeps its group and its undo step."""
+    g = _Gesture(monkeypatch, group=set(range(9)))
+    before = g.positions()
+    left, right = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
+    g.press((0, 0), right)
+    g.move((20, 0))
+    g.press((20, 0), left)
+    g.release((20, 0), left)
+    assert g.dialog.is_rotating_group_vtk is True
+    g.move((40, 0))
+    g.release((40, 0), right, reported_as=left)
+    after = g.positions()
+    assert np.abs(after - before).max() > 0.1
+    np.testing.assert_allclose(after.mean(axis=0), before.mean(axis=0), atol=1e-9)
+    assert g.pushed == 1
+    assert (g.events.count("start"), g.events.count("end")) == (1, 1)
+    assert g.dialog.is_rotating_group_vtk is False
+
+
+@pytest.mark.parametrize("follow", [False, True])
+def test_group_rotation_released_at_its_start_leaves_no_rest(app, monkeypatch, follow):
+    """Back on the start pixel the live rotation is taken back completely."""
+    g = _Gesture(monkeypatch, group=set(range(9)), follow=follow)
+    before = g.positions()
+    right = Qt.MouseButton.RightButton
+    start = g.screen(1)
+    g.press(start, right)
+    g.move(start + [20, 0], start + [40, 0], start + [2, 0])
+    assert np.abs(g.positions() - before).max() > 1e-4
+    g.release(start, right)
+    np.testing.assert_allclose(g.positions(), before, atol=1e-9)
+
+
+@pytest.mark.parametrize("button", ["LeftButton", "RightButton"])
+def test_dialog_opened_during_a_group_drag_does_not_take_it_over(
+    app, monkeypatch, button
+):
+    """The group moves on and the drag ends as one undo step."""
+    g = _Gesture(monkeypatch, group={0, 1, 3})
+    button = Qt.MouseButton[button]
+    start = g.screen(1)
+    g.press(start, button)
+    g.move(start + [20, 0])
+    before = g.positions()
+    dialogs = g.style.main_window.edit_3d_manager.active_3d_dialogs
+    dialogs.append(SimpleNamespace(picking_enabled=True))
+    g.move(start + [50, 0])
+    g.release(start + [50, 0], button)
+    assert np.abs(g.positions() - before).max() > 0.1
+    assert g.pushed == 1
+    assert (g.events.count("start"), g.events.count("end")) == (1, 1)
+    assert g.dialog.is_dragging_group_vtk is False
+    assert g.dialog.is_rotating_group_vtk is False
+    assert g.style._find_move_dialog() is None

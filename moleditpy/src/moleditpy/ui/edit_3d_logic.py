@@ -31,8 +31,8 @@ from ..core.mol_geometry import (
     calculate_dihedral as _calculate_dihedral,
 )
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
-from ..utils.constants import VDW_DISPLAY_RADII
 from ..utils.label_style import label_kwargs
+from .atom_picking import highlight_radius
 
 
 # --- Classes ---
@@ -339,6 +339,9 @@ class Edit3DManager:
         """Calculate and display measurement values."""
         num_selected = len(self.selected_atoms_for_measurement)
         if num_selected < 2:
+            if self.measurement_text_actor:
+                self.display_measurement_text([])
+                self.host.view_3d_manager.plotter.render()
             return
 
         measurement_text = []
@@ -492,11 +495,9 @@ class Edit3DManager:
         # Highlight with slightly larger radius
         selected_radii = np.array(
             [
-                VDW_DISPLAY_RADII.get(
-                    self.host.view_3d_manager.current_mol.GetAtomWithIdx(i).GetSymbol(),
-                    0.4,
+                highlight_radius(
+                    self.host.view_3d_manager, self.host.view_3d_manager.current_mol, i
                 )
-                * 1.3
                 for i in selected_indices
             ]
         )

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 from rdkit import Chem
 
-from .geometry_base_dialog import GeometryBaseDialog
+from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
 from ..core.mol_geometry import (
     adjust_bond_angle,
     calc_angle_deg,
@@ -56,6 +56,11 @@ class AngleDialog(GeometryBaseDialog):
         super().__init__(mol, main_window, parent)
         self._baseline_positions: Any = None
         self._snapshot_positions = None
+        # The slider reaches the far side of atoms 1-2 as negative angles.
+        # -1.0 while the structure (or the baseline) is on that side of the
+        # plane the edits started from.
+        self._angle_sign = 1.0
+        self._baseline_sign = 1.0
         self.angle_input: Any = None
         self.angle_label: Any = None
         self.angle_slider: Any = None
@@ -75,6 +80,7 @@ class AngleDialog(GeometryBaseDialog):
             self.atom1_idx = preselected_atoms[0]
             self.atom2_idx = preselected_atoms[1]  # vertex
             self.atom3_idx = preselected_atoms[2]
+            self._capture_baseline()
 
         self.init_ui()
 
@@ -147,6 +153,13 @@ class AngleDialog(GeometryBaseDialog):
         self.both_groups_radio = QRadioButton("Vertex fixed: Both arms rotate equally")
         group_layout.addWidget(self.both_groups_radio)
 
+        for option in (
+            self.rotate_group_radio,
+            self.rotate_atom_radio,
+            self.both_groups_radio,
+        ):
+            option.toggled.connect(lambda _on: self._rebase_on_current_positions())
+
         layout.addWidget(group_box)
 
         # Buttons
@@ -177,6 +190,24 @@ class AngleDialog(GeometryBaseDialog):
             self.show_atom_labels()
             self.update_display()
 
+    def _capture_baseline(self) -> None:
+        """Remember the start geometry of a complete selection."""
+        self._baseline_positions = self.mol.GetConformer().GetPositions().copy()
+        self._angle_sign = 1.0
+        self._baseline_sign = 1.0
+
+    def _drop_stale_positions(self) -> None:
+        """Keep the sign of the angle with a re-captured baseline."""
+        before = self._baseline_positions
+        super()._drop_stale_positions()
+        if self._baseline_positions is not before:
+            self._baseline_sign = self._angle_sign
+
+    def _rebase_on_current_positions(self) -> None:
+        """Keep the sign of the angle with the new baseline."""
+        super()._rebase_on_current_positions()
+        self._baseline_sign = self._angle_sign
+
     def on_atom_picked(self, atom_idx: int) -> None:
         """Handle atom picking event in the 3D view."""
         # Deselection logic: if already selected, remove and shift down
@@ -202,7 +233,7 @@ class AngleDialog(GeometryBaseDialog):
                 self.atom3_idx = atom_idx
                 # Capture the ABSOLUTE baseline for this selection session.
                 # This prevents 'direction change' drift during multiple slider drags.
-                self._baseline_positions = self.mol.GetConformer().GetPositions().copy()
+                self._capture_baseline()
                 self._snapshot_positions = self._baseline_positions.copy()
             else:
                 # Reset and start over
@@ -317,18 +348,13 @@ class AngleDialog(GeometryBaseDialog):
                 # Update input box and slider only if not dragging
                 if not self._slider_dragging:
                     self.angle_input.blockSignals(True)
-                    self.angle_input.setText(f"{current_angle:.2f}")
+                    # Signed like the slider: Apply reads this value back.
+                    signed_angle = self._angle_sign * current_angle
+                    self.angle_input.setText(f"{signed_angle:.2f}")
                     self.angle_input.blockSignals(False)
 
-                    # UPDATE SLIDER: Logic to prevent 'jumping' to positive value
-                    slider_val = int(round(current_angle))
-                    current_slider_val = self.angle_slider.value()
-
-                    # If the user is on the negative side of the slider, keep the sign
-                    if current_slider_val < 0:
-                        slider_val = -slider_val
-
-                    if current_slider_val != slider_val:
+                    slider_val = int(round(signed_angle))
+                    if self.angle_slider.value() != slider_val:
                         self.angle_slider.blockSignals(True)
                         self.angle_slider.setValue(slider_val)
                         self.angle_slider.blockSignals(False)
@@ -368,7 +394,7 @@ class AngleDialog(GeometryBaseDialog):
         try:
             raw_angle = finite_float(self.angle_input.text())
             # Automatic Range Wrapping
-            new_angle = (raw_angle + 180) % 360 - 180
+            new_angle = wrap_angle(raw_angle)
 
             # Formally update the input to reflect wrapping
             self.angle_input.blockSignals(True)
@@ -418,33 +444,22 @@ class AngleDialog(GeometryBaseDialog):
         # Calculate baseline angle from the POSITIONS we are working on (important for snapshot stability)
         p_a, p_b, p_c = positions[idx_a], positions[idx_b], positions[idx_c]
         baseline_angle = calc_angle_deg(p_a, p_b, p_c)
+        target_angle = self._baseline_sign * new_angle_deg
 
         if self.both_groups_radio.isChecked():
             # Both arms rotate equally (half angle each)
             # Use baseline_angle from snapshot to avoid drift/jumps
-            half_delta_deg = (new_angle_deg - baseline_angle) / 2.0
+            half_angle = (baseline_angle + target_angle) / 2.0
 
             group1 = get_connected_group(self.mol, idx_a, exclude=idx_b)
             group3 = get_connected_group(self.mol, idx_c, exclude=idx_b)
 
-            # Arm 1 rotates by -half relative to C-B-A
-            adjust_bond_angle(
-                positions,
-                idx_c,
-                idx_b,
-                idx_a,
-                baseline_angle + half_delta_deg,
-                group1,
-            )
-            # Arm 3 rotates to the FINAL angle (relative to the now-moved Arm 1)
-            adjust_bond_angle(
-                positions,
-                idx_a,
-                idx_b,
-                idx_c,
-                new_angle_deg,
-                group3,
-            )
+            # Turn each arm half way from the start positions: a normal taken
+            # after the first arm has moved can point the other way.
+            arm1 = positions.copy()
+            adjust_bond_angle(arm1, idx_c, idx_b, idx_a, half_angle, group1)
+            adjust_bond_angle(positions, idx_a, idx_b, idx_c, half_angle, group3)
+            positions[list(group1)] = arm1[list(group1)]
         elif self.rotate_atom_radio.isChecked():
             # Move only atom C
             adjust_bond_angle(
@@ -452,7 +467,7 @@ class AngleDialog(GeometryBaseDialog):
                 idx_a,
                 idx_b,
                 idx_c,
-                new_angle_deg,
+                target_angle,
                 {idx_c},
             )
         else:
@@ -467,7 +482,7 @@ class AngleDialog(GeometryBaseDialog):
                 idx_a,
                 idx_b,
                 idx_c,
-                new_angle_deg,
+                target_angle,
                 atoms_to_move,
             )
 
@@ -475,6 +490,7 @@ class AngleDialog(GeometryBaseDialog):
 
         # Write updated positions back using inherited helper
         self._update_molecule_geometry(positions)
+        self._angle_sign = -1.0 if new_angle_deg < 0 else 1.0
 
         self._warn_if_angle_not_applied(new_angle_deg, achieved)
 
@@ -486,7 +502,8 @@ class AngleDialog(GeometryBaseDialog):
         together and the angle is unchanged. Leaving the old value silently
         looks like the edit was applied.
         """
-        if abs(achieved - requested) < 0.5:
+        # A negative request is the same angle on the other side of atoms 1-2.
+        if abs(achieved - abs(requested)) < 0.5:
             return
         with suppress_log(AttributeError, RuntimeError, TypeError):
             status_bar = self.main_window.statusBar()

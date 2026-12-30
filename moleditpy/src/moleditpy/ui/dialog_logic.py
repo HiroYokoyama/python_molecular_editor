@@ -350,6 +350,16 @@ class DialogManager:
             self.host.statusBar().showMessage("No 3D molecule loaded.")
             return
         self._exit_measurement_mode()
+        # Each dialog saves its own copy of the constraint list, so a second
+        # one would undo the changes of the first.
+        active_dialogs = self.host.edit_3d_manager.active_3d_dialogs
+        for opened in active_dialogs:
+            if isinstance(opened, ConstrainedOptimizationDialog):
+                # Last in the list: it takes the picks again.
+                active_dialogs.remove(opened)
+                active_dialogs.append(opened)
+                self._show_modeless_dialog(opened)
+                return
         dialog = ConstrainedOptimizationDialog(
             self.host.view_3d_manager.current_mol, self.host, parent=self.host
         )

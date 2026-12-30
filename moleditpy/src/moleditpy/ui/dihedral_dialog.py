@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 from rdkit import Chem
 
-from .geometry_base_dialog import GeometryBaseDialog
+from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
 from ..core.mol_geometry import (
     adjust_dihedral,
     calculate_dihedral,
@@ -77,6 +77,7 @@ class DihedralDialog(GeometryBaseDialog):
             self.atom2_idx = preselected_atoms[1]
             self.atom3_idx = preselected_atoms[2]
             self.atom4_idx = preselected_atoms[3]
+            self._baseline_positions = self.mol.GetConformer().GetPositions().copy()
 
         self.init_ui()
 
@@ -150,6 +151,13 @@ class DihedralDialog(GeometryBaseDialog):
             "Bond (2-3) fixed: Both ends rotate equally"
         )
         group_layout.addWidget(self.both_groups_radio)
+
+        for option in (
+            self.rotate_group_radio,
+            self.rotate_atom_radio,
+            self.both_groups_radio,
+        ):
+            option.toggled.connect(lambda _on: self._rebase_on_current_positions())
 
         layout.addWidget(group_box)
 
@@ -381,7 +389,7 @@ class DihedralDialog(GeometryBaseDialog):
         try:
             raw_dihedral = finite_float(self.dihedral_input.text())
             # Automatic Range Wrapping
-            new_dihedral = (raw_dihedral + 180) % 360 - 180
+            new_dihedral = wrap_angle(raw_dihedral)
 
             # Formally update the input to reflect wrapping
             self.dihedral_input.blockSignals(True)
