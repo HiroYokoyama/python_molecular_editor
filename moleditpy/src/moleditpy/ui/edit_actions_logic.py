@@ -1073,6 +1073,9 @@ class EditActionsManager:
         self.host.clear_3d_view()
         self.host.set_constraints_3d([])
 
+        # Entries of plugins that are not loaded belong to the old document
+        self.host.state_manager.reset_plugin_data()
+
         # Disable 3D features
         self.host.ui_manager.enable_3d_features(False)
 

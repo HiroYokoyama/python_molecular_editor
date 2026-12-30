@@ -305,11 +305,11 @@ def window(app, qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: ("", ""))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a, **k: "")
 
-    # 6. Instantiate
+    # 6. Instantiate, with a home of its own: a test must neither depend on the
+    # settings in the real ~/.moleditpy nor rewrite them
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     win = MainWindow()
-    # A test that touches settings must never rewrite the real ~/.moleditpy
-    win.init_manager.settings_dir = str(tmp_path / ".moleditpy")
-    win.init_manager.settings_file = str(tmp_path / ".moleditpy" / "settings.json")
     qtbot.addWidget(win)
     # Don't win.show() if headless to be safer, or win.show() if needed by qtbot
     if os.environ.get("MOLEDITPY_HEADLESS", "0") != "1":

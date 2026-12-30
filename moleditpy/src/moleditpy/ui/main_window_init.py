@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import logging
 from ..utils.suppress_log import suppress_log
+import copy
 import json
 import math
 import os
+import shutil
 import sys
 from typing import Any, Dict, Optional
 
@@ -118,7 +120,7 @@ class MainInitManager:
         self.settings_file = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {}  # Will be populated by load_settings
         self.load_settings()
-        self.host.initial_settings = self.settings.copy()
+        self.host.initial_settings = copy.deepcopy(self.settings)
         self.host.setWindowTitle("MoleditPy Ver. " + VERSION)
         self.host.setGeometry(100, 100, 1400, 800)
         self.host.set_molecule_data(MolecularData())
@@ -289,7 +291,10 @@ class MainInitManager:
 
     def load_command_line_file(self, file_path: str) -> None:
         """Open file specified by command-line argument"""
-        if not file_path or not os.path.exists(file_path):
+        if not file_path:
+            return
+        if not os.path.exists(file_path):
+            self.host.statusBar().showMessage(f"File not found: {file_path}")
             return
 
         # Helper for extension
@@ -316,7 +321,8 @@ class MainInitManager:
                     self.current_file_path = file_path
                     self.host.state_manager.update_window_title()
                     return  # Success
-                except Exception:  # plugins have full app access; any failure falls through to the next opener
+                except (Exception, SystemExit):
+                    # plugins have full app access; any failure falls through to the next opener
                     logging.warning(
                         "Plugin opener failed for '%s'",
                         opener_info.get("plugin", "Unknown"),
@@ -437,7 +443,8 @@ class MainInitManager:
             QMessageBox.information(
                 self.host, "Reset Complete", "All settings have been reset to defaults."
             )
-        except (AttributeError, RuntimeError, ValueError) as e:
+        except (AttributeError, RuntimeError, ValueError, OSError) as e:
+            logging.warning("Could not reset settings", exc_info=True)
             QMessageBox.warning(
                 self.host, "Reset Failed", f"Could not reset settings: {e}"
             )
@@ -487,6 +494,11 @@ class MainInitManager:
 
     def _sync_settings_to_menu_actions(self) -> None:
         """Synchronize menu action checked states with current settings."""
+        with suppress_log(AttributeError, RuntimeError, TypeError):
+            self.toggle_chiral_action.setChecked(
+                self.host.view_3d_manager.show_chiral_labels
+            )
+
         with suppress_log(AttributeError, RuntimeError, TypeError):
             # Optimization actions
             if hasattr(self, "opt3d_actions"):
@@ -561,7 +573,7 @@ class MainInitManager:
             logging.debug("Suppressed non-critical error", exc_info=True)
 
         # 4.5 Save initial settings copy for change detection
-        self.host.initial_settings = self.settings.copy()
+        self.host.initial_settings = copy.deepcopy(self.settings)
 
         # 5. Apply loaded settings to application state
         self.host.set_show_chiral_labels(self.settings.get("show_chiral_labels", False))
@@ -576,10 +588,31 @@ class MainInitManager:
         try:
             if not os.path.exists(self.settings_dir):
                 os.makedirs(self.settings_dir)
-            with open(self.settings_file, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=4)
+            # Replace the file only once the complete text is on the disk; the
+            # real path, so that a linked settings file stays a link
+            text = json.dumps(self.settings, indent=4)
+            destination = os.path.realpath(self.settings_file)
+            temporary_path = f"{destination}.tmp"
+            try:
+                # Private from the start: the settings file may be so
+                with open(
+                    temporary_path,
+                    "w",
+                    encoding="utf-8",
+                    opener=lambda path, flags: os.open(path, flags, 0o600),
+                ) as f:
+                    f.write(text)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if os.path.exists(destination):
+                    shutil.copymode(destination, temporary_path)
+                os.replace(temporary_path, destination)
+            except OSError:
+                if os.path.exists(temporary_path):
+                    os.remove(temporary_path)
+                raise
             self.settings_dirty = False
-            self.host.initial_settings = self.settings.copy()
+            self.host.initial_settings = copy.deepcopy(self.settings)
         except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
             logging.warning(f"Error saving settings: {e}")
 
@@ -987,20 +1020,8 @@ class MainInitManager:
             style_menu.addAction(action)
             style_group.addAction(action)
 
-        if self.host.plugin_manager and self.host.plugin_manager.custom_3d_styles:
-            style_menu.addSeparator()
-            for style_name in self.host.plugin_manager.custom_3d_styles:
-                if not any(a.text() == style_name for a in style_menu.actions()):
-                    action = QAction(style_name, self.host)
-                    action.setCheckable(True)
-                    action.setProperty("moleditpy_3d_style", style_name)
-                    action.triggered.connect(
-                        lambda checked=False, s=style_name: (
-                            self.host.view_3d_manager.set_3d_style(s)
-                        )
-                    )
-                    style_menu.addAction(action)
-                    style_group.addAction(action)
+        if self.host.plugin_manager:
+            self.plugin_menu_manager.update_style_menu_with_plugins()
 
     def _create_bond_icon(self, bond_type: str, size: int = 32) -> QIcon:
         """Generate a QIcon for a specific bond type."""

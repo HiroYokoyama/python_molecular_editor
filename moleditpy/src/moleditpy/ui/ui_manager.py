@@ -34,6 +34,10 @@ from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 from .custom_interactor_style import CustomInteractorStyle
 
 
+# Files the editor opens itself when they are dropped on the window
+_DROP_EXTENSIONS = (".pmeraw", ".pmeprj", ".mol", ".sdf", ".xyz")
+
+
 # --- Classes ---
 class UIManager(QObject):
     """Manages 2D editing mode, toolbar state, and host window event filtering."""
@@ -285,6 +289,9 @@ class UIManager(QObject):
             # Safe defensive fallback catching AttributeError, RuntimeError, TypeError, ValueError
             logging.debug("Suppressed non-critical error", exc_info=True)
 
+        # Again: a plugin window may have stored a setting while closing
+        self.host.init_manager.save_settings()
+
         # Mark shutdown so benign teardown errors don't pop an error dialog.
         app = QApplication.instance()
         if app is not None:
@@ -405,7 +412,7 @@ class UIManager(QObject):
 
             file_lower = url.toLocalFile().lower()
             # 1. Built-in extensions
-            if file_lower.endswith((".pmeraw", ".pmeprj", ".mol", ".sdf", ".xyz")):
+            if file_lower.endswith(_DROP_EXTENSIONS):
                 self._accept_as_copy(event)
                 return
 
@@ -424,8 +431,8 @@ class UIManager(QObject):
             event.ignore()
             return
         urls = mime_data.urls()
-        file_path = next((u.toLocalFile() for u in urls if u.isLocalFile()), None)
-        if not file_path:
+        file_paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+        if not any(file_paths):
             event.ignore()
             return
         # Before anything opens: a source that can only move is refused outright.
@@ -435,13 +442,18 @@ class UIManager(QObject):
 
         # 1. Plugin Handlers
         plugin_mgr = getattr(self.host, "plugin_manager", None)
-        for handler_def in getattr(plugin_mgr, "drop_handlers", []):
-            try:
-                if handler_def["callback"](file_path):
-                    self._accept_as_copy(event)
-                    return
-            except Exception:  # plugins have full app access; catch everything to prevent app-wide crash
-                logging.warning("Error in plugin drop handler", exc_info=True)
+        # The first file that a plugin or the editor can open
+        for file_path in file_paths:
+            for handler_def in getattr(plugin_mgr, "drop_handlers", []):
+                try:
+                    if handler_def["callback"](file_path):
+                        self._accept_as_copy(event)
+                        return
+                except (Exception, SystemExit):
+                    # plugins have full app access; catch everything to prevent app-wide crash
+                    logging.warning("Error in plugin drop handler", exc_info=True)
+            if file_path.lower().endswith(_DROP_EXTENSIONS):
+                break
 
         # 2. Built-in Handlers
         file_lower = file_path.lower()

@@ -3,7 +3,7 @@
 import pytest
 from typing import Optional
 from unittest.mock import MagicMock
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QPixmap
 from PySide6.QtWidgets import QMenu
 
 from moleditpy.ui.plugin_menu_manager import PluginMenuManager
@@ -297,6 +297,26 @@ class TestAddRegisteredPluginActions:
         im.host.menuBar.return_value.addSeparator.assert_called_once()
         im.host.menuBar.return_value.addMenu.assert_called_once_with("MyPlugin")
         new_menu.addAction.assert_called_once()
+
+    def test_an_icon_file_is_shown(self, im, pmm, tmp_path):
+        """The icon of add_menu_action was stored but never set."""
+        path = tmp_path / "icon.png"
+        pixmap = QPixmap(8, 8)
+        pixmap.fill()
+        assert pixmap.save(str(path))
+        base = {"path": "MyPlugin/Action", "callback": MagicMock(), "text": None}
+        im.host.plugin_manager.menu_actions = [
+            {**base, "icon": str(path)},
+            {**base, "icon": str(tmp_path / "missing.png")},
+        ]
+        im.host.menuBar.return_value.actions.return_value = []
+        new_menu = im.host.menuBar.return_value.addMenu.return_value
+        new_menu.actions.return_value = []
+
+        pmm.add_registered_plugin_actions()
+
+        actions = [c.args[0] for c in new_menu.addAction.call_args_list]
+        assert [a.icon().isNull() for a in actions] == [False, True]
 
     def test_reuses_existing_top_level_menu(self, im, pmm):
         """add_registered_plugin_actions reuses an existing top-level menu rather than creating a new one."""
@@ -635,6 +655,66 @@ class TestIntegratePluginFileOpeners:
         self._import(im, pmm, monkeypatch, MagicMock(side_effect=ValueError("bad")))
         assert im.current_file_path == "before"
         im.host.statusBar.return_value.showMessage.assert_called_once()
+
+    @pytest.mark.parametrize("name", ["job.xyz.1", "CONTCAR"])
+    def test_a_file_of_another_type_is_reported(self, im, pmm, monkeypatch, name):
+        """A file picked with "All Files" ended in nothing, without a word."""
+        callback = MagicMock()
+        im.host.plugin_manager.file_openers = {
+            ".xyz": [{"callback": callback, "plugin": "XYZPlugin"}]
+        }
+        monkeypatch.setattr(
+            "moleditpy.ui.plugin_menu_manager.QFileDialog.getOpenFileName",
+            lambda *a, **k: (name, ""),
+        )
+        pmm.integrate_plugin_file_openers()
+        im.import_menu.addAction.call_args[0][0].trigger()
+        callback.assert_not_called()
+        message = im.host.statusBar.return_value.showMessage.call_args[0][0]
+        assert "XYZPlugin" in message and name in message and ".xyz" in message
+
+    def test_the_opener_with_the_highest_priority_is_used(self, im, pmm, monkeypatch):
+        """The registry lists the openers of an extension by priority."""
+        high, low = MagicMock(return_value=True), MagicMock()
+        im.host.plugin_manager.file_openers = {
+            ".xyz": [
+                {"callback": high, "plugin": "XYZPlugin", "priority": 10},
+                {"callback": low, "plugin": "XYZPlugin", "priority": -1},
+            ]
+        }
+        monkeypatch.setattr(
+            "moleditpy.ui.plugin_menu_manager.QFileDialog.getOpenFileName",
+            lambda *a, **k: ("job.xyz", ""),
+        )
+        pmm.integrate_plugin_file_openers()
+        im.import_menu.addAction.call_args[0][0].trigger()
+        high.assert_called_once_with("job.xyz")
+        low.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "first", [{"return_value": False}, {"side_effect": ValueError("bad")}]
+    )
+    def test_the_next_opener_of_the_plugin_gets_a_declined_file(
+        self, im, pmm, monkeypatch, first
+    ):
+        """As when the file is opened from the command line or dropped."""
+        high, low = MagicMock(**first), MagicMock(return_value=None)
+        im.host.plugin_manager.file_openers = {
+            ".xyz": [
+                {"callback": high, "plugin": "XYZPlugin", "priority": 10},
+                {"callback": low, "plugin": "XYZPlugin", "priority": -1},
+            ]
+        }
+        monkeypatch.setattr(
+            "moleditpy.ui.plugin_menu_manager.QFileDialog.getOpenFileName",
+            lambda *a, **k: ("job.xyz", ""),
+        )
+        pmm.integrate_plugin_file_openers()
+        im.import_menu.addAction.call_args[0][0].trigger()
+        high.assert_called_once_with("job.xyz")
+        low.assert_called_once_with("job.xyz")
+        assert im.current_file_path == "job.xyz"
+        im.host.statusBar.return_value.showMessage.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1255,3 +1335,9 @@ class TestCleanupDoesNotStrandObjects:
             "Folder/",
         ]
         assert counts == [2, 2, 2, 2], f"submenus stranded across reloads: {counts}"
+
+
+def test_a_callback_that_exits_is_logged(pmm, caplog):
+    """sys.exit() in a menu callback ended the program with unsaved work."""
+    pmm._make_safe_callback(MagicMock(side_effect=SystemExit(1)), "Tool")()
+    assert "Plugin callback error (Tool)" in caplog.text

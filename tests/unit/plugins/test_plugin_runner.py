@@ -382,3 +382,22 @@ def test_reverse_reaches_qt_and_opens_the_editor(monkeypatch):
     with pytest.raises(StopAtQt):
         main()
     assert seen["argv"][1:] == ["-reverse"]
+
+
+@pytest.mark.parametrize("dashes", ["-", "--"])
+@pytest.mark.parametrize("option", ["platform", "style", "qwindowtitle"])
+def test_the_value_of_a_qt_option_is_not_the_file(option, dashes):
+    from moleditpy.main import _split_qt_options
+
+    option = dashes + option
+    assert _split_qt_options([option, "x", "m.mol"]) == (["m.mol"], [option, "x"])
+    assert _split_qt_options(["m.mol", option]) == (["m.mol"], [option])
+    # One argument, or the plugin's own
+    assert _split_qt_options([f"{option}=x", "m.mol"])[0][-1] == "m.mol"
+    assert _split_qt_options(["-r", "tool", option, "x"])[1] == []
+
+
+def test_a_stray_init_file_does_not_hide_the_plugins(manager, name):
+    make_package(Path(manager.plugin_dir), name)
+    (Path(manager.plugin_dir) / "__init__.py").write_text("", encoding="utf-8")
+    assert name in [p.name for p in plugin_runner.installed_plugins(manager)]
