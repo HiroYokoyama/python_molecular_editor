@@ -439,6 +439,7 @@ class MoleculeScene(
         if event.button() == Qt.MouseButton.RightButton:
             item = self.itemAt(event.scenePos(), self.views()[0].transform())
             if not isinstance(item, (AtomItem, BondItem)):
+                self.press_pos = None
                 return  # Do nothing if something other than the target is clicked
             data_changed = False
             # If the user has a rectangular multi-selection and the clicked item
@@ -573,6 +574,10 @@ class MoleculeScene(
                     item = candidate
         else:
             item = self.itemAt(self.press_pos, self.views()[0].transform())
+            if self.mode.startswith("atom") and isinstance(item, AtomItem):
+                # Zoomed far out, the topmost atom need not be the nearest
+                snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
+                item = self.find_atom_near(self.press_pos, tol=snap_dist) or item
 
         if isinstance(item, AtomItem):
             self.start_atom = item
@@ -639,17 +644,57 @@ class MoleculeScene(
             # Even in template mode, hover events are propagated here
             super().mouseMoveEvent(event)
 
+    def _is_deleted_atom(self, atom: Optional[AtomItem]) -> bool:
+        """Whether *atom* was removed from the molecule while still referenced."""
+        return atom is not None and atom.atom_id not in self.data.atoms
+
+    def _is_click_distance(self, start: Optional[QPointF], end: QPointF) -> bool:
+        """Whether press and release are close enough on screen to be a click.
+
+        startDragDistance() is in pixels, so the zoom has to be taken out.
+        """
+        if start is None:
+            return False
+        scale = self.views()[0].transform().m11() if self.views() else 1.0
+        moved = (end - start).manhattanLength() * scale
+        return moved < QApplication.startDragDistance()
+
+    def _is_click_on_start_atom(self, end_pos: QPointF, is_click: bool) -> bool:
+        """Refine *is_click* for a press that began on an atom.
+
+        Released on the same atom it is a click however far the mouse slipped;
+        released on another atom it is a drag even where, zoomed far out, the
+        two are only a few pixels apart.
+        """
+        snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
+        end_atom = self.find_atom_near(end_pos, tol=snap_dist)
+        if end_atom is self.start_atom:
+            return True
+        if is_click and end_atom is not None and self.press_pos is not None:
+            to_atom = QLineF(end_pos, end_atom.pos()).length()
+            return to_atom >= QLineF(end_pos, self.press_pos).length()
+        return is_click
+
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # type: ignore[override]
         """Finalize atom/bond creation or selection on mouse release."""
         if not self.window.ui_manager.is_2d_editable:
             return
 
+        if (
+            self.temp_line is not None or self.chain_active
+        ) and event.button() == Qt.MouseButton.RightButton:
+            return  # The left button is still down: its drag goes on
+
+        # A right-click during the drag may have deleted the atom it began on
+        if self._is_deleted_atom(self.start_atom):
+            self.start_atom = None
+        if self._is_deleted_atom(self.chain_start_atom):
+            self.chain_active = False
+
         end_pos = event.scenePos()
-        is_click = (
-            self.press_pos is not None
-            and (end_pos - self.press_pos).manhattanLength()
-            < QApplication.startDragDistance()
-        )
+        is_click = self._is_click_distance(self.press_pos, end_pos)
+        if self.start_atom is not None and self.mode != "select":
+            is_click = self._is_click_on_start_atom(end_pos, is_click)
 
         if self.temp_line:
             if not sip_isdeleted_safe(self.temp_line):
@@ -691,6 +736,8 @@ class MoleculeScene(
                         existing_items=context.get("items", []),
                     )
                 self.data_changed_in_event = True
+                # Used up: the next mouse move plans the next placement
+                self.template_context = {}
                 # Complete event processing here to prevent selection of underlying items
                 self.start_atom = None
                 self.press_pos = None
@@ -841,7 +888,6 @@ class MoleculeScene(
         elif self.start_atom and (
             self.mode.startswith("atom") or self.mode.startswith("bond")
         ):
-            line = QLineF(self.start_atom.pos(), end_pos)
             end_item = None
             if end_pos:
                 snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
@@ -901,12 +947,11 @@ class MoleculeScene(
         elif self.start_pos and (
             self.mode.startswith("atom") or self.mode.startswith("bond")
         ):
-            line = QLineF(self.start_pos, end_pos)
             # Determine bond type to use
             order_to_use = self.bond_order if self.mode.startswith("bond") else None
             stereo_to_use = self.bond_stereo if self.mode.startswith("bond") else None
             dative_to_use = self.bond_dative and self.mode.startswith("bond")
-            if line.length() < 10:
+            if self._is_click_distance(self.start_pos, end_pos):
                 self.create_atom(self.current_atom_symbol, end_pos)
                 self.data_changed_in_event = True
             else:
@@ -997,16 +1042,29 @@ class MoleculeScene(
     def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # type: ignore[override]
         """Handle double click events."""
         item = self.itemAt(event.scenePos(), self.views()[0].transform())
+        is_draw_click = (
+            event.button() == Qt.MouseButton.LeftButton
+            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        )
 
-        if self.mode == "rs_label" and isinstance(item, AtomItem):
+        if (
+            self.mode in ["charge_plus", "charge_minus", "radical", "rs_label"]
+            and event.button() == Qt.MouseButton.RightButton
+        ):
+            # Clears the value like the first right-click did
+            self.mousePressEvent(event)
+            return
+        if self.mode == "rs_label" and is_draw_click and isinstance(item, AtomItem):
             # The second click of a double-click advances the cycle once more.
             if self.apply_rs_label(item, next_rs_label(item.rs_label)):
                 self.update_all_items()
                 self.window.edit_actions_manager.push_undo_state()
             event.accept()
             return
-        if self.mode in ["charge_plus", "charge_minus", "radical"] and isinstance(
-            item, AtomItem
+        if (
+            self.mode in ["charge_plus", "charge_minus", "radical"]
+            and is_draw_click
+            and isinstance(item, AtomItem)
         ):
             if self.mode == "radical":
                 item.prepareGeometryChange()
@@ -1116,17 +1174,15 @@ class MoleculeScene(
                 # On any unexpected error, fall back to default handling
                 logging.warning(f"Error in connected component selection: {e}")
 
-        elif (
-            self.mode.startswith("atom")
-            and event.button() == Qt.MouseButton.LeftButton
-            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        elif self.mode in ["bond_2_5"]:
+            event.accept()
+            return
+        elif is_draw_click and self.mode.startswith(
+            ("atom", "bond", "template", "chain")
         ):
             # Count the second click of a double-click as another single click;
             # right (delete) and middle/Shift (pan) double-clicks are left alone
             self.mousePressEvent(event)
-            return
-        elif self.mode in ["bond_2_5"]:
-            event.accept()
             return
 
         super().mouseDoubleClickEvent(event)

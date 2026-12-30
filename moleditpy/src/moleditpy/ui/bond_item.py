@@ -567,10 +567,8 @@ class BondItem(QGraphicsItem):
                         path = QPainterPath()
 
                         # Center text precisely
-                        fm = QFontMetricsF(font)
-                        text_rect = fm.boundingRect(text)
-                        text_rect.moveCenter(line.center())
-                        path.addText(text_rect.topLeft(), font, text)
+                        path.addText(line.center(), font, text)
+                        path.translate(line.center() - path.boundingRect().center())
 
                         # --- Draw Outline ---
                         stroker = QPainterPathStroker()

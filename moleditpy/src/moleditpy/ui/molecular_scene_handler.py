@@ -22,6 +22,7 @@ from rdkit import Chem
 
 from .atom_item import AtomItem
 from .bond_item import BondItem
+from .template_preview_item import TemplatePreviewItem
 
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
@@ -295,7 +296,12 @@ class TemplateMixin:
         for position, (i, j, order) in enumerate(bonds):
             if position in planned:
                 continue
-            while order > 1 and not (fits(i, order) and fits(j, order)):
+            # Keep a single's worth of room for the new bonds still to come
+            incoming[i] -= 1
+            incoming[j] -= 1
+            while order > 1 and not (
+                fits(i, order + incoming[i]) and fits(j, order + incoming[j])
+            ):
                 order -= 1
             loads[i] = loads.get(i, 0.0) + order
             loads[j] = loads.get(j, 0.0) + order
@@ -916,6 +922,7 @@ class KeyboardMixin:
     find_atom_near: Any
     get_setting: Any
     hovered_item: Any
+    items: Any
     key_to_bond_mode_map: Any
     key_to_symbol_map: Any
     key_to_symbol_map_shift: Any
@@ -1073,7 +1080,8 @@ class KeyboardMixin:
         # mapToScene expects viewport coordinates. Mapping to the view widget directly
         # includes the widget's frame margins, introducing a cursor offset that gets
         # magnified when zooming.
-        cursor_pos = view.mapToScene(view.viewport().mapFromGlobal(QCursor.pos()))
+        viewport_pos = view.viewport().mapFromGlobal(QCursor.pos())
+        cursor_pos = view.mapToScene(viewport_pos)
         transform = view.transform()
         key = event.key()
         modifiers = event.modifiers()
@@ -1087,6 +1095,15 @@ class KeyboardMixin:
             item_at_cursor = self.find_atom_near(cursor_pos, tol=snap_dist)
         if item_at_cursor is None:
             item_at_cursor = self.itemAt(cursor_pos, transform)
+            if isinstance(item_at_cursor, TemplatePreviewItem):
+                # The ring tool's ghost lies over the bond it is about to fuse
+                item_at_cursor = next(
+                    (it for it in self.items(cursor_pos) if isinstance(it, BondItem)),
+                    None,
+                )
+        if not view.viewport().rect().contains(viewport_pos):
+            # Over the 3D view or a toolbar: what is there in the drawing is hidden
+            item_at_cursor = None
 
         if not self.window.ui_manager.is_2d_editable:
             return
@@ -1160,7 +1177,7 @@ class KeyboardMixin:
                         else:
                             direction = QLineF(p0, cursor_pos).unitVector()
                             p1 = (
-                                p0 + direction.p2() * bond_len
+                                p0 + QPointF(direction.dx(), direction.dy()) * bond_len
                                 if direction.length() > 0
                                 else p0 + QPointF(bond_len, 0)
                             )
@@ -1620,6 +1637,8 @@ class SceneQueryMixin:
     bond_stereo: Any
     data: Any
     items: Any
+    mode: Any
+    refresh_mode_state: Any
     update_all_items: Any
     window: Any
     views: Any
@@ -1658,6 +1677,12 @@ class SceneQueryMixin:
         """
         if start_atom is None or end_atom is None:
             logging.warning("Error: Cannot create bond with None atoms")
+            return
+        if (
+            start_atom.atom_id not in self.data.atoms
+            or end_atom.atom_id not in self.data.atoms
+        ):
+            logging.warning("Error: Cannot create bond to a deleted atom")
             return
 
         try:
@@ -1833,6 +1858,9 @@ class SceneQueryMixin:
                 atom.update_style()
 
             self.update_all_items()
+            if self.mode.startswith("template"):
+                # The planned placement may hold a deleted atom
+                self.refresh_mode_state()
             return True
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:
@@ -1841,7 +1869,7 @@ class SceneQueryMixin:
             return False
 
     def find_atom_near(self, pos: Any, tol: float = 14.0) -> Any:
-        """Return the AtomItem within tolerance distance of pos, or None.
+        """Return the nearest AtomItem within tolerance distance of pos, or None.
 
         ``tol`` is in screen pixels, divided by the view scale to match shape().
         """
@@ -1856,12 +1884,14 @@ class SceneQueryMixin:
         search_rect = QRectF(pos.x() - tol, pos.y() - tol, 2 * tol, 2 * tol)
         nearby_items = self.items(search_rect)
 
+        nearest, nearest_distance = None, tol
         for it in nearby_items:
             if isinstance(it, AtomItem):
                 # Check the precise distance only for candidate items
-                if QLineF(it.pos(), pos).length() <= tol:
-                    return it
-        return None
+                distance = QLineF(it.pos(), pos).length()
+                if distance < nearest_distance or (nearest is None and distance <= tol):
+                    nearest, nearest_distance = it, distance
+        return nearest
 
     def fuse_atoms(self, first: Any, second: Any) -> bool:
         """Fuse two atoms into one and return True.

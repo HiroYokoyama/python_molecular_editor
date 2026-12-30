@@ -376,6 +376,25 @@ class TestSave2DAsTemplate:
             dm.save_2d_as_template()
         assert json.loads(f.read_text()) == {"original": True}
 
+    def test_question_names_the_template_that_would_be_replaced(self, dm, tmp_path):
+        """ "a b" and "a_b" share one file; the question must say which is there."""
+        dm.host.init_manager.settings_dir = str(tmp_path)
+        tpl_dir = tmp_path / "user-templates"
+        tpl_dir.mkdir()
+        (tpl_dir / "a_b.pmetmplt").write_text('{"name": "a b"}')
+        with (
+            patch(
+                "moleditpy.ui.dialog_logic.QInputDialog.getText",
+                return_value=("a_b", True),
+            ),
+            patch(
+                "moleditpy.ui.dialog_logic.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.No,
+            ) as question,
+        ):
+            dm.save_2d_as_template()
+        assert "'a b'" in question.call_args.args[2]
+
     def test_unsafe_name_stays_inside_templates_folder(self, dm, tmp_path):
         """'Ring/../Chain' is saved as one file inside user-templates.
 

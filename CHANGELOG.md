@@ -65,6 +65,16 @@ All notable changes to this project are recorded here. The format follows
 - After the plugin of the default optimization method was removed, conversions named that method although MMFF94s had run. The default falls back to MMFF94s until the plugin is back.
 - A plugin optimizer that failed left its changed coordinates in the molecule.
 - Smaller ones: the formula of an invalid drawing now reads "Invalid structure" instead of keeping the old formula; Cut with only a bond selected no longer deletes it; Undo leaves a hidden 2D panel hidden; atoms drawn into a project saved without a 2D drawing no longer take the ids of its 3D atoms.
+- **2D clicks**: a click that slips a few pixels no longer adds an extra, often invisible atom. Click and drag are told apart in screen pixels at every zoom, and a release on the starting atom is always a click.
+- **Ring tools**: deleting the atom under the cursor and clicking without moving no longer creates bonds to the deleted atom, which made the saved project impossible to open; the same holds for a right-click on the starting atom during a drag.
+- **Shortcut keys**: with the cursor over the 3D view or a toolbar, keys no longer change or delete atoms that are scrolled out of sight. Zoomed far out, hover, clicks and keys take the nearest atom. With a ring tool active, `Delete`, `1`–`3`, `W` and `D` work on the bond under the cursor. Key `4` points the new ring at the cursor.
+- **Charges and radical dots** are drawn in the color of the atom symbol, so they are visible on a dark 2D background and in exported pictures. Three and four unpaired electrons are shown.
+- **E/Z letter**: it is drawn on the bond instead of above it, so a click on the letter works.
+- **Benzene template**: placed on an atom that already has two bonds, it no longer gives a five-valent carbon where a valid ring is possible.
+- **Mouse buttons**: a right-click with a ring or user template no longer draws it; two quick right-clicks leave a charge, radical or R/S label cleared; a double-click with a bond, ring or chain tool counts as two clicks instead of selecting or moving atoms.
+- **User templates**: a second click at the same place no longer puts an exact copy on top of the first; a deleted or overwritten template can no longer be placed in its old form; saving a template updates the open window; closing the window keeps a tool chosen in the meantime; the overwrite question names the template that would be replaced; one damaged template file no longer disables the USER button.
+- **Ctrl + sideways scrolling** no longer zooms out the 2D view.
+- **Manual**: multiple selection is Ctrl + click, not Shift + click.
 
 ### Documentation
 
