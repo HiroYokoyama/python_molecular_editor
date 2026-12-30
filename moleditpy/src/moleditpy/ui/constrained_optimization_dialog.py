@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from rdkit import Chem
 from rdkit.Chem import rdForceFieldHelpers, rdMolTransforms
 
-from .calculation_worker import hold_unsupported_geometry, minimize_force_field
+from .calculation_worker import fix_unsupported_atoms, minimize_force_field
 from .dialog_3d_picking_mixin import Dialog3DPickingMixin
 from .number_field import NumberField
 from ..utils.finite_float import finite_float
@@ -637,15 +637,13 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                 add_dist_constraint = ff.UFFAddDistanceConstraint
                 add_angle_constraint = ff.UFFAddAngleConstraint
                 add_torsion_constraint = ff.UFFAddTorsionConstraint
-                self._untyped_note = hold_unsupported_geometry(
+                self._untyped_note = fix_unsupported_atoms(
                     ff,
                     optimization_mol,
-                    {
-                        frozenset((atoms[0], atoms[-1])): (
-                            float(value) if const_type == "Distance" else None
-                        )
-                        for const_type, atoms, value, *_force in self.constraints
-                    },
+                    [
+                        (atoms[0], atoms[-1])
+                        for _type, atoms, *_rest in self.constraints
+                    ],
                 )
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:

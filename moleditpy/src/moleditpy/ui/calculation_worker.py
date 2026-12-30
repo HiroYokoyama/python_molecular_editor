@@ -10,7 +10,6 @@ Repo: https://github.com/HiroYokoyama/python_molecular_editor
 DOI: 10.5281/zenodo.17268532
 """
 
-import itertools
 import logging
 from ..utils.suppress_log import suppress_log
 import math
@@ -21,9 +20,8 @@ from typing import (
     Any,
     Callable,
     Dict,
-    FrozenSet,
+    Iterable,
     List,
-    Mapping,
     Optional,
     Set,
     Tuple,
@@ -42,7 +40,6 @@ from ..core.metal_arrangement import (
     clear_square_planar_tags,
     has_planar_chelate,
     is_square_planar,
-    opposite_ligands,
     read_arrangements,
     tag_arrangements,
 )
@@ -52,21 +49,10 @@ from ..core.molecular_data import align_ez_to_cip
 # Steps of one minimizer run. A stiff constraint can stall a run for good, and
 # only then a restart helps.
 _RUN_ITERS = 4000
-# Restraints on the ligands of metal atoms that UFF cannot handle.
+# Keeps the bond length of a ligand that moves for a constraint.
 _HOLD_FORCE = 1.0e5
-# The same for the angles of a square-planar metal, which start farther off.
-_SHAPE_FORCE = 1.0e4
-_UNLIMITED = 1000.0
-# Ligands keep their distance from one the user turns around the metal with
-# this force: they give way to the constraint, but cannot collide with it.
-_YIELDING_FORCE = 1.0e3
-# Enough to keep the angles while metal bonds get longer, too little to strain a
-# chelate ring.
-_GUIDING_FORCE = 20.0
 # How often to embed a metal complex from random coordinates.
 _RANDOM_COORD_TRIES = 10
-# How close, in degrees, neighboring ligands of a square-planar metal may come.
-_PLANAR_ANGLE_MIN = 88.0
 
 
 class WorkerHaltError(Exception):
@@ -170,28 +156,23 @@ def minimize_force_field(
     return False
 
 
-def hold_unsupported_geometry(
-    ff: Any,
-    mol: Chem.Mol,
-    constrained: Optional[Mapping[FrozenSet[int], Optional[float]]] = None,
+def fix_unsupported_atoms(
+    ff: Any, mol: Chem.Mol, constrained: Iterable[Tuple[int, int]] = ()
 ) -> str:
-    """Keep what UFF would destroy around metal atoms; return a status note.
+    """Fix the metal atoms that UFF cannot handle; return a status note.
 
     UFF leaves out every term of an atom it has no parameters for (most drawn
-    metals), so nothing would hold its ligands or keep them apart. RDKit's UFF
-    also bends square-planar atoms to angles of 71 and 109 degrees. The
-    distances of the ligands to such an atom stay as they are, and the ligands
-    cannot come closer to each other. A metal with a square-planar tag gets its two
-    pairs of opposite ligands on straight lines instead.
+    metals), so nothing would hold its ligands or keep them apart, and RDKit's
+    UFF bends square-planar atoms out of shape. They and the atoms bonded to
+    them stay where they are.
 
-    *constrained* are the atom pairs the caller restrains itself, each with the
-    distance it asks for, or None when it asks for an angle or a dihedral. All
-    the rest makes room for them.
+    *constrained* are the two outer atoms of every distance, angle or dihedral
+    the caller asks for. Ligands that have to move for it only keep their bond
+    length.
     """
-    constrained = constrained or {}
-    conf = mol.GetConformer()
-    points = conf.GetPositions()
-    untyped, square_planar, held = set(), set(), False
+    untyped, square_planar = set(), set()
+    metals: Set[int] = set()
+    ligands: Set[int] = set()
     for atom in mol.GetAtoms():
         idx = atom.GetIdx()
         if rdForceFieldHelpers.GetUFFVdWParams(mol, idx, idx) is None:
@@ -200,48 +181,21 @@ def hold_unsupported_geometry(
             square_planar.add(atom.GetSymbol())
         else:
             continue
-        neighbors = [n.GetIdx() for n in atom.GetNeighbors()]
-        held = held or bool(neighbors)
-        opposite = {frozenset(pair) for pair in opposite_ligands(atom)}
-        lengths, turned = {}, set()
-        for n in neighbors:
-            length = constrained.get(frozenset((idx, n)))
-            if length is None:
-                length = float(np.linalg.norm(points[n] - points[idx]))
-            lengths[n] = length
-            if any(frozenset((n, other)) in constrained for other in neighbors):
-                turned.add(n)
-        for n in neighbors:
-            if frozenset((idx, n)) not in constrained:
-                ff.UFFAddDistanceConstraint(idx, n, True, 0.0, 0.0, _HOLD_FORCE)
-        for i, j in itertools.combinations(neighbors, 2):
-            pair = frozenset((i, j))
-            if pair in constrained:
-                continue
-            a, b = lengths[i], lengths[j]
-            shortest = conf.GetAtomPosition(i).Distance(conf.GetAtomPosition(j))
-            force = _YIELDING_FORCE if pair & turned else _HOLD_FORCE
-            if pair in opposite:
-                shortest, force = 0.9998 * (a + b), _SHAPE_FORCE
-            elif opposite:
-                cos = math.cos(math.radians(_PLANAR_ANGLE_MIN))
-                shortest = min(shortest, math.sqrt(a * a + b * b - 2 * a * b * cos))
-                force = min(force, _SHAPE_FORCE)
-            elif mol.GetBondBetweenAtoms(i, j) is not None:
-                continue
-            elif constrained:
-                # The distance at the same angle with the new bond lengths.
-                arm_i, arm_j = points[i] - points[idx], points[j] - points[idx]
-                cos = np.dot(arm_i, arm_j) / np.linalg.norm(arm_i)
-                cos /= np.linalg.norm(arm_j)
-                squared = a * a + b * b - 2 * a * b * float(cos)
-                same_angle = math.sqrt(max(squared, 0.0))
-                if same_angle > shortest and not pair & turned:
-                    ff.UFFAddDistanceConstraint(
-                        i, j, False, same_angle, _UNLIMITED, _GUIDING_FORCE
-                    )
-                shortest = min(shortest, same_angle)
-            ff.UFFAddDistanceConstraint(i, j, False, shortest, _UNLIMITED, force)
+        metals.add(idx)
+        ligands.update(n.GetIdx() for n in atom.GetNeighbors())
+    ligands -= metals
+    pairs = {frozenset(pair) for pair in constrained}
+    moving = {
+        idx for pair in pairs if pair <= metals | ligands for idx in pair & ligands
+    }
+    for idx in metals | (ligands - moving):
+        ff.AddFixedPoint(idx)
+    for idx in moving:
+        for metal in metals & {
+            n.GetIdx() for n in mol.GetAtomWithIdx(idx).GetNeighbors()
+        }:
+            if frozenset((idx, metal)) not in pairs:
+                ff.UFFAddDistanceConstraint(metal, idx, True, 0.0, 0.0, _HOLD_FORCE)
     notes = []
     if untyped:
         notes.append(f"no UFF parameters for {', '.join(sorted(untyped))}")
@@ -249,7 +203,9 @@ def hold_unsupported_geometry(
         notes.append(
             f"UFF cannot treat square-planar {', '.join(sorted(square_planar))}"
         )
-    return "; ".join(notes) + (": bond lengths kept" if held else "")
+    return "; ".join(notes) + (
+        ": metal and bonded atoms kept in place" if ligands else ""
+    )
 
 
 def _adjust_collision_avoidance(
@@ -411,7 +367,7 @@ def _iterative_optimize(
             safe_status_cb(f"Failed to setup {method} Force Field.")
             return False
 
-        untyped_note = hold_unsupported_geometry(ff, mol) if method == "UFF" else ""
+        untyped_note = fix_unsupported_atoms(ff, mol) if method == "UFF" else ""
         converged = minimize_force_field(
             ff, mol, max_iters, check_halted_cb, chunk_size
         )

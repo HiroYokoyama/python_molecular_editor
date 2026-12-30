@@ -761,22 +761,18 @@ def _distances(mol):
 def test_uff_keeps_the_ligands_of_untyped_metals(app, metal, smiles):
     """UFF has no terms for them, so their ligands collapsed or flew off."""
     mol = _embedded(smiles)
-    before = _distances(mol)
+    centre = next(a for a in mol.GetAtoms() if a.GetSymbol() == metal)
+    fixed = [centre.GetIdx(), *(n.GetIdx() for n in centre.GetNeighbors())]
+    before = mol.GetConformer().GetPositions()[fixed]
     notes = []
     assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
+    np.testing.assert_allclose(mol.GetConformer().GetPositions()[fixed], before)
     after = _distances(mol)
-    centre = next(a for a in mol.GetAtoms() if a.GetSymbol() == metal)
-    ligands = [n.GetIdx() for n in centre.GetNeighbors()]
-    for ligand in ligands:
-        assert after[centre.GetIdx(), ligand] == pytest.approx(
-            before[centre.GetIdx(), ligand], abs=0.02
-        )
-    for i in ligands:
-        for j in ligands:
-            assert after[i, j] >= before[i, j] - 0.02
     np.fill_diagonal(after, 9.0)
     assert after.min() > 0.9
-    assert notes == [f"no UFF parameters for {metal}: bond lengths kept"]
+    assert notes == [
+        f"no UFF parameters for {metal}: metal and bonded atoms kept in place"
+    ]
 
 
 def test_uff_keeps_a_square_planar_metal(app):
@@ -792,7 +788,9 @@ def test_uff_keeps_a_square_planar_metal(app):
     notes = []
     assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
     np.testing.assert_allclose(_distances(mol), before, atol=0.02)
-    assert notes == ["UFF cannot treat square-planar Pt: bond lengths kept"]
+    assert notes == [
+        "UFF cannot treat square-planar Pt: metal and bonded atoms kept in place"
+    ]
 
 
 def test_uff_moves_typed_metals_freely(app):
