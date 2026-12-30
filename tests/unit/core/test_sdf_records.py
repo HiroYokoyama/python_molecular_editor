@@ -302,6 +302,19 @@ def test_record_that_raises_is_kept_as_unreadable():
     assert records[1].name == "Two"
 
 
+@pytest.mark.parametrize("separator", ["$$$$ end of One", "$$$$$", "$$$$;", "$$$$ \t"])
+@pytest.mark.parametrize("tag", [None, "a", "$$$$1\n$$$$2"])
+def test_separator_with_more_on_the_line_ends_the_record(separator, tag):
+    """RDKit takes it for one; every later molecule was lost."""
+    first = _record("CCO", "One", tag=tag).replace("$$$$\n", separator + "\n")
+    cut_off = f"broken\n{separator}\n"
+    records = read_sdf_records(first + cut_off + _record("C", "$$$$ Three"))
+    assert [r.formula for r in records] == ["C2H6O", "", "CH4"]
+    assert records[2].name == "$$$$ Three"
+    if tag:
+        assert records[0].mol.GetProp("SOURCE") == tag
+
+
 def test_data_that_begins_with_dollar_signs_does_not_end_the_record():
     """Only a line that is "$$$$" alone does."""
     first = _record("CCO", "One", tag="$$$$1")
