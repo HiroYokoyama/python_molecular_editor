@@ -1301,6 +1301,14 @@ def test_toggle_intermolecular_interaction_rdkit(mock_parser_host):
     assert any("Enabled" in m for m in compute.get_status_messages())
 
 
+@pytest.mark.parametrize("checked", [True, False])
+def test_toggle_freeze_metals_uff(mock_parser_host, checked):
+    compute = DummyCompute(mock_parser_host)
+    compute.toggle_freeze_metals_uff(checked)
+    assert compute.host.get_settings()["freeze_metals_uff"] is checked
+    compute.host.set_settings_dirty.assert_called_with(True)
+
+
 def test_show_convert_menu_disabled_button_returns(mock_parser_host):
     """show_convert_menu bails out when the convert button is disabled."""
     compute = DummyCompute(mock_parser_host)

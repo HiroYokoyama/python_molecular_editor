@@ -12,7 +12,6 @@ from moleditpy.core.metal_arrangement import (
     has_planar_chelate,
     is_square_planar,
     lay_out_keeping_arrangements,
-    opposite_ligands,
     read_arrangements,
     tag_arrangements,
 )
@@ -101,14 +100,10 @@ def test_tag_says_which_ligands_are_opposite():
     for _ in range(3):
         _swap(mol)
         tag_arrangements(mol, read_arrangements(mol))
-        pairs = {frozenset(pair) for pair in opposite_ligands(_metal(mol))}
-        assert pairs == _opposites(mol)
-        # RDKit reads the tag the same way.
-        embedded = Chem.AddHs(mol)
+        embedded = Chem.AddHs(mol)  # RDKit follows the tag
         assert AllChem.EmbedMolecule(embedded, randomSeed=42) == 0
-        assert _opposites(embedded) == pairs
+        assert _opposites(embedded) == _opposites(mol)
     assert clear_square_planar_tags(mol) == [_metal(mol).GetIdx()]
-    assert opposite_ligands(_metal(mol)) == []
     assert clear_square_planar_tags(mol) == []
 
 

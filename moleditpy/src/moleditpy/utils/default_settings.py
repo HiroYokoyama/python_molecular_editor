@@ -68,6 +68,7 @@ DEFAULT_SETTINGS = {
     "3d_conversion_mode": "fallback",
     "optimization_method": "MMFF_RDKIT",
     "optimize_intermolecular_interaction_rdkit": True,
+    "freeze_metals_uff": True,
     "skip_chemistry_checks": False,
     "always_ask_charge": False,
     "log_to_file": False,

@@ -16,6 +16,8 @@ import os
 import sys
 
 import pytest
+
+from moleditpy.core.metal_arrangement import read_arrangements, tag_arrangements
 from unittest.mock import MagicMock, patch
 
 from PySide6.QtCore import QEvent, Qt
@@ -1359,7 +1361,8 @@ def test_constraint_on_an_untyped_metal_bond_wins_over_its_hold(make_dialog):
     assert ((after[1] - after[2]) ** 2).sum() ** 0.5 == pytest.approx(other, abs=0.02)
     assert message == (
         "Constrained optimization finished "
-        "(no UFF parameters for Zn: bond lengths kept)."
+        "(no UFF parameters for Zn: metal and bonded atoms "
+        "moved only for the constraints)."
     )
 
 
@@ -1495,3 +1498,66 @@ def test_square_planar_tag_does_not_hold_a_constrained_length(make_dialog):
     lengths, angles = _shape_around_metal(mol)
     assert lengths == pytest.approx([1.9, 2.4, 2.4, 2.4], abs=0.02)
     assert angles[(1, 3)] > 170 and angles[(2, 4)] > 170
+
+
+def _chelate():
+    """PtCl2(en), square planar: Cl 0 opposite N 3, Cl 2 opposite N 6."""
+    from rdkit import Chem
+    from rdkit.Chem import AllChem, rdDepictor
+
+    mol = Chem.MolFromSmiles("Cl[Pt]1(Cl)<-NCCN->1")
+    rdDepictor.Compute2DCoords(mol)
+    tag_arrangements(mol, read_arrangements(mol))
+    mol = Chem.AddHs(mol)
+    assert AllChem.EmbedMolecule(mol, randomSeed=42) == 0
+    return mol
+
+
+def _platinum_angles(mol):
+    from itertools import combinations
+    from rdkit.Chem import rdMolTransforms
+
+    conf = mol.GetConformer()
+    return {
+        pair: rdMolTransforms.GetAngleDeg(conf, pair[0], 1, pair[1])
+        for pair in combinations((0, 2, 3, 6), 2)
+    }
+
+
+@pytest.mark.parametrize(
+    "constraints",
+    [
+        [["Distance", [1, i], 2.2, 1.0e5] for i in (0, 2, 3, 6)],
+        [["Distance", [0, 1], 2.6, 1.0e5]],
+        [["Angle", [0, 1, 2], 100.0, 1.0e5]],
+        [["Angle", [0, 1, 2], 90.0, 1.0e5], ["Angle", [3, 1, 6], 80.0, 1.0e5]],
+        [["Distance", [0, 2], 3.5, 1.0e5], ["Distance", [1, 0], 2.4, 1.0e5]],
+    ],
+)
+def test_opposite_ligands_stay_opposite_under_constraints(make_dialog, constraints):
+    """Both Cl ended on one point, and the status bar reported success."""
+    mol = _chelate()
+    before = {pair for pair, angle in _platinum_angles(mol).items() if angle > 140}
+    assert len(before) == 2
+    dlg = make_dialog(mol=mol, opt_method="UFF_RDKIT", constraints=constraints)
+    assert "not reached" not in _run(dlg)
+    angles = _platinum_angles(mol)
+    assert {pair for pair, angle in angles.items() if angle > 140} == before
+    assert min(angles.values()) > 65
+
+
+@pytest.mark.parametrize("freeze", [True, False])
+def test_metals_are_only_frozen_if_the_menu_says_so(make_dialog, freeze):
+    mol = _chelate()
+    before = mol.GetConformer().GetPositions()
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Distance", [4, 5], 1.6, 1.0e5]],
+    )
+    dlg.main_window.init_manager.settings = {"freeze_metals_uff": freeze}
+    message = _run(dlg)
+    moved = abs(mol.GetConformer().GetPositions() - before)[[0, 1, 2, 3, 6]].max()
+    assert bool(moved < 1e-6) is freeze
+    assert "no UFF parameters for Pt" in message
+    assert ("kept in place" in message) is freeze

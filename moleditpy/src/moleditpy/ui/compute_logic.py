@@ -253,6 +253,13 @@ class ComputeManager:
             f"Intermolecular interaction for RDKit: {state_str}"
         )
 
+    def toggle_freeze_metals_uff(self, checked: bool) -> None:
+        """Toggle whether UFF keeps metals it has no parameters for in place."""
+        self.host.get_settings()["freeze_metals_uff"] = checked
+        self.host.set_settings_dirty(True)
+        state_str = "Enabled" if checked else "Disabled"
+        self.host.update_status_message(f"Freeze metals in UFF: {state_str}")
+
     def show_convert_menu(self, pos: QPoint) -> None:
         """Temporary 3D conversion menu (right-click)."""
         if not self.host.init_manager.convert_button.isEnabled():  # type: ignore[union-attr]
@@ -424,6 +431,9 @@ class ComputeManager:
             "optimize_intermolecular_interaction_rdkit": self.host.init_manager.settings.get(
                 "optimize_intermolecular_interaction_rdkit", True
             ),
+            "freeze_metals_uff": self.host.init_manager.settings.get(
+                "freeze_metals_uff", True
+            ),
             "worker_id": run_id,
         }
 
@@ -573,6 +583,9 @@ class ComputeManager:
             "optimization_method": method,
             "optimize_intermolecular_interaction_rdkit": self.host.init_manager.settings.get(
                 "optimize_intermolecular_interaction_rdkit", True
+            ),
+            "freeze_metals_uff": self.host.init_manager.settings.get(
+                "freeze_metals_uff", True
             ),
         }
 

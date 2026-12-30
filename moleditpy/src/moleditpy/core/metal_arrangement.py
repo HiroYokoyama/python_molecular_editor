@@ -171,6 +171,23 @@ def opposite_ligands(atom: Chem.Atom) -> List[Tuple[int, int]]:
     return [(ligands[0], ligands[k]), (rest[0], rest[1])]
 
 
+def tagged_arrangement_margin(mol: Chem.Mol) -> float:
+    """How well the 3D structure has the ligands opposite that the tags name.
+
+    Above zero, those stand farther apart than any two neighbors, at each metal.
+    """
+    points = mol.GetConformer().GetPositions()
+    margin = 2.0
+    for atom in mol.GetAtoms():
+        pairs = opposite_ligands(atom)
+        if pairs:
+            arms = points[np.array(pairs).ravel()] - points[atom.GetIdx()]
+            a, b, c, d = arms / np.linalg.norm(arms, axis=1)[:, None]
+            neighbors = min(a @ c, a @ d, b @ c, b @ d)
+            margin = min(margin, float(neighbors - max(a @ b, c @ d)))
+    return margin
+
+
 def has_planar_chelate(mol: Chem.Mol) -> bool:
     """Whether a chelate ring closes at a metal with a square-planar tag."""
     rings = Chem.GetSymmSSSR(Chem.Mol(mol), includeDativeBonds=True)

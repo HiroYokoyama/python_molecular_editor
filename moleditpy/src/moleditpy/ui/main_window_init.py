@@ -523,6 +523,9 @@ class MainInitManager:
             self.host.intermolecular_rdkit_action.setChecked(
                 self.settings.get("optimize_intermolecular_interaction_rdkit", True)
             )
+            self.host.freeze_metals_uff_action.setChecked(
+                self.settings.get("freeze_metals_uff", True)
+            )
 
     def _refresh_views_after_reset(self) -> None:
         """Refresh 2D and 3D views after settings reset."""
@@ -1873,6 +1876,20 @@ class MainInitManager:
             self.host.compute_manager.toggle_intermolecular_interaction_rdkit
         )
         self.optimization_menu.addAction(self.host.intermolecular_rdkit_action)
+        self.host.freeze_metals_uff_action = QAction("Freeze Metals (UFF)", self.host)
+        self.host.freeze_metals_uff_action.setCheckable(True)
+        self.host.freeze_metals_uff_action.setChecked(
+            self.settings.get("freeze_metals_uff", True)
+        )
+        self.host.freeze_metals_uff_action.setToolTip(
+            "Keeps metals that UFF has no parameters for, and the atoms bonded to "
+            "them, in place.\nOff: plain RDKit UFF; ligands may collapse."
+        )
+        self.host.freeze_metals_uff_action.triggered.connect(
+            self.host.compute_manager.toggle_freeze_metals_uff
+        )
+        self.optimization_menu.addAction(self.host.freeze_metals_uff_action)
+        self.optimization_menu.setToolTipsVisible(True)
 
         saved_opt = (self.settings.get("optimization_method") or "MMFF_RDKIT").upper()
         if (
