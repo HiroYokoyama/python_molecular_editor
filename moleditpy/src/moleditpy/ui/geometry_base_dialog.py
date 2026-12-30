@@ -24,6 +24,14 @@ if TYPE_CHECKING:
     from .main_window import MainWindow
 
 
+def wrap_angle(degrees: float) -> float:
+    """Bring *degrees* into -180..180, leaving both ends as they are.
+
+    180 and -180 are the same angle, but reached by opposite turns.
+    """
+    return degrees if abs(degrees) <= 180 else (degrees + 180) % 360 - 180
+
+
 class GeometryBaseDialog(BasePickingDialog):
     """
     Base class for dialogs that adjust a single numerical value (Length, Angle, Dihedral).
@@ -109,7 +117,7 @@ class GeometryBaseDialog(BasePickingDialog):
             # finite_float: "inf" typed live would overflow int(round(...)).
             f_val = finite_float(str(val))
             if wrap:
-                f_val = (f_val + 180) % 360 - 180
+                f_val = wrap_angle(f_val)
 
             scaled = max(slider.minimum(), min(slider.maximum(), f_val * scale))
             was_blocked = slider.blockSignals(True)

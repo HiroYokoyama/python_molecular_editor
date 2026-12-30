@@ -10,6 +10,7 @@ from moleditpy.plugins.plugin_interface import PluginContext
 
 from moleditpy.ui.bond_length_dialog import BondLengthDialog
 from moleditpy.ui.alignment_dialog import AlignmentDialog
+from moleditpy.ui.dialog_3d_picking_mixin import newest_picking_dialog
 from moleditpy.ui.constrained_optimization_dialog import (
     ConstrainedOptimizationDialog,
     ConstrainedOptimizationThread,
@@ -461,6 +462,39 @@ def test_angle_dialog_both_arms_turn_steadily_through_all_angles(window, monkeyp
         previous = now
 
 
+@pytest.mark.parametrize("tool, count", [("angle", 3), ("dihedral", 4)])
+@pytest.mark.parametrize("end", [180, -180])
+def test_apply_after_a_slider_end_turns_nothing(window, monkeypatch, tool, count, end):
+    """The box shows the sign of the slider end, and Apply must keep it."""
+    mol = install_molecule(window, monkeypatch)
+    # Flat and exactly cis, so that both ways round to 180 are equally long.
+    for idx, pos in enumerate([(-1, 1, 0), (0, 0, 0), (1.5, 0, 0), (2.5, 1, 0)]):
+        mol.GetConformer().SetAtomPosition(idx, tuple(map(float, pos)))
+    dialog = open_tool(window, tool, range(count))
+    dialog.both_groups_radio.setChecked(True)
+    drag_slider(getattr(dialog, f"{tool}_slider"), 90 if end > 0 else -90, end)
+    dialog._refresh_geometry_display()
+    before = positions_of(window)
+    dialog.apply_button.click()
+    np.testing.assert_allclose(positions_of(window), before, atol=1e-3)
+    # The same from a new baseline.
+    dialog.rotate_atom_radio.setChecked(True)
+    dialog.both_groups_radio.setChecked(True)
+    dialog.apply_button.click()
+    np.testing.assert_allclose(positions_of(window), before, atol=1e-3)
+
+
+@pytest.mark.parametrize("tool, count", [("angle", 3), ("dihedral", 4)])
+def test_typed_180_stays_180(window, monkeypatch, tool, count):
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, tool, range(count))
+    box = getattr(dialog, f"{tool}_input")
+    box.setText("180")
+    assert getattr(dialog, f"{tool}_slider").value() == 180
+    dialog.apply_button.click()
+    assert box.text() == "180.00"
+
+
 @pytest.mark.parametrize(
     "tool, atoms, box, first, second",
     [
@@ -562,6 +596,20 @@ def test_constraint_list_is_written_to_the_document_at_each_change(window, monke
 
     window.edit_actions_manager.undo()
     assert [c[0] for c in manager.constraints_3d] == ["Angle"]
+
+
+def test_constrained_optimization_opens_only_once(window, monkeypatch):
+    """A second dialog would write its older copy of the constraints back."""
+    install_molecule(window, monkeypatch)
+    first = open_tool(window, "constrained_optimization", (0, 1))
+    first.add_constraint()
+    angle = open_tool(window, "angle")
+    again = open_tool(window, "constrained_optimization")
+    assert again is first
+    assert window.edit_3d_manager.active_3d_dialogs == [angle, first]
+    assert newest_picking_dialog(window) is first
+    first.close()
+    assert open_tool(window, "constrained_optimization") is not first
 
 
 def test_only_the_newest_edit_dialog_takes_picks_and_drags(window, monkeypatch):

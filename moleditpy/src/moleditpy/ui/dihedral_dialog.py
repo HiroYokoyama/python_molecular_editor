@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 from rdkit import Chem
 
-from .geometry_base_dialog import GeometryBaseDialog
+from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
 from ..core.mol_geometry import (
     adjust_dihedral,
     calculate_dihedral,
@@ -389,7 +389,7 @@ class DihedralDialog(GeometryBaseDialog):
         try:
             raw_dihedral = finite_float(self.dihedral_input.text())
             # Automatic Range Wrapping
-            new_dihedral = (raw_dihedral + 180) % 360 - 180
+            new_dihedral = wrap_angle(raw_dihedral)
 
             # Formally update the input to reflect wrapping
             self.dihedral_input.blockSignals(True)

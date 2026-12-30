@@ -39,7 +39,7 @@ All notable changes to this project are recorded here. The format follows
 - Plugins are loaded in the order of their names on every system.
 - The `icon` of `context.add_menu_action()` is shown, and `context.get_window()` no longer returns a closed window of the version before a plugin update.
 - **Slider edits are known to Undo and to the "unsaved changes" question at once.** With Adjust Bond Length, Angle or Dihedral open, `New` or closing the window dropped a slider edit without asking, and Undo also removed the step before it. Each slider gesture is now one undo step. The same holds for `Align to` > `Plane` and for each change to the constraint list of Constrained Optimization, which is now also saved while the dialog is open.
-- **Adjust Angle:** pressing `Apply` after a negative slider value no longer moves the arm to the mirror position; "Both arms rotate equally" no longer jumps at large negative angles; angles of 180°, below 0° or above 180° that were applied are no longer reported as "unchanged".
+- **Adjust Angle:** pressing `Apply` after a negative slider value no longer moves the arm to the mirror position; "Both arms rotate equally" no longer jumps at large negative angles; angles of 180°, below 0° or above 180° that were applied are no longer reported as "unchanged". A value of 180° stays 180° on `Apply`, here and in Adjust Dihedral; it became -180°, which could turn both ends by half a turn.
 - Changing the movement option in Adjust Angle or Adjust Dihedral no longer takes back part of the last edit.
 - `Align to` > `Axis` turns the molecule when the two atoms point exactly the wrong way, instead of only reporting success.
 - **SMILES in Molecule Analysis and in the project file follow the 3D structure.** After a stereocenter or double bond was changed in 3D, or came out inverted from a Direct conversion, they still named the other isomer, unlike the InChI beside them. A stereocenter drawn without a wedge now also has its 3D configuration in the SMILES, as it already had in the InChI.
@@ -47,6 +47,7 @@ All notable changes to this project are recorded here. The format follows
 - **Stereochemistry Check:** the red labels in the 3D view show the current configuration and return to the usual color once it matches the drawing. The window closes when the molecule is replaced; before, its red marks passed on to the same atom numbers of the next molecule.
 - **Clicks in the 3D view take the atom drawn under the cursor.** Depth was ignored, so in CPK style clicks in the middle of a visible atom often took a hidden neighbor for measurements, edit dialogs and 3D Drag.
 - With several 3D edit dialogs open, only the one opened last takes clicks and drags. Before, a drag could do nothing or move the atoms of the other dialog.
+- `Constrained Optimization` opens only once. A second window wrote its older copy of the constraint list over the changes of the first.
 - Clicking the other mouse button while a group is dragged or rotated no longer leaves the group moved without an undo step; a rotation released where it started is taken back completely.
 - STL, color STL and OBJ export no longer contain the yellow selection spheres of an open move dialog, nor hidden objects.
 - The yellow selection is visible in CPK style and with a larger ball-and-stick atom size.
