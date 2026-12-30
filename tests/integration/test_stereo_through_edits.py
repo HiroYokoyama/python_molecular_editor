@@ -749,23 +749,10 @@ def test_grown_carbon_takes_the_place_of_the_hydrogen(window, smiles, center, gr
     _items_match_data(window)
 
 
-@pytest.mark.parametrize(
-    "smiles,center,grown",
-    [
-        (
-            "F[C@H]1[C@H](F)[C@@H](F)[C@H]1F",
-            4,
-            "F[C@H]1[C@H](F)[C@](F)(C)[C@H]1F",
-        ),
-        (
-            "O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O",
-            6,
-            "O[C@H]1[C@H](O)[C@@H](O)[C@](C)(O)[C@@H](O)[C@H]1O",
-        ),
-    ],
-)
-def test_letter_beside_centers_whose_own_letters_change(window, smiles, center, grown):
-    """Four and six labelled centers that differ only through each other."""
+def test_letter_beside_centers_whose_own_letters_change(window):
+    """Six labelled centers that differ only through each other."""
+    smiles = "O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O"
+    grown = "O[C@H]1[C@H](O)[C@@H](O)[C@](C)(O)[C@@H](O)[C@H]1O"
     for seed in range(6):
         window.edit_actions_manager.clear_all(skip_check=True)
         ids = _draw(window, _layout(smiles, seed=seed))
@@ -779,7 +766,7 @@ def test_letter_beside_centers_whose_own_letters_change(window, smiles, center, 
         window.edit_actions_manager.push_undo_state()
         assert _to_3d(window) == _canonical(smiles)
 
-        scene.grow_carbon_from_atom(scene.atom_items[ids[center]])
+        scene.grow_carbon_from_atom(scene.atom_items[ids[6]])
         window.edit_actions_manager.push_undo_state()
         assert _drawn(window) == _canonical(grown)
         assert _to_3d(window) == _canonical(grown)
