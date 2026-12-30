@@ -421,6 +421,11 @@ class StateManager:
 
     def create_json_data(self) -> Dict[str, Any]:
         """Convert current state to PMEJSON."""
+        with self.host.compute_manager.structure_before_conversion():
+            return self._create_json_data()
+
+    def _create_json_data(self) -> Dict[str, Any]:
+        """Convert what the managers hold now to PMEJSON."""
         # Metadata
         json_data: Dict[str, Any] = {
             "format": "PME Project",

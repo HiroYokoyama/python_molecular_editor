@@ -623,3 +623,54 @@ def test_undoing_the_conversion_repaints_the_empty_3d_view(window, jobs, monkeyp
     assert window.current_mol is None
     names = [call[0] for call in calls.mock_calls]
     assert "clear" in names and names[-1] == "render"
+
+
+@pytest.mark.parametrize("end", ["halt", "finish"])
+@pytest.mark.parametrize("action", ["save_project", "save_project_as", "save_raw_data"])
+def test_a_save_during_a_conversion_keeps_the_structure(
+    window, jobs, monkeypatch, tmp_path, action, end
+):
+    """The file holds what the view shows again after a halt."""
+    mol = converted(window, jobs)
+    before = document(window)
+    positions = mol.GetConformer().GetPositions()
+    method = window.compute_manager.last_successful_optimization_method
+    path = tmp_path / ("saved.pmeraw" if action == "save_raw_data" else "saved.pmeprj")
+    window.set_current_file_path(str(path))
+    monkeypatch.setattr(
+        "moleditpy.ui.io_logic.QFileDialog.getSaveFileName",
+        lambda *_a, **_k: (str(path), ""),
+    )
+    window.compute_manager.trigger_conversion()
+
+    getattr(window.io_manager, action)()
+
+    # The running conversion is not disturbed.
+    assert window.current_mol is None
+    assert window.get_constraints_3d() == []
+    assert window.compute_manager.last_successful_optimization_method is None
+    if end == "halt":
+        window.compute_manager.halt_conversion()
+        assert document(window) == before
+    else:
+        jobs.finish()
+        assert window.current_mol is not mol
+    window.set_has_unsaved_changes(False)
+    monkeypatch.setattr(window.io_manager, "_confirm_pickle_load", lambda _path: True)
+    window.io_manager.open_project_file(str(path))
+    np.testing.assert_allclose(
+        window.current_mol.GetConformer().GetPositions(), positions, atol=1e-6
+    )
+    assert [tuple(c) for c in window.get_constraints_3d()] == [CONSTRAINT]
+    assert window.compute_manager.last_successful_optimization_method == method
+
+
+def test_a_failed_save_during_a_conversion_does_not_disturb_it(window, jobs):
+    mol = converted(window, jobs)
+    window.compute_manager.trigger_conversion()
+    with pytest.raises(RuntimeError):
+        with window.compute_manager.structure_before_conversion():
+            assert window.current_mol is mol
+            raise RuntimeError
+    assert window.current_mol is None
+    assert window.get_constraints_3d() == []

@@ -1095,7 +1095,8 @@ class IOManager:
             if not file_path:
                 return
 
-            save_data = self.host.state_manager.get_current_state()
+            with self.host.compute_manager.structure_before_conversion():
+                save_data = self.host.state_manager.get_current_state()
             with open(file_path, "wb") as f:
                 pickle.dump(save_data, f)
 

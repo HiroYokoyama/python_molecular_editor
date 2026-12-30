@@ -12,10 +12,12 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 import logging
+from contextlib import contextmanager
 from ..utils.suppress_log import suppress_log
 from typing import (
     Any,
     Dict,
+    Iterator,
     List,
     Optional,
     Sequence,
@@ -465,6 +467,33 @@ class ComputeManager:
         self.last_successful_optimization_method = method
         # Records nothing unless the drawing was edited during the conversion.
         self.host.edit_actions_manager.push_undo_state()
+
+    @contextmanager
+    def structure_before_conversion(self) -> Iterator[None]:
+        """Save within this block what a running conversion took off the 3D view.
+
+        Halting puts it back without a change to the document, so a file saved
+        meanwhile must hold it as well. Nothing happens at any other time.
+        """
+        view, edit = self.host.view_3d_manager, self.host.edit_3d_manager
+        if self._before_conversion is None or view.current_mol is not None:
+            yield
+            return
+        constraints, method = (
+            edit.constraints_3d,
+            self.last_successful_optimization_method,
+        )
+        (
+            view.current_mol,
+            edit.constraints_3d,
+            self.last_successful_optimization_method,
+        ) = self._before_conversion
+        try:
+            yield
+        finally:
+            view.current_mol = None
+            edit.constraints_3d = constraints
+            self.last_successful_optimization_method = method
 
     def halt_conversion(self, *, restore: bool = True) -> None:
         """Halt the running calculation.
