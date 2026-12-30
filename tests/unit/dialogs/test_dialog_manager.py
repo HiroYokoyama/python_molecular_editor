@@ -35,7 +35,7 @@ import pytest
 import tempfile
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 # Make the local moleditpy package discoverable
 workspace_src_path = os.path.abspath(
@@ -189,6 +189,15 @@ class TestOpenPeriodicTableDialog:
         with patch("moleditpy.ui.dialog_logic.PeriodicTableDialog"):
             dm.open_periodic_table_dialog()
         checked.setChecked.assert_called_with(False)
+
+    def test_closing_without_an_element_checks_the_tool_again(self, dm):
+        """After Escape the old tool was still active, but no button showed it."""
+        checked = MagicMock()
+        dm.host.init_manager.tool_group.checkedAction.return_value = checked
+        with patch("moleditpy.ui.dialog_logic.PeriodicTableDialog") as MockPT:
+            MockPT.return_value.exec.return_value = QDialog.DialogCode.Rejected
+            dm.open_periodic_table_dialog()
+        checked.setChecked.assert_called_with(True)
 
 
 # ===========================================================================
