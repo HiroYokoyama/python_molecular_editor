@@ -112,6 +112,8 @@ class PluginManager:
         self.plugin_windows: Dict[
             str, Dict[str, Any]
         ] = {}  # Map of plugin_name -> {window_id -> window}
+        # Closed windows of plugin versions that a reload replaced
+        self._retired_windows: List[Any] = []
 
     def get_main_window(self) -> Any:
         """Return the current main window reference."""
@@ -342,6 +344,10 @@ class PluginManager:
 
         self.ensure_plugin_dir()
         self.disabled_plugins = self._read_disabled_plugins()
+        # The new modules start empty: carry the data of the open project over
+        state_manager = getattr(self.main_window, "state_manager", None)
+        plugin_data = state_manager.collect_plugin_data() if state_manager else {}
+        self._drop_hidden_windows()
         self.plugins = []
         # Clear registries
         self.menu_actions = []
@@ -406,7 +412,22 @@ class PluginManager:
                         else:
                             self._load_single_plugin(entry_point, module_name, category)
 
+        if state_manager:
+            state_manager.restore_plugin_data(plugin_data)
         return self.plugins
+
+    def _drop_hidden_windows(self) -> None:
+        """Unregister closed plugin windows, which would go on running the old code."""
+        for windows in self.plugin_windows.values():
+            for window_id, window in list(windows.items()):
+                try:
+                    if window.isVisible():
+                        continue
+                    # Kept alive: a thread of the window may still be running
+                    self._retired_windows.append(window)
+                except (AttributeError, RuntimeError):
+                    logging.debug("Plugin window %s is gone", window_id, exc_info=True)
+                del windows[window_id]
 
     def _register_disabled_plugin(
         self, filepath: str, module_name: str, category: str
