@@ -444,8 +444,9 @@ def open_my_format(path):
     context.finish_new_document(path)
 ```
 
-After a cancel, a **file opener** returns `False`; with `None` the host would
-name the document that stays after the file. A **drop handler** returns `True`;
+After a cancel, a **file opener** returns `False`, and the status bar says that
+the file was not opened; with `None` the host would name the document that stays
+after the file. A **drop handler** returns `True`;
 with `False` the next handler is tried and may ask again.
 
 `finish_new_document()` marks the document as saved. If your plugin built the
@@ -513,7 +514,7 @@ context.enter_3d_viewer_mode()
 - It is a proxy for `is_xyz_derived` of the main window. Setting that directly keeps working.
 - Clearing the document (**File > New**, `new_document()`, `clear_canvas()`) and a conversion from 2D set it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
 - Set it before `enter_3d_viewer_mode()` or `set_3d_features_enabled(True)`, which work out the state of the **Optimize 3D** button.
-- Undo and redo restore the value that was set when the state was recorded. It belongs to the window, not to the molecule, so a project file does not keep it.
+- Undo and redo restore the value that was set when the state was recorded. A project file keeps it as well; for a project saved before 5.5.0 it is `True` if the molecule has the property `_xyz_skip_checks`, or comes from an XYZ file and has no bonds.
 - On an older host the assignment has no effect. If you support both, check `hasattr(context, "is_xyz_derived")` first, and otherwise set it on `context.get_main_window()`.
 
 #### Properties on the active molecule
@@ -624,7 +625,7 @@ Manage how your plugin interacts with the application's overall lifecycle and th
 #### `register_save_handler(callback)`
 Register a callback to save custom state into the application's project file.
 - **callback** (`Callable[[], dict]`): Must return a dictionary of JSON-serializable data.
-- **Note**: If the callback raises, or returns data that JSON cannot store, the project is still saved with the last data the host knows from your plugin, and the user is told which plugin failed.
+- **Note**: From 5.5.0, if the callback raises, or returns data that JSON cannot store, the project is still saved with the last data the host knows from your plugin, and the user is told which plugin failed. Older hosts drop your data from the file, or cannot save.
 - **Note**: The callback also runs when plugins are reloaded, see [Hot Reloading](#85-hot-reloading).
 - **Note**: A project is saved even when the document has no molecule, so state that does not depend on a molecule is kept on its own. Your save handler may therefore run with an empty editor.
 
@@ -632,7 +633,7 @@ Register a callback to save custom state into the application's project file.
 Register a callback to restore custom state from the project file.
 - **callback** (`Callable[[dict], None]`): Receives the dictionary previously saved by your save handler.
 - **Note**: The order on opening a project is: the document reset handlers, then the load handlers, then the 2D drawing and the 3D molecule. In a load handler `context.current_molecule` is therefore still `None` and the drawing is empty. Keep the data, and apply what belongs to the molecule in an after-draw handler or with `QTimer.singleShot(0, ...)`.
-- **Note**: If the callback raises, the data stays in the project exactly as it was read, and what your plugin would save is left out. Raise for data you cannot read, such as that of a newer version, instead of starting empty.
+- **Note**: From 5.5.0, if the callback raises, the data stays in the project exactly as it was read, and what your plugin would save is left out. Raise for data you cannot read, such as that of a newer version, instead of starting empty. Older hosts replace the data on the next save: if you support them, keep what you could not read and return it from your save handler.
 
 #### `register_document_reset_handler(callback)`
 Register a callback to be invoked when a new document is created (**File > New**) or another file replaces the document. Use this to reset your plugin's internal state when the user clears all data.
@@ -669,12 +670,16 @@ Register a fully custom 3D visualization mode. This allows you to completely byp
 
 #### `register_after_draw_handler(callback)`
 Register a callback to be called each time the host has drawn the 3D molecule. Every redraw (a style, color or setting change, an optimization, an undo) clears the scene, and with it anything your plugin added. Use this to add it again, instead of polling or replacing the host's draw method. Added in 5.5.0.
-- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared, as on **File > New**, when a conversion starts, or when an undo leaves no 3D structure.
+- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared, as on **File > New** or when a conversion starts. Undo and Redo first call it with `None` and then, if there is a 3D structure, with that molecule. So do not drop your data on `None`; use a document reset handler for that.
 
 ```python
+my_positions = my_molecule.GetConformer().GetPositions()   # a copy
+
 def on_drawn(mol):
-    if mol is not my_molecule:       # another structure, or none
-        return
+    if mol is None or mol.GetNumAtoms() != len(my_positions):
+        return                       # no structure, or another one
+    if not numpy.allclose(mol.GetConformer().GetPositions(), my_positions):
+        return                       # moved since the surface was made
     context.plotter.add_mesh(surface, name="my_surface", reset_camera=False)
 
 context.register_after_draw_handler(on_drawn)
@@ -682,7 +687,7 @@ context.register_after_draw_handler(on_drawn)
 
 - It differs from `register_3d_style`: a style draws the molecule itself, and only the selected one runs. After-draw handlers run with every style, and all of them run.
 - Give your actors a `name`, so that a second call replaces them. The callback can run several times in a row, and on every frame while an atom is dragged (see `is_dragging_atom`).
-- After an undo, the molecule is a new object with the same atoms, so compare the coordinates rather than the object if your overlay should survive it.
+- Compare the coordinates with a copy of your own, not the molecule object: 3D edits and **Optimize 3D** move the atoms of the same object, and after an undo the molecule is a new object with the same atoms.
 - If the callback draws the molecule again, that draw is carried out, but no handler is called for it.
 - Exceptions are logged, and the other handlers still run.
 - Older hosts do not have this method: check `hasattr(context, "register_after_draw_handler")`.
@@ -729,7 +734,7 @@ Retrieve a plugin-specific setting. The key is automatically namespaced by your 
 #### `set_setting(key, value)`
 Save a plugin-specific setting. These are saved to the user's disk when the application closes.
 - **key** (`str`): The setting name.
-- **value** (`Any`): The value to store. Raises `TypeError` or `ValueError` if it is not JSON-serializable.
+- **value** (`Any`): The value to store. From 5.5.0, raises `TypeError` or `ValueError` if it is not JSON-serializable. On older hosts such a value can keep the settings from being saved.
 
 > [!CAUTION]
 > **Persistence Limit**: Settings saved via `set_setting` reside in the application's global `settings.json`. If the user triggers **"Reset All Settings"** via the main menu, these settings will be **REMOVED**.
@@ -742,7 +747,7 @@ The correct file name and location depend on your plugin type:
 | Plugin type | File to use | Why it survives updates |
 |---|---|---|
 | **Single-file** (`my_plugin.py`) | `my_plugin.json` — same name, same folder | Installer only overwrites the `.py` file |
-| **Folder** (`MyPlugin/__init__.py`) | `MyPlugin/settings.json` | The Plugin Manager, `--install-plugin` and the Plugin Installer plugin carry `settings.json` over when they replace the folder |
+| **Folder** (`MyPlugin/__init__.py`) | `MyPlugin/settings.json` | The Plugin Installer plugin and, from 5.5.0, the Plugin Manager and `--install-plugin` carry `settings.json` over when they replace the folder |
 
 > [!IMPORTANT]
 > For folder plugins, the file **must** be named exactly `settings.json`. Only this specific filename is preserved during updates — any other name will be wiped.
@@ -1059,7 +1064,7 @@ MoleditPy uses **0-based RDKit indices**. These may differ from atom numbers in 
 ### 8.5 Hot Reloading
 Click **Reload Plugins** in **Plugin > Plugin Manager...** to pick up code changes without restarting. Installing, removing, enabling or disabling a plugin reloads all plugins too: every module is executed again and starts with empty state.
 
-- Data of the open project is carried over: the host calls your save handler before the reload and passes the result to the load handler of the new module, unless that already returns the same data. A plugin that is disabled or removed leaves its data in the project.
+- From 5.5.0, data of the open project is carried over: the host calls your save handler before the reload and passes the result to the load handler of the new module, unless that already returns the same data. On older hosts it is lost. A plugin that is disabled or removed leaves its data in the project if the project held data of it when it was opened or last saved. Otherwise the data is not written; the plugin gets it back if it is enabled again while the document is open.
 - Everything else kept in module or object variables is lost, so keep it in a setting or a file.
 - Register all persistent windows via `context.register_window()`. A window that is open during the reload stays open and goes on with the old code, so close it before the reload. One closed only afterwards stays registered: `get_window()` returns it until the next reload.
 
@@ -1240,13 +1245,16 @@ def initialize(context):
         context.show_status_message("Sphere added to scene.")
 
     def on_drawn(mol):
-        if mol is None:                  # the view was cleared
-            shown["sphere"] = False
-        elif shown["sphere"]:
+        # None: the view was cleared, also at the start of an undo
+        if mol is not None and shown["sphere"]:
             draw_sphere(context)
+
+    def on_reset():                      # File > New, or another file
+        shown["sphere"] = False
 
     context.add_menu_action("Visuals/Add Red Sphere", add_sphere)
     context.register_after_draw_handler(on_drawn)
+    context.register_document_reset_handler(on_reset)
 
 def draw_sphere(context):
     # The name makes a second call replace the first sphere
@@ -1396,6 +1404,8 @@ def toggle_labels(context):
 A result analyzer uses all the methods added in 5.5.0: it opens a structure as a new document, says what it knows about it, and keeps a surface on it. `read_output()` and `same_geometry()` stand for your own code.
 
 ```python
+from rdkit import Chem
+
 PLUGIN_NAME = "Surface Viewer"
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"
 
@@ -1419,7 +1429,8 @@ class SurfaceViewer:
         if not self.context.new_document():
             return False
         # Our own reset handler was not called, so replace the old state here.
-        self.mol, self.surface = result.mol, result.surface
+        # A copy: edits and Optimize 3D move the atoms of result.mol itself.
+        self.mol, self.surface = Chem.Mol(result.mol), result.surface
 
         self.context.current_molecule = result.mol       # draws, and calls on_drawn()
         self.context.is_xyz_derived = True               # bond orders are not in the file
