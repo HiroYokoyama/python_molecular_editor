@@ -74,6 +74,20 @@ All notable changes to this project are recorded here. The format follows
 - **User templates**: a second click at the same place no longer puts an exact copy on top of the first; a deleted or overwritten template can no longer be placed in its old form; saving a template updates the open window; closing the window keeps a tool chosen in the meantime; the overwrite question names the template that would be replaced; one damaged template file no longer disables the USER button.
 - **Ctrl + sideways scrolling** no longer zooms out the 2D view.
 - **Manual**: multiple selection is Ctrl + click, not Shift + click.
+- On Linux, saving or exporting could replace an existing file without asking. The dialog proposed a name without extension, found no such file, and the extension was added afterwards: **Ctrl+S** and Enter on a second new drawing replaced the first `untitled.pmeprj`, and opening `aspirin.xyz` and exporting it as XYZ replaced the original. All dialogs now propose the full file name, and MoleditPy asks when a name it completed itself exists. This covers project, raw, MOL, XYZ, STL, OBJ, PNG and SVG files.
+- The OBJ export replaced an existing `.mtl` of the same name without asking. It now asks, and writes the `.mtl` after the `.obj`, so a failed export leaves the old one.
+- Bonds of type "any", hydrogen, quadruple or query were invisible after a 2D import, and the saved project could not be opened again. They are now drawn as single bonds and named in the status bar, and projects saved with such bonds open again.
+- Importing SMILES, InChI or MOL/SDF into the 2D editor reported success even when the drawing could not keep the original. The status bar now names the atoms whose number of hydrogens changed, as in a metal hydride.
+- A MOL/SDF file imported next to existing atoms could land on top of them. It is now placed to their right whatever its width, as for SMILES and InChI.
+- Opening the XYZ file of a larger ion, such as a protonated peptide of ten residues, froze the window for half a minute or more. The search for bond orders is now limited, and the question for the charge appears after a few seconds at most.
+- The charge in the comment line of MoleditPy's own XYZ files was ignored on reopening: the hydroquinone dianion came back as neutral quinone. Charge and multiplicity are now read, also for metal complexes, and you are asked if the charge does not fit.
+- The XYZ export stated `chrg = 0  mult = 1` when the charge was not known, after **Skip chemistry** or for a metal complex. Unknown values, and a multiplicity that the number of electrons rules out, are now left out, and a charge typed before pressing **Skip chemistry** is kept.
+- An XYZ file without a title line lost its first atom. Files that hold more or fewer atoms than declared, or several frames, now say so in the status bar, and a file that cannot be read names the line.
+- **Export > PME Raw Format** marked the document as saved and made the raw file the current file, although it holds no plugin data. The open project and its unsaved changes now stay as they are.
+- A write-protected `.pmeprj` was replaced without a message on Linux and macOS, and the STL export reported success when it could not replace a protected file. Both are now errors.
+- A flat molecule exported as a 3D MOL file was read back as a 2D drawing, because the dimension code stood in the wrong columns of the header. The MoleditPy version is now in the comment line.
+- 2D pictures (PNG, SVG) no longer show the selection, and the E/Z and R/S labels no longer get a black outline on a transparent background.
+- `.pmeraw` files written by the old `moleditpy-linux` package open again.
 
 ### Documentation
 
