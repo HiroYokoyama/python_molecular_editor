@@ -1,9 +1,10 @@
 """Unit tests for molecular property calculations via AnalysisWindow."""
 
 from rdkit import Chem
+from rdkit.Chem import AllChem, rdMolTransforms
 from moleditpy.ui.analysis_window import AnalysisWindow
 from unittest.mock import MagicMock
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QGridLayout, QWidget
 
 
 def test_analysis_window_regular_mol(qtbot):
@@ -118,3 +119,35 @@ def test_xyz_formula_matches_rdkit_order(qtbot, smiles):
     window = AnalysisWindow(mol, parent=parent, is_xyz_derived=True)
 
     assert _formula_shown(window) == rdMolDescriptors.CalcMolFormula(mol)
+
+
+def _shown(window, label):
+    """Text of the read-only field next to *label*."""
+    grid = window.findChild(QGridLayout)
+    for row in range(grid.rowCount()):
+        if label in grid.itemAtPosition(row, 0).widget().text():
+            return grid.itemAtPosition(row, 1).widget().text()
+    return None
+
+
+def test_analysis_smiles_follows_the_3d_coordinates(qtbot):
+    """After an edit in 3D the SMILES names the same isomer as the InChI."""
+    mol = Chem.AddHs(Chem.MolFromSmiles("C/C=C/C"))
+    AllChem.EmbedMolecule(mol, randomSeed=3)
+    rdMolTransforms.SetDihedralDeg(mol.GetConformer(), 0, 1, 2, 3, 0.0)
+    window = AnalysisWindow(mol)
+    qtbot.addWidget(window)
+    assert _shown(window, "SMILES") == r"C/C=C\C"
+    assert _shown(window, "InChI:").endswith("/b4-3-")
+    # The shown molecule itself keeps its tags.
+    assert Chem.MolToSmiles(Chem.RemoveHs(mol)) == "C/C=C/C"
+
+
+def test_analysis_smiles_of_a_flat_structure_keeps_its_wedges(qtbot):
+    """Without 3D coordinates the stored tags are all there is."""
+    mol = Chem.MolFromSmiles("C[C@H](O)F")
+    AllChem.Compute2DCoords(mol)
+    window = AnalysisWindow(mol)
+    qtbot.addWidget(window)
+    assert _shown(window, "SMILES") == Chem.MolToSmiles(mol)
+    assert "@" in _shown(window, "SMILES")

@@ -55,6 +55,44 @@ def _cip_labels_by_atom_id(mol: Chem.Mol) -> Dict[int, str]:
     return labels
 
 
+def with_stereo_from_3d(mol: Chem.Mol) -> Chem.Mol:
+    """Copy of *mol* whose stereo is what its 3D coordinates really show.
+
+    The stored tags date from the conversion or import and do not follow a
+    later edit of the coordinates. A flat (2D) conformer keeps its tags.
+    """
+    probe = Chem.Mol(mol)
+    if probe.GetNumConformers() and probe.GetConformer().Is3D():
+        try:
+            Chem.AssignStereochemistryFrom3D(probe)
+        except (RuntimeError, ValueError):
+            logging.warning("Stereo perception from 3D failed", exc_info=True)
+            return Chem.Mol(mol)
+    return probe
+
+
+def stereocenter_labels(mol: Chem.Mol) -> List[Tuple[int, str]]:
+    """(atom index, CIP label) of every tetrahedral stereocenter in a 3D structure.
+
+    Read from the coordinates with the CIP labeller that the stereo check
+    uses; a center without a configuration is labelled "?".
+    """
+    probe = with_stereo_from_3d(mol)
+    centers = [
+        info.centeredOn
+        for info in Chem.FindPotentialStereo(probe)
+        if info.type == Chem.StereoType.Atom_Tetrahedral
+    ]
+    rdCIPLabeler.AssignCIPLabels(probe)
+    labels: List[Tuple[int, str]] = []
+    for idx in centers:
+        atom = probe.GetAtomWithIdx(idx)
+        labels.append(
+            (idx, atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else "?")
+        )
+    return labels
+
+
 def drawn_chirality(data: MolecularData, use_rs_labels: bool = True) -> Dict[int, str]:
     """CIP labels of the stereocenters the 2D drawing specifies.
 

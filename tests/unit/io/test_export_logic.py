@@ -1193,3 +1193,31 @@ def test_failed_obj_leaves_the_old_mtl(mock_parser_host, tmp_path):
             meshes, str(tmp_path / "no_such_dir" / "model.obj"), str(mtl)
         )
     assert mtl.read_text() == "OLD"
+
+
+@pytest.mark.parametrize(
+    "method", ["export_from_3d_view", "export_from_3d_view_no_color"]
+)
+def test_export_skips_selection_highlights_and_hidden_actors(mock_parser_host, method):
+    """The yellow spheres of a move dialog are no part of the model."""
+    atoms, highlight, hidden = _XMesh(), _XMesh(), _XMesh()
+
+    def actor(mesh, visible=1):
+        return SimpleNamespace(
+            mapper=SimpleNamespace(input=mesh), GetVisibility=lambda: visible
+        )
+
+    actors = {
+        "move_group_highlight": actor(highlight),
+        "move_selected_atoms_highlight": actor(highlight),
+        "selection_highlight": actor(highlight),
+        "hidden": actor(hidden, visible=0),
+        "atoms": actor(atoms),
+    }
+    exporter = DummyExport(_host_with_actors(mock_parser_host, actors))
+    with patch.object(export_logic_mod.pv, "PolyData", _EmptyPoly):
+        combined = getattr(exporter, method)()
+        coloured = exporter.export_from_3d_view_with_colors()
+    assert combined is atoms
+    assert atoms.merged == []
+    assert len(coloured) == 1

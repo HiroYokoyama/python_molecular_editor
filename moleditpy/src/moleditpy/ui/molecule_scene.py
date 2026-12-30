@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QGraphicsSceneMouseEvent,
 )
 
+from ..core.dative_bond import dative_entry, is_dative, points_to_acceptor
 from ..core.molecular_data import rs_entry
 
 if TYPE_CHECKING:
@@ -68,6 +69,7 @@ class MoleculeScene(
         self.current_atom_symbol: str = "C"
         self.bond_order: int = 1
         self.bond_stereo: int = 0
+        self.bond_dative: bool = False
         self.start_atom: Optional[AtomItem] = None  # type: ignore[assignment]
         self.temp_line: Optional[QGraphicsLineItem] = None  # type: ignore[assignment]
         self.start_pos: Optional[QPointF] = None  # type: ignore[assignment]
@@ -250,11 +252,16 @@ class MoleculeScene(
                 atom1_item = self.atom_items[id1]
                 atom2_item = self.atom_items[id2]
                 bond_item = BondItem(
-                    atom1_item, atom2_item, data.get("order", 1), data.get("stereo", 0)
+                    atom1_item,
+                    atom2_item,
+                    data.get("order", 1),
+                    data.get("stereo", 0),
+                    is_dative(data),
                 )
                 self.data.bonds[key_tuple] = {
                     "order": data.get("order", 1),
                     "stereo": data.get("stereo", 0),
+                    **dative_entry(data),
                 }
                 self.data.adjacency_list[id1].append(id2)
                 self.data.adjacency_list[id2].append(id1)
@@ -299,12 +306,19 @@ class MoleculeScene(
                 atom2_item = self.atom_items[atom2_id]
                 bond_order = bond_data["order"]
                 stereo = bond_data.get("stereo", 0)
-                bond_item = BondItem(atom1_item, atom2_item, bond_order, stereo=stereo)
+                bond_item = BondItem(
+                    atom1_item,
+                    atom2_item,
+                    bond_order,
+                    stereo=stereo,
+                    dative=is_dative(bond_data),
+                )
                 atom1_item.bonds.append(bond_item)
                 atom2_item.bonds.append(bond_item)
                 self.data.bonds[(atom1_id, atom2_id)] = {
                     "order": bond_order,
                     "stereo": stereo,
+                    **dative_entry(bond_data),
                 }
                 self.data.adjacency_list[atom1_id].append(atom2_id)
                 self.data.adjacency_list[atom2_id].append(atom1_id)
@@ -425,6 +439,7 @@ class MoleculeScene(
         if event.button() == Qt.MouseButton.RightButton:
             item = self.itemAt(event.scenePos(), self.views()[0].transform())
             if not isinstance(item, (AtomItem, BondItem)):
+                self.press_pos = None
                 return  # Do nothing if something other than the target is clicked
             data_changed = False
             # If the user has a rectangular multi-selection and the clicked item
@@ -559,6 +574,10 @@ class MoleculeScene(
                     item = candidate
         else:
             item = self.itemAt(self.press_pos, self.views()[0].transform())
+            if self.mode.startswith("atom") and isinstance(item, AtomItem):
+                # Zoomed far out, the topmost atom need not be the nearest
+                snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
+                item = self.find_atom_near(self.press_pos, tol=snap_dist) or item
 
         if isinstance(item, AtomItem):
             self.start_atom = item
@@ -625,17 +644,57 @@ class MoleculeScene(
             # Even in template mode, hover events are propagated here
             super().mouseMoveEvent(event)
 
+    def _is_deleted_atom(self, atom: Optional[AtomItem]) -> bool:
+        """Whether *atom* was removed from the molecule while still referenced."""
+        return atom is not None and atom.atom_id not in self.data.atoms
+
+    def _is_click_distance(self, start: Optional[QPointF], end: QPointF) -> bool:
+        """Whether press and release are close enough on screen to be a click.
+
+        startDragDistance() is in pixels, so the zoom has to be taken out.
+        """
+        if start is None:
+            return False
+        scale = self.views()[0].transform().m11() if self.views() else 1.0
+        moved = (end - start).manhattanLength() * scale
+        return moved < QApplication.startDragDistance()
+
+    def _is_click_on_start_atom(self, end_pos: QPointF, is_click: bool) -> bool:
+        """Refine *is_click* for a press that began on an atom.
+
+        Released on the same atom it is a click however far the mouse slipped;
+        released on another atom it is a drag even where, zoomed far out, the
+        two are only a few pixels apart.
+        """
+        snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
+        end_atom = self.find_atom_near(end_pos, tol=snap_dist)
+        if end_atom is self.start_atom:
+            return True
+        if is_click and end_atom is not None and self.press_pos is not None:
+            to_atom = QLineF(end_pos, end_atom.pos()).length()
+            return to_atom >= QLineF(end_pos, self.press_pos).length()
+        return is_click
+
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # type: ignore[override]
         """Finalize atom/bond creation or selection on mouse release."""
         if not self.window.ui_manager.is_2d_editable:
             return
 
+        if (
+            self.temp_line is not None or self.chain_active
+        ) and event.button() == Qt.MouseButton.RightButton:
+            return  # The left button is still down: its drag goes on
+
+        # A right-click during the drag may have deleted the atom it began on
+        if self._is_deleted_atom(self.start_atom):
+            self.start_atom = None
+        if self._is_deleted_atom(self.chain_start_atom):
+            self.chain_active = False
+
         end_pos = event.scenePos()
-        is_click = (
-            self.press_pos is not None
-            and (end_pos - self.press_pos).manhattanLength()
-            < QApplication.startDragDistance()
-        )
+        is_click = self._is_click_distance(self.press_pos, end_pos)
+        if self.start_atom is not None and self.mode != "select":
+            is_click = self._is_click_on_start_atom(end_pos, is_click)
 
         if self.temp_line:
             if not sip_isdeleted_safe(self.temp_line):
@@ -677,6 +736,8 @@ class MoleculeScene(
                         existing_items=context.get("items", []),
                     )
                 self.data_changed_in_event = True
+                # Used up: the next mouse move plans the next placement
+                self.template_context = {}
                 # Complete event processing here to prevent selection of underlying items
                 self.start_atom = None
                 self.press_pos = None
@@ -775,9 +836,10 @@ class MoleculeScene(
                     self.update_all_items()  # Redraw even on error to maintain consistency
                 return  # Do not proceed further
             elif (
-                self.bond_stereo != 0
+                (self.bond_stereo != 0 or self.bond_dative)
                 and b.order == self.bond_order
                 and b.stereo == self.bond_stereo
+                and b.dative == self.bond_dative
             ):
                 # Invert bond direction
                 old_id1, old_id2 = b.atom1.atom_id, b.atom2.atom_id
@@ -785,7 +847,11 @@ class MoleculeScene(
                 self.data.remove_bond(old_id1, old_id2)
                 # 2. Add bond in reverse direction
                 new_key, _ = self.data.add_bond(
-                    old_id2, old_id1, self.bond_order, self.bond_stereo
+                    old_id2,
+                    old_id1,
+                    self.bond_order,
+                    self.bond_stereo,
+                    self.bond_dative,
                 )
                 # 3. Swap atom references and link to new data in BondItem
                 b.atom1, b.atom2 = b.atom2, b.atom1
@@ -793,17 +859,27 @@ class MoleculeScene(
                 # 4. Update visual state
                 b.update_position()
             else:
+                if self.bond_dative and not points_to_acceptor(
+                    b.atom1.symbol, b.atom2.symbol
+                ):
+                    b.atom1, b.atom2 = b.atom2, b.atom1
+                    b.update_position()
                 # Remove existing bond once
                 self.data.remove_bond(b.atom1.atom_id, b.atom2.atom_id)
                 # Recreate bond in the direction recorded by BondItem (b.atom1 -> b.atom2)
                 # This ensures the corrected add_bond is called and saved with proper directionality.
                 new_key, _ = self.data.add_bond(
-                    b.atom1.atom_id, b.atom2.atom_id, self.bond_order, self.bond_stereo
+                    b.atom1.atom_id,
+                    b.atom2.atom_id,
+                    self.bond_order,
+                    self.bond_stereo,
+                    self.bond_dative,
                 )
                 # Update BondItem visual state and data reference
                 b.prepareGeometryChange()
                 b.order = self.bond_order
                 b.stereo = self.bond_stereo
+                b.dative = self.bond_dative
                 self.rekey_bond_item(b, new_key)
                 b.update()
             self.clearSelection()
@@ -812,7 +888,6 @@ class MoleculeScene(
         elif self.start_atom and (
             self.mode.startswith("atom") or self.mode.startswith("bond")
         ):
-            line = QLineF(self.start_atom.pos(), end_pos)
             end_item = None
             if end_pos:
                 snap_dist = self.get_setting("bond_snapping_distance_2d", 14.0)
@@ -826,6 +901,7 @@ class MoleculeScene(
             # In bond_* modes, use current settings (self.bond_order/stereo)
             order_to_use = self.bond_order if self.mode.startswith("bond") else None
             stereo_to_use = self.bond_stereo if self.mode.startswith("bond") else None
+            dative_to_use = self.bond_dative and self.mode.startswith("bond")
             if is_click:
                 # Short click on a carbon in carbon mode grows a chain like key 1
                 if (
@@ -854,6 +930,7 @@ class MoleculeScene(
                         end_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 else:
                     new_id = self.create_atom(self.current_atom_symbol, end_pos)
@@ -863,17 +940,18 @@ class MoleculeScene(
                         new_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 self.data_changed_in_event = True
         # 4. Create new from empty area (allowed in atom_* and all bond_* modes)
         elif self.start_pos and (
             self.mode.startswith("atom") or self.mode.startswith("bond")
         ):
-            line = QLineF(self.start_pos, end_pos)
             # Determine bond type to use
             order_to_use = self.bond_order if self.mode.startswith("bond") else None
             stereo_to_use = self.bond_stereo if self.mode.startswith("bond") else None
-            if line.length() < 10:
+            dative_to_use = self.bond_dative and self.mode.startswith("bond")
+            if self._is_click_distance(self.start_pos, end_pos):
                 self.create_atom(self.current_atom_symbol, end_pos)
                 self.data_changed_in_event = True
             else:
@@ -895,6 +973,7 @@ class MoleculeScene(
                         end_item,
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 else:
                     start_id = self.create_atom(
@@ -906,6 +985,7 @@ class MoleculeScene(
                         self.atom_items[end_id],
                         bond_order=order_to_use,
                         bond_stereo=stereo_to_use,
+                        bond_dative=dative_to_use,
                     )
                 self.data_changed_in_event = True
         # 5. Other processing (Select mode, etc.)
@@ -962,16 +1042,29 @@ class MoleculeScene(
     def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # type: ignore[override]
         """Handle double click events."""
         item = self.itemAt(event.scenePos(), self.views()[0].transform())
+        is_draw_click = (
+            event.button() == Qt.MouseButton.LeftButton
+            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        )
 
-        if self.mode == "rs_label" and isinstance(item, AtomItem):
+        if (
+            self.mode in ["charge_plus", "charge_minus", "radical", "rs_label"]
+            and event.button() == Qt.MouseButton.RightButton
+        ):
+            # Clears the value like the first right-click did
+            self.mousePressEvent(event)
+            return
+        if self.mode == "rs_label" and is_draw_click and isinstance(item, AtomItem):
             # The second click of a double-click advances the cycle once more.
             if self.apply_rs_label(item, next_rs_label(item.rs_label)):
                 self.update_all_items()
                 self.window.edit_actions_manager.push_undo_state()
             event.accept()
             return
-        if self.mode in ["charge_plus", "charge_minus", "radical"] and isinstance(
-            item, AtomItem
+        if (
+            self.mode in ["charge_plus", "charge_minus", "radical"]
+            and is_draw_click
+            and isinstance(item, AtomItem)
         ):
             if self.mode == "radical":
                 item.prepareGeometryChange()
@@ -1081,17 +1174,15 @@ class MoleculeScene(
                 # On any unexpected error, fall back to default handling
                 logging.warning(f"Error in connected component selection: {e}")
 
-        elif (
-            self.mode.startswith("atom")
-            and event.button() == Qt.MouseButton.LeftButton
-            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        elif self.mode in ["bond_2_5"]:
+            event.accept()
+            return
+        elif is_draw_click and self.mode.startswith(
+            ("atom", "bond", "template", "chain")
         ):
             # Count the second click of a double-click as another single click;
             # right (delete) and middle/Shift (pan) double-clicks are left alone
             self.mousePressEvent(event)
-            return
-        elif self.mode in ["bond_2_5"]:
-            event.accept()
             return
 
         super().mouseDoubleClickEvent(event)

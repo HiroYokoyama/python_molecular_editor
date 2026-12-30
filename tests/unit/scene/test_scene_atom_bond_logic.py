@@ -105,7 +105,7 @@ def test_scene_bond_inversion(scene_setup):
     bond = BondItem(a1, a2, order=1, stereo=1)
     data.bonds[(0, 1)] = {"order": 1, "stereo": 1, "item": bond}
 
-    def mock_add_bond(id1, id2, order=1, stereo=0):
+    def mock_add_bond(id1, id2, order=1, stereo=0, dative=False):
         bid = (id1, id2)
         data.bonds[bid] = {"order": order, "stereo": stereo}
         return (bid, True)
@@ -176,7 +176,7 @@ def test_benzene_template_rotation_logic(scene_setup):
 
     data.add_atom.side_effect = mock_add_atom
 
-    def mock_add_bond(id1, id2, order=1, stereo=0):
+    def mock_add_bond(id1, id2, order=1, stereo=0, dative=False):
         bid = (id1, id2)
         data.bonds[bid] = {"order": order, "stereo": stereo}
         return (bid, True)
@@ -204,7 +204,7 @@ def test_user_template_replaces_clicked_atom_with_first_template_atom(scene_setu
         return new_id
 
     data.add_atom.side_effect = mock_add_atom
-    data.add_bond.side_effect = lambda id1, id2, order=1, stereo=0: (
+    data.add_bond.side_effect = lambda id1, id2, order=1, stereo=0, dative=False: (
         (id1, id2),
         "created",
     )
@@ -281,7 +281,7 @@ def _wire_add_atom_bond(data):
 
     data.add_atom.side_effect = mock_add_atom
 
-    def mock_add_bond(id1, id2, order=1, stereo=0):
+    def mock_add_bond(id1, id2, order=1, stereo=0, dative=False):
         key = (id1, id2)
         data.bonds[key] = {"order": order, "stereo": stereo}
         return (key, "created")

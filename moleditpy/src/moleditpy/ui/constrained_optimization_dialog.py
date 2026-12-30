@@ -32,8 +32,38 @@ from PySide6.QtWidgets import (
 from rdkit import Chem
 from rdkit.Chem import rdForceFieldHelpers, rdMolTransforms
 
+from .calculation_worker import hold_unsupported_geometry, minimize_force_field
 from .dialog_3d_picking_mixin import Dialog3DPickingMixin
 from ..utils.finite_float import finite_float
+
+
+def _constraint_problem(const_type: str, value: float, force: float) -> str:
+    """Why a constraint cannot be used, or an empty string if it can."""
+    if const_type == "Distance" and value <= 0:
+        return "A distance must be greater than 0."
+    if const_type == "Angle" and not 0 < value <= 180:
+        return "An angle must be greater than 0 and at most 180 degrees."
+    if force <= 0:
+        return "The force constant must be greater than 0."
+    return ""
+
+
+def _unreached_constraints(conf: Chem.Conformer, constraints: list[Any]) -> list[str]:
+    """The constraints that *conf* misses, with the value it has instead."""
+    missed = []
+    for const_type, atoms, value, *_force in constraints:
+        if const_type == "Distance":
+            reached = rdMolTransforms.GetBondLength(conf, *atoms)
+            if abs(reached - value) > 0.02:
+                missed.append(f"distance {tuple(atoms)} is {reached:.3f}")
+            continue
+        if const_type == "Angle":
+            reached = rdMolTransforms.GetAngleDeg(conf, *atoms)
+        else:
+            reached = rdMolTransforms.GetDihedralDeg(conf, *atoms)
+        if abs((reached - value + 180) % 360 - 180) > 1:
+            missed.append(f"{const_type.lower()} {tuple(atoms)} is {reached:.1f}")
+    return missed
 
 
 class ConstrainedOptimizationThread(QThread):
@@ -55,17 +85,22 @@ class ConstrainedOptimizationThread(QThread):
         self.max_iters = max_iters
         # Keep the private conformer backing the force field alive during minimization.
         self.mol = mol
+        self.converged = False
 
     def run(self) -> None:
         """Execute force-field minimization and emit finished or error signal."""
         try:
-            for offset in range(0, self.max_iters, 200):
-                if self.isInterruptionRequested():
-                    return
-                if self.ff.Minimize(maxIts=min(200, self.max_iters - offset)) == 0:
-                    break
-            if not self.isInterruptionRequested():
-                self.optimization_finished.emit()
+            converged = minimize_force_field(
+                self.ff,
+                self.mol,
+                self.max_iters,
+                self.isInterruptionRequested,
+                chunk_size=200,
+            )
+            if converged is None or self.isInterruptionRequested():
+                return
+            self.converged = converged
+            self.optimization_finished.emit()
         except Exception as e:
             logging.exception("Constrained minimization failed")
             self.error_occurred.emit(str(e))
@@ -91,8 +126,11 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         # Closed dialogs must discard late optimization-thread results
         self._closed = False
         self._invalidated = False
+        self._adding_constraint = False  # Its row fills cell by cell
         self._optimization_baseline: Optional[np.ndarray] = None
         self._optimization_method = ""
+        # Names the elements UFF has no parameters for in the current run.
+        self._untyped_note = ""
         self.init_ui()
         self.enable_picking()
 
@@ -333,6 +371,8 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         # Retrieve Force Constant
         try:
             force_const = finite_float(self.force_const_input.text())
+            if force_const <= 0:
+                raise ValueError("The force constant must be greater than 0.")
         except ValueError:
             QMessageBox.warning(
                 self, "Warning", "Invalid Force Constant. Using default 1.0e5."
@@ -366,6 +406,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                 )
                 return
 
+        self._adding_constraint = True
         self.constraints.append((constraint_type, atom_indices, value, force_const))
 
         # Update table
@@ -398,6 +439,9 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         # Editable
         self.constraint_table.setItem(row_count, 3, item_force)
 
+        self._adding_constraint = False
+        self._save_constraints()
+
         # Clear selection
         self.selected_atoms.clear()
         self.update_selection_display()
@@ -418,6 +462,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             self.constraint_table.removeRow(row)
 
         self.constraint_table.blockSignals(False)
+        self._save_constraints()
 
         self.clear_constraint_labels()
 
@@ -433,6 +478,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         self.constraint_table.blockSignals(True)
         self.constraint_table.setRowCount(0)
         self.constraint_table.blockSignals(False)
+        self._save_constraints()
 
         # Clear 3D labels
         self.clear_constraint_labels()
@@ -533,6 +579,12 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             QMessageBox.warning(self, "Error", "No valid 3D molecule found.")
             return
 
+        for const_type, _atoms, value, *force in self.constraints:
+            problem = _constraint_problem(const_type, value, *(force or [1.0e5]))
+            if problem:
+                QMessageBox.warning(self, "Invalid Constraint", problem)
+                return
+
         ff_name = self.ff_combo.currentText()
         optimization_mol = Chem.Mol(self.mol)
         self._optimization_baseline = self.mol.GetConformer().GetPositions().copy()
@@ -541,10 +593,27 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             ignore_interfrag = not self.main_window.init_manager.settings.get(
                 "optimize_intermolecular_interaction_rdkit", True
             )
+            props = None
             if ff_name.startswith("MMFF"):
                 props = rdForceFieldHelpers.MMFFGetMoleculeProperties(
                     optimization_mol, mmffVariant=ff_name
                 )
+                if props is None:
+                    if (
+                        QMessageBox.question(
+                            self,
+                            "Use UFF?",
+                            f"{ff_name} has no parameters for this molecule.\n\n"
+                            "Would you like to use UFF instead?",
+                        )
+                        != QMessageBox.StandardButton.Yes
+                    ):
+                        return
+                    self.ff_combo.setCurrentText("UFF")
+                    ff_name = "UFF"
+
+            self._untyped_note = ""
+            if props is not None:
                 ff = rdForceFieldHelpers.MMFFGetMoleculeForceField(
                     optimization_mol,
                     props,
@@ -563,6 +632,14 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                 add_dist_constraint = ff.UFFAddDistanceConstraint
                 add_angle_constraint = ff.UFFAddAngleConstraint
                 add_torsion_constraint = ff.UFFAddTorsionConstraint
+                self._untyped_note = hold_unsupported_geometry(
+                    ff,
+                    optimization_mol,
+                    {
+                        frozenset((const[1][0], const[1][-1]))
+                        for const in self.constraints
+                    },
+                )
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:
             logging.exception("Failed to initialize force field %s: %s", ff_name, e)
@@ -647,7 +724,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         if thread is None or self.sender() is not thread or thread.mol is None:
             return
         self._on_optimization_finished(
-            self._optimization_method, thread.mol.GetConformer()
+            self._optimization_method, thread.mol.GetConformer(), thread.converged
         )
 
     @Slot()
@@ -669,7 +746,9 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             status_bar.showMessage(f"Optimization failed: {err_msg}")
         QMessageBox.critical(self, "Error", f"Optimization error: {err_msg}")
 
-    def _on_optimization_finished(self, ff_name: str, conf: Any) -> None:
+    def _on_optimization_finished(
+        self, ff_name: str, conf: Any, converged: bool = True
+    ) -> None:
         """Handle optimization thread completion callback."""
         if self._closed:
             logging.info("Discarding constrained optimization result after close.")
@@ -755,7 +834,15 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             self.main_window.state_manager.update_window_title()
             status_bar = self.main_window.statusBar()
             if status_bar is not None:
-                status_bar.showMessage("Constrained optimization finished.")
+                notes = _unreached_constraints(live_conf, self.constraints)
+                if notes:
+                    notes[0] = f"constraints not reached: {notes[0]}"
+                if self._untyped_note:
+                    notes.append(self._untyped_note)
+                if not converged:
+                    notes.append("not converged")
+                suffix = f" ({'; '.join(notes)})" if notes else ""
+                status_bar.showMessage(f"Constrained optimization finished{suffix}.")
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:
             logging.exception("Optimization failed: %s", e)
@@ -783,7 +870,11 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             super().reject()
             return
 
-        # Save constraints list to MainWindow when closing the dialog
+        self._save_constraints()
+        super().reject()
+
+    def _save_constraints(self) -> None:
+        """Write the constraint list to the document as one undoable change."""
         try:
             # Save as list for JSON compatibility
             json_safe_constraints = []
@@ -810,8 +901,6 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:
             logging.warning("Failed to save constraints to main window: %s", e)
-
-        super().reject()
 
     def clear_selection(self) -> None:
         """Clear selection (called from Mixin when clicking outside an atom)"""
@@ -889,6 +978,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         if not item:
             return
 
+        problem = "Please enter a valid floating-point number."
         try:
             new_value_str = item.text()
             # Non-finite input is rejected and restored like non-numeric text.
@@ -896,6 +986,14 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
 
             # Update internal constraints list
             old_constraint = self.constraints[row]
+            out_of_range = _constraint_problem(
+                old_constraint[0] if column == 2 else "",
+                new_value,
+                new_value if column == 3 else 1.0e5,
+            )
+            if out_of_range:
+                problem = out_of_range
+                raise ValueError(problem)
 
             # Support 3- or 4-element constraints for backward compatibility
             if len(old_constraint) == 4:
@@ -929,9 +1027,11 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                         old_constraint[2],
                         new_value,
                     )
+            if not self._adding_constraint:
+                self._save_constraints()
 
         except (ValueError, TypeError):
-            # Case of invalid input (non-numeric)
+            # Case of invalid input (non-numeric or out of range)
             # Restore original value to table
             self.constraint_table.blockSignals(True)
 
@@ -952,9 +1052,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             self.constraint_table.blockSignals(False)
 
-            QMessageBox.warning(
-                self, "Invalid Value", "Please enter a valid floating-point number."
-            )
+            QMessageBox.warning(self, "Invalid Value", problem)
         except IndexError as e:
             logging.debug(
                 f"Suppressed exception: {e}"

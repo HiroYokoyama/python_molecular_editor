@@ -283,6 +283,7 @@ class AlignPlaneDialog(BasePickingDialog):
                 positions[i] = new_positions[i]
 
             self._update_molecule_geometry(positions)
+            self._push_undo()
             self.show_atom_labels()
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:

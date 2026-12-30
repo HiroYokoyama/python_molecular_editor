@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import logging
 from ..utils.suppress_log import suppress_log
+import copy
 import json
 import math
 import os
+import shutil
 import sys
 from typing import Any, Dict, Optional
 
@@ -118,7 +120,7 @@ class MainInitManager:
         self.settings_file = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {}  # Will be populated by load_settings
         self.load_settings()
-        self.host.initial_settings = self.settings.copy()
+        self.host.initial_settings = copy.deepcopy(self.settings)
         self.host.setWindowTitle("MoleditPy Ver. " + VERSION)
         self.host.setGeometry(100, 100, 1400, 800)
         self.host.set_molecule_data(MolecularData())
@@ -289,7 +291,10 @@ class MainInitManager:
 
     def load_command_line_file(self, file_path: str) -> None:
         """Open file specified by command-line argument"""
-        if not file_path or not os.path.exists(file_path):
+        if not file_path:
+            return
+        if not os.path.exists(file_path):
+            self.host.statusBar().showMessage(f"File not found: {file_path}")
             return
 
         # Helper for extension
@@ -316,7 +321,8 @@ class MainInitManager:
                     self.current_file_path = file_path
                     self.host.state_manager.update_window_title()
                     return  # Success
-                except Exception:  # plugins have full app access; any failure falls through to the next opener
+                except (Exception, SystemExit):
+                    # plugins have full app access; any failure falls through to the next opener
                     logging.warning(
                         "Plugin opener failed for '%s'",
                         opener_info.get("plugin", "Unknown"),
@@ -437,7 +443,8 @@ class MainInitManager:
             QMessageBox.information(
                 self.host, "Reset Complete", "All settings have been reset to defaults."
             )
-        except (AttributeError, RuntimeError, ValueError) as e:
+        except (AttributeError, RuntimeError, ValueError, OSError) as e:
+            logging.warning("Could not reset settings", exc_info=True)
             QMessageBox.warning(
                 self.host, "Reset Failed", f"Could not reset settings: {e}"
             )
@@ -487,6 +494,11 @@ class MainInitManager:
 
     def _sync_settings_to_menu_actions(self) -> None:
         """Synchronize menu action checked states with current settings."""
+        with suppress_log(AttributeError, RuntimeError, TypeError):
+            self.toggle_chiral_action.setChecked(
+                self.host.view_3d_manager.show_chiral_labels
+            )
+
         with suppress_log(AttributeError, RuntimeError, TypeError):
             # Optimization actions
             if hasattr(self, "opt3d_actions"):
@@ -561,7 +573,7 @@ class MainInitManager:
             logging.debug("Suppressed non-critical error", exc_info=True)
 
         # 4.5 Save initial settings copy for change detection
-        self.host.initial_settings = self.settings.copy()
+        self.host.initial_settings = copy.deepcopy(self.settings)
 
         # 5. Apply loaded settings to application state
         self.host.set_show_chiral_labels(self.settings.get("show_chiral_labels", False))
@@ -576,10 +588,20 @@ class MainInitManager:
         try:
             if not os.path.exists(self.settings_dir):
                 os.makedirs(self.settings_dir)
-            with open(self.settings_file, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f, indent=4)
+            # Replace the file only once the complete text is on the disk; the
+            # real path, so that a linked settings file stays a link
+            text = json.dumps(self.settings, indent=4)
+            destination = os.path.realpath(self.settings_file)
+            temporary_path = f"{destination}.tmp"
+            with open(temporary_path, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(destination):
+                shutil.copymode(destination, temporary_path)
+            os.replace(temporary_path, destination)
             self.settings_dirty = False
-            self.host.initial_settings = self.settings.copy()
+            self.host.initial_settings = copy.deepcopy(self.settings)
         except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
             logging.warning(f"Error saving settings: {e}")
 
@@ -828,6 +850,8 @@ class MainInitManager:
             if text == "C":
                 toolbar.addSeparator()
             action = QAction(text, self.host)
+            if mode == "select":
+                action.setIcon(self._create_tool_icon(mode))
             if mode != "atom_other":
                 action.setCheckable(True)
             if shortcut:
@@ -853,6 +877,7 @@ class MainInitManager:
             ("Single Bond", "bond_1_0", "1", "single"),
             ("Double Bond", "bond_2_0", "2", "double"),
             ("Triple Bond", "bond_3_0", "3", "triple"),
+            ("Dative Bond (donor → acceptor)", "bond_dative", "A", "dative"),
             ("Wedge Bond", "bond_1_1", "W", "wedge"),
             ("Dash Bond", "bond_1_2", "D", "dash"),
             ("Toggle R/S", "rs_label", "R", "rs_toggle"),
@@ -893,6 +918,7 @@ class MainInitManager:
 
         for text, mode, tooltip in ops:
             action = QAction(text, self.host)
+            action.setIcon(self._create_tool_icon(mode))
             action.setCheckable(True)
             action.setToolTip(tooltip)
             action.triggered.connect(lambda c, m=mode: self.host.ui_manager.set_mode(m))
@@ -983,20 +1009,8 @@ class MainInitManager:
             style_menu.addAction(action)
             style_group.addAction(action)
 
-        if self.host.plugin_manager and self.host.plugin_manager.custom_3d_styles:
-            style_menu.addSeparator()
-            for style_name in self.host.plugin_manager.custom_3d_styles:
-                if not any(a.text() == style_name for a in style_menu.actions()):
-                    action = QAction(style_name, self.host)
-                    action.setCheckable(True)
-                    action.setProperty("moleditpy_3d_style", style_name)
-                    action.triggered.connect(
-                        lambda checked=False, s=style_name: (
-                            self.host.view_3d_manager.set_3d_style(s)
-                        )
-                    )
-                    style_menu.addAction(action)
-                    style_group.addAction(action)
+        if self.host.plugin_manager:
+            self.plugin_menu_manager.update_style_menu_with_plugins()
 
     def _create_bond_icon(self, bond_type: str, size: int = 32) -> QIcon:
         """Generate a QIcon for a specific bond type."""
@@ -1023,6 +1037,20 @@ class MainInitManager:
             painter.drawLine(line)
             painter.drawLine(line.translated(offset))
             painter.drawLine(line.translated(-offset))
+        elif bond_type == "dative":
+            head = size * 0.34
+            painter.drawLine(p1, p2 - QPointF(head * 0.7, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        p2,
+                        p2 + QPointF(-head, head * 0.45),
+                        p2 + QPointF(-head * 0.8, 0),
+                        p2 + QPointF(-head, -head * 0.45),
+                    ]
+                )
+            )
         elif bond_type == "wedge":
             normal = line.unitVector().normalVector()
             offset = QPointF(normal.dx(), normal.dy()) * 5.0
@@ -1049,6 +1077,43 @@ class MainInitManager:
             offset = QPointF(normal.dx(), normal.dy()) * 3.0
             painter.drawPolygon(QPolygonF([p1z, p2z + offset, p2z - offset]))
             self._draw_icon_caption(painter, size, "R⇌S")
+
+        painter.end()
+        return QIcon(pixmap)
+
+    def _create_tool_icon(self, mode: str, size: int = 32) -> QIcon:
+        """Icon of the select, charge_plus, charge_minus or radical tool."""
+        fg = self._get_icon_foreground_color()
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(size / 32.0, size / 32.0)
+        pen = QPen(fg, 2)
+
+        if mode == "select":
+            # Three dash periods a side, shifted so that a dash turns each corner.
+            pen.setDashPattern([2, 4 / 3])
+            pen.setDashOffset(1)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            painter.setPen(pen)
+            painter.drawRect(QRectF(6, 6, 20, 20))
+        elif mode == "radical":
+            font = painter.font()
+            font.setPixelSize(20)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(pen)
+            painter.drawText(QRectF(3, 4, 20, 24), Qt.AlignmentFlag.AlignCenter, "C")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(fg))
+            painter.drawEllipse(QPointF(25.5, 16), 2.8, 2.8)
+        else:
+            painter.setPen(pen)
+            painter.drawEllipse(QPointF(16, 16), 9.5, 9.5)
+            painter.drawLine(QPointF(11, 16), QPointF(21, 16))
+            if mode == "charge_plus":
+                painter.drawLine(QPointF(16, 11), QPointF(16, 21))
 
         painter.end()
         return QIcon(pixmap)

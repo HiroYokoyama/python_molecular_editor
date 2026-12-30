@@ -115,6 +115,14 @@ def test_wheel_ctrl_zoom_out_scales_down(app):
     assert view.transform().m11() < mid
 
 
+def test_wheel_ctrl_sideways_does_not_zoom(app):
+    """Ctrl+sideways scroll (vertical delta 0) is not a scroll down."""
+    view, _ = _make_view(app)
+    before = view.transform().m11()
+    view.wheelEvent(_wheel_event(delta_y=0, ctrl=True))
+    assert view.transform().m11() == before
+
+
 def test_wheel_no_ctrl_passes_to_super(app):
     """Scroll without Ctrl passes the event to the parent class and leaves scale unchanged."""
     view, _ = _make_view(app)

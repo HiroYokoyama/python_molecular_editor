@@ -58,6 +58,12 @@ from ..core.project_validation import (
     validate_project_data,
     validate_raw_project_data,
 )
+from ..core.dative_bond import (
+    drawn_charge,
+    is_arrow,
+    parse_with_dative,
+    wedge_beside_arrows,
+)
 from ..core.spin_state import (
     estimate_charge_and_multiplicity,
     record_charge_and_multiplicity,
@@ -209,8 +215,11 @@ class IOManager:
                 return chosen.mol
             if records and records[0].mol is not None:
                 return records[0].mol
-        return Chem.MolFromMolBlock(
-            self._load_mol_block_text(file_path), sanitize=True, removeHs=False
+        mol_block = self._load_mol_block_text(file_path)
+        return parse_with_dative(
+            lambda sanitize: Chem.MolFromMolBlock(
+                mol_block, sanitize=sanitize, removeHs=False
+            )
         )
 
     @staticmethod
@@ -1127,8 +1136,9 @@ class IOManager:
 
             rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
             conf = mol.GetConformer()
-            rdmolops.WedgeMolBonds(mol, conf)
+            wedge_beside_arrows(mol)
 
+            self.host.ui_manager.ensure_2d_editable()
             SCALE_FACTOR = 50.0
             existing_atoms = self.host.state_manager.data.atoms
             if existing_atoms:
@@ -1165,7 +1175,7 @@ class IOManager:
                 atom_id = self.host.init_manager.scene.create_atom(
                     atom.GetSymbol(),
                     QPointF(scene_x, scene_y),
-                    charge=atom.GetFormalCharge(),
+                    charge=drawn_charge(atom),
                     radical=atom.GetNumRadicalElectrons(),
                 )
                 rdkit_idx_to_my_id[i] = atom_id
@@ -1191,6 +1201,7 @@ class IOManager:
                     ],
                     bond_order=drawn_bond_order(bond),
                     bond_stereo=stereo,
+                    bond_dative=is_arrow(bond),
                 )
 
             self.host.statusBar().showMessage(

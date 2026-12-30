@@ -232,7 +232,14 @@ class AlignmentDialog(QDialog, Dialog3DPickingMixin):
 
                 # Calculate rotation axis and angle
                 rotation_axis = np.cross(current_vector_normalized, target_axis)
-                rotation_axis_length = np.linalg.norm(rotation_axis)
+                rotation_axis_length = float(np.linalg.norm(rotation_axis))
+                if (
+                    rotation_axis_length <= 1e-10
+                    and np.dot(current_vector_normalized, target_axis) < 0
+                ):
+                    # Exactly opposite: half a turn about any perpendicular axis.
+                    rotation_axis = np.roll(target_axis, 1)
+                    rotation_axis_length = 1.0
 
                 if rotation_axis_length > 1e-10:  # Rotation required
                     rotation_axis = rotation_axis / rotation_axis_length

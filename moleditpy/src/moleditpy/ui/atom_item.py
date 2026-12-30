@@ -12,6 +12,7 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 import logging
+import math
 from typing import TYPE_CHECKING, Any, List, Optional
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -24,6 +25,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPainterPathStroker,
     QPen,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -243,8 +245,12 @@ class AtomItem(QGraphicsItem):
 
         # Include radical symbol area in calculation
         if self.radical > 0:
+            half_width = max(8, 5 * self.radical)
             radical_area = QRectF(
-                text_rect.center().x() - 8, text_rect.top() - 8, 16, 8
+                text_rect.center().x() - half_width,
+                text_rect.top() - 8,
+                2 * half_width,
+                8,
             )
             full_visual_rect = full_visual_rect.united(radical_area)
 
@@ -359,12 +365,48 @@ class AtomItem(QGraphicsItem):
         return scene_hit_radius(self.scene(), fallback=max(4.0, ATOM_RADIUS - 6.0) * 2)
 
     def shape(self) -> QPainterPath:
-        """Define the collision area: a fixed pixel radius, never the drawn label."""
+        """Define the collision area: a fixed pixel radius, never the drawn label.
+
+        Zoomed far out the circles of bonded atoms overlap; each then stops
+        halfway, so that hover and clicks take the nearest atom, not the topmost.
+        """
         scene_radius = self.hit_radius()
 
         path = QPainterPath()
-        path.addEllipse(QPointF(0, 0), scene_radius, scene_radius)
+        crowding = self._overlapping_neighbors(scene_radius)
+        if not crowding:
+            path.addEllipse(QPointF(0, 0), scene_radius, scene_radius)
+            return path
+
+        outline = []
+        for step in range(48):
+            angle = math.tau * step / 48
+            ux, uy = math.cos(angle), math.sin(angle)
+            reach = scene_radius
+            for vec in crowding:
+                toward = ux * vec.x() + uy * vec.y()
+                if toward > 0:
+                    halfway = (vec.x() ** 2 + vec.y() ** 2) / 2.0 / toward
+                    reach = min(reach, halfway)
+            outline.append(QPointF(ux * reach, uy * reach))
+        path.addPolygon(QPolygonF(outline))
+        path.closeSubpath()
         return path
+
+    def _overlapping_neighbors(self, radius: float) -> List[QPointF]:
+        """Vectors to the bonded atoms whose hit circle overlaps this one."""
+        vectors = []
+        for bond in self.bonds:
+            try:
+                partner = bond.atom2 if bond.atom1 is self else bond.atom1
+                if partner is None or sip_isdeleted_safe(partner):
+                    continue
+                vec = partner.pos() - self.pos()
+                if 1e-6 < math.hypot(vec.x(), vec.y()) < 2.0 * radius:
+                    vectors.append(vec)
+            except (AttributeError, RuntimeError, TypeError):
+                logging.debug("Hit shape skipped a neighbor", exc_info=True)
+        return vectors
 
     def paint(
         self,
@@ -449,24 +491,17 @@ class AtomItem(QGraphicsItem):
                         text_rect.right() + 2,
                         text_rect.top() + charge_rect.height() - 2,
                     )
-                painter.setPen(Qt.GlobalColor.black)
+                painter.setPen(QPen(color))
                 painter.drawText(charge_pos, charge_str)
 
             if self.radical > 0:
-                painter.setBrush(QBrush(Qt.GlobalColor.black))
+                painter.setBrush(QBrush(color))
                 painter.setPen(Qt.PenStyle.NoPen)
                 radical_pos_y = text_rect.top() - 5
-                if self.radical == 1:
-                    painter.drawEllipse(
-                        QPointF(text_rect.center().x(), radical_pos_y), 3, 3
-                    )
-                elif self.radical == 2:
-                    painter.drawEllipse(
-                        QPointF(text_rect.center().x() - 5, radical_pos_y), 3, 3
-                    )
-                    painter.drawEllipse(
-                        QPointF(text_rect.center().x() + 5, radical_pos_y), 3, 3
-                    )
+                # One dot per unpaired electron, 10 apart
+                first_x = text_rect.center().x() - 5 * (self.radical - 1)
+                for i in range(self.radical):
+                    painter.drawEllipse(QPointF(first_x + 10 * i, radical_pos_y), 3, 3)
 
         # Drawn even on a skeletal carbon, which has no symbol of its own.
         self._paint_rs_label(painter)

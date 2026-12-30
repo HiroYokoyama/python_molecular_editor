@@ -65,3 +65,29 @@ def test_startup_plugin_style_joins_exclusive_selection(window):
     assert [action for action in actions if action.isChecked()] == [actions[-1]]
     window.view_3d_manager.set_3d_style("Startup style")
     assert [action for action in actions if action.isChecked()] == [actions[-1]]
+
+
+def test_a_plugin_style_goes_with_its_plugin(window, monkeypatch):
+    """Its entry stayed checked, and the next draw showed atoms without bonds."""
+    manager = window.plugin_manager
+    view = window.view_3d_manager
+    drawn = []
+    monkeypatch.setattr(view, "draw_molecule_3d", drawn.append)
+    manager.custom_3d_styles["Test style"] = {"callback": lambda *_: None}
+    window.init_manager._add_3d_edit_actions(QToolBar(window))
+    _style_actions(window)[-1].trigger()
+
+    # A reload that keeps the plugin keeps the choice
+    window.init_manager.plugin_menu_manager.rebuild_plugin_menus()
+    assert view.current_3d_style == "Test style"
+    assert [a.text() for a in _style_actions(window) if a.isChecked()] == ["Test style"]
+
+    view.current_mol = object()
+    manager.custom_3d_styles.clear()
+    window.init_manager.plugin_menu_manager.rebuild_plugin_menus()
+    actions = _style_actions(window)
+    assert "Test style" not in [a.text() for a in actions]
+    assert view.current_3d_style == "ball_and_stick"
+    assert [a.text() for a in actions if a.isChecked()] == ["Ball & Stick"]
+    assert drawn == [view.current_mol]
+    view.current_mol = None

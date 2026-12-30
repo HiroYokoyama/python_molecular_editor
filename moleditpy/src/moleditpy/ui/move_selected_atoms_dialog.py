@@ -221,7 +221,7 @@ class MoveSelectedAtomsDialog(MoveDialogMixin, BasePickingDialog):
         Delegates to CustomInteractorStyle if atoms are selected.
         """
         plotter = self.main_window.view_3d_manager.plotter
-        if plotter is None or self.mol is None:
+        if plotter is None or self.mol is None or self._is_covered_by_newer_dialog():
             return False
 
         if obj != plotter.interactor:

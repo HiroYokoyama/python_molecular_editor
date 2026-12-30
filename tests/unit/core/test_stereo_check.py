@@ -14,6 +14,8 @@ from moleditpy.core.stereo_check import (
     actual_chirality,
     drawn_chirality,
     find_chirality_mismatches,
+    stereocenter_labels,
+    with_stereo_from_3d,
 )
 from moleditpy.utils.constants import ANGSTROM_PER_PIXEL
 
@@ -932,3 +934,47 @@ def test_pick_wedges_leaves_existing_wedges_alone():
     cl_dir = cl_bond.GetBondDir()
     md._pick_wedges(mol, {0: md.Chem.ChiralType.CHI_TETRAHEDRAL_CW})
     assert mol.GetBondBetweenAtoms(0, 1).GetBondDir() == cl_dir
+
+
+def _embedded(smiles):
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=11)
+    return mol
+
+
+def test_stereocenter_labels_use_the_rules_of_the_check():
+    """The old CIP code calls this center R, the 2D labels and the check S."""
+    mol = _embedded("C=C[C@H](C)C1CCCCC1")
+    assert stereocenter_labels(mol) == [(2, "S")]
+    for atom in mol.GetAtoms():
+        atom.SetIntProp("_original_atom_id", atom.GetIdx())
+    assert actual_chirality(mol) == {2: "S"}
+
+
+def test_stereocenter_labels_mark_a_center_without_configuration():
+    mol = Chem.MolFromSmiles("CC(O)F")
+    AllChem.Compute2DCoords(mol)
+    assert stereocenter_labels(mol) == [(1, "?")]
+    assert stereocenter_labels(Chem.MolFromSmiles("CCO")) == []
+
+
+def test_with_stereo_from_3d_reads_coordinates_on_a_copy():
+    mol = _embedded("C[C@H](O)F")
+    conf = mol.GetConformer()
+    for i, (x, y, z) in enumerate(conf.GetPositions()):
+        conf.SetAtomPosition(i, (float(-x), float(y), float(z)))
+    before = Chem.MolToSmiles(mol)
+    assert Chem.MolToSmiles(with_stereo_from_3d(mol)) != before
+    assert Chem.MolToSmiles(mol) == before
+
+
+def test_with_stereo_from_3d_survives_a_failing_perception(monkeypatch, caplog):
+    """The stored tags are better than no SMILES at all."""
+
+    def fail(_mol):
+        raise RuntimeError("no ring info")
+
+    monkeypatch.setattr(Chem, "AssignStereochemistryFrom3D", fail)
+    mol = _embedded("C[C@H](O)F")
+    assert Chem.MolToSmiles(with_stereo_from_3d(mol)) == Chem.MolToSmiles(mol)
+    assert "Stereo perception from 3D failed" in caplog.text

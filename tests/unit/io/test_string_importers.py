@@ -563,10 +563,6 @@ def test_rs_labelling_failure_still_loads(mock_parser_host, caplog):
     [
         ("CO~[Fe]", "drawn as single bond: O2-Fe3"),
         ("[Re]$[Re]", "drawn as single bond: Re1-Re2"),
-        (
-            "[NH3]->[Pt](Cl)(Cl)<-[NH3]",
-            "hydrogen count changed at N1 (3 to 2), N5 (3 to 2)",
-        ),
         ("[H][Rh]Cl", "hydrogen count changed at Rh1 (1 to 0)"),
     ],
 )
@@ -584,6 +580,8 @@ def test_smiles_import_names_what_the_drawing_cannot_keep(
 @pytest.mark.parametrize(
     "smiles",
     [
+        "[NH3]->[Pt](Cl)(Cl)<-[NH3]",
+        "[NH3]->[BH3]",
         "C1=CC=N(->[Cu+2])C=C1",
         "CN(C)(C)->[Zn+2]",
         "[C-]#[O+]->[Fe]",

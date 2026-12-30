@@ -29,11 +29,13 @@ The application maintains a strict separation between the persistent chemical da
 - **`bonds`**: A dictionary mapping an atom ID pair `(id1, id2)` to bond properties:
     - `"order"`: Bond order (1, 2, 3, 1.5).
     - `"stereo"`: Stereochemistry flag (0=None, 1=Wedge, 2=Dash, 3=Z, 4=E).
+    - `"dative"`: `True` on a dative (coordinate) bond, absent on any other (from 5.5.0). Such a bond has order 1 and stereo 0, so a reader that does not know the mark sees a plain single bond. As with a wedge, the key gives the direction: `(donor, acceptor)`.
 - **`adjacency_list`**: A dictionary mapping `atom_id` to a set of neighbor IDs for high-performance topological traversal.
 
 ### Key Operations
 - **`to_rdkit_mol()`**: The bridge to RDKit. It handles the reconstruction of a 3D-aware RDKit molecule object, preserving atom properties and explicit stereochemical directions (Wedges/Dashes).
 - **`add_atom()` / `add_bond()`**: the construction API. There is no reverse `from_rdkit_mol()` method — importers and the 2D scene populate `MolecularData` incrementally through these calls.
+- **Dative bonds** (`core/dative_bond.py`): `to_rdkit_mol()` gives RDKit a `DATIVE` bond where the acceptor is a metal. RDKit counts a dative bond toward the acceptor's valence, which is wrong for main-group elements (it rejects F₃B←OEt₂), so there the bond becomes a single bond from donor(+1) to acceptor(−1). The charges in `atoms` stay as drawn.
 
 ### The 3D molecule
 The structure in the 3D view is a separate RDKit molecule, `View3DManager.current_mol`. A conversion builds it from `MolecularData`; files and plugins can set it directly. Its molecule, atom and bond properties are part of undo snapshots and project files. The host uses these:
@@ -71,4 +73,5 @@ Renders the element symbol and related notations.
 Renders a line or wedge between two `AtomItem` objects.
 - **Order Rendering**: Renders single, double, triple, and aromatic (dashed) bonds. 
 - **Stereo Rendering**: Implements filled wedges and hashed dashes for stereochemical visualization.
+- **Dative Rendering**: An arrow from `atom1` (donor) to `atom2` (acceptor) where `dative` is set.
 - **Dynamic Layout**: Automatically updates its start and end points as the connected `AtomItem`s are moved on the canvas.

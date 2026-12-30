@@ -28,7 +28,24 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from .atom_item import AtomItem
 from .bond_item import BondItem
+from .move_dialog_mixin import MoveDialogMixin
+from .move_selected_atoms_dialog import MoveSelectedAtomsDialog
 from .save_path import check_writable, complete_save_path, confirm_overwrite
+
+# Spheres that mark a selection; an aid on the screen, not part of the model.
+_HIGHLIGHT_ACTORS = (
+    "selection_highlight",
+    MoveDialogMixin.HIGHLIGHT_ACTOR,
+    MoveSelectedAtomsDialog.HIGHLIGHT_ACTOR,
+)
+
+
+def _belongs_to_model(actor_name: str, actor: Any) -> bool:
+    """Return False for selection highlights and hidden actors."""
+    if actor_name in _HIGHLIGHT_ACTORS:
+        return False
+    visibility = getattr(actor, "GetVisibility", None)
+    return visibility is None or bool(visibility())
 
 
 # --- Class Definition ---
@@ -271,7 +288,9 @@ class ExportManager:
             renderer = self.host.view_3d_manager.plotter.renderer
             actors = renderer.actors
 
-            for _actor_name, actor in actors.items():
+            for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Attempt to get polydata from VTK actor
                     mesh = None
@@ -380,7 +399,9 @@ class ExportManager:
             renderer = self.host.view_3d_manager.plotter.renderer
             actors = renderer.actors
 
-            for _actor_name, actor in actors.items():
+            for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Attempt to get polydata from VTK actor
                     mesh = None
@@ -455,6 +476,8 @@ class ExportManager:
             actor_count = 0
 
             for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Reset mesh for each actor
                     mesh = None
