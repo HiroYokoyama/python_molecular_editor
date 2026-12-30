@@ -65,7 +65,7 @@ def _drawn_tetrahedral(atom: Chem.Atom) -> bool:
 
     Four of them are the perspective drawing of a square.
     """
-    wedges = sum(
+    wedges: int = sum(
         bond.GetBeginAtomIdx() == atom.GetIdx()
         and (
             bond.GetPropsAsDict().get("_MolFileBondStereo") in (1, 6)
