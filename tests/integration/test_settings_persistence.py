@@ -52,6 +52,7 @@ def test_an_interrupted_write_leaves_the_settings_file_alone(settings, monkeypat
     monkeypatch.setattr(os, "fsync", MagicMock(side_effect=OSError("disk full")))
     manager.save_settings()
     assert disk() == before
+    assert os.listdir(manager.settings_dir) == ["settings.json"]
 
     monkeypatch.undo()
     manager.save_settings()
@@ -73,6 +74,20 @@ def test_a_linked_settings_file_stays_a_link_with_its_mode(settings, tmp_path):
     assert os.path.islink(manager.settings_file)
     assert json.loads(target.read_text())["plugin.Sett.count"] == 1
     assert target.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs file modes")
+def test_the_temporary_settings_file_is_private(settings, monkeypatch):
+    manager, disk, context = settings
+    modes = []
+    monkeypatch.setattr(
+        os, "fsync", lambda fd: modes.append(os.fstat(fd).st_mode & 0o777)
+    )
+    context.set_setting("count", 1)
+    manager.save_settings()
+
+    assert modes == [0o600]
+    assert disk()["plugin.Sett.count"] == 1
 
 
 def test_a_list_changed_in_place_and_stored_again_is_saved(settings):
