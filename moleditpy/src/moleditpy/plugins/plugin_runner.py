@@ -112,7 +112,7 @@ def installed_plugins(manager: Optional[PluginManager] = None) -> List[Installed
         dirs[:] = sorted(
             d for d in dirs if not d.startswith("__") and not d.startswith(".")
         )
-        if "__init__.py" in files:
+        if "__init__.py" in files and root != manager.plugin_dir:
             dirs[:] = []
             add(
                 os.path.join(root, "__init__.py"),

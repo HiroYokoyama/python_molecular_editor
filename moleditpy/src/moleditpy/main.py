@@ -351,6 +351,9 @@ def main() -> None:
         if not os.path.exists(plugin_path):
             print(f"Error: Plugin path not found: {plugin_path}")
             sys.exit(1)
+        if os.path.basename(plugin_path) == "__init__.py":
+            # The package is its folder, as in PluginManager.install_plugin
+            plugin_path = os.path.dirname(plugin_path)
 
         # Relative: an absolute "moleditpy" import would pick up the other
         # package when both the main and Linux builds are installed.

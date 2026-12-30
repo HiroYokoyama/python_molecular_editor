@@ -521,13 +521,23 @@ class PluginManagerWindow(QDialog):
                     init_path, fallback_name=os.path.basename(dest_path)
                 )
                 filepath = init_path
-            else:
-                py_files = sorted(
-                    name for name in os.listdir(dest_path) if name.endswith(".py")
-                )
-                if len(py_files) == 1:
-                    filepath = os.path.join(dest_path, py_files[0])
-                    info = self.plugin_manager.get_plugin_info_safe(filepath)
+            elif self.plugin_manager.last_installed_entries:
+                # A category folder: one row for each plugin that came with it
+                for entry_path in self.plugin_manager.last_installed_entries:
+                    folder, name = os.path.split(entry_path)
+                    if name == "__init__.py":
+                        name = os.path.basename(folder)
+                    self._add_pending_row(
+                        entry_path,
+                        self.plugin_manager.get_plugin_info_safe(
+                            entry_path, fallback_name=name
+                        ),
+                    )
+                return
+        self._add_pending_row(filepath, info)
+
+    def _add_pending_row(self, filepath: str, info: dict[str, Any]) -> None:
+        """Add or replace the pending row of the plugin file *filepath*."""
         entry = {
             "name": info.get("name", "Unknown"),
             "version": info.get("version", ""),
