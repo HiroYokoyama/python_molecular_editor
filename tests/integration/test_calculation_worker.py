@@ -10,6 +10,7 @@ from rdkit.Chem import AllChem, rdDepictor, rdForceFieldHelpers, rdMolTransforms
 from moleditpy.ui.calculation_worker import CalculationWorker
 from moleditpy.core.mol_geometry import calculate_dihedral
 from moleditpy.core.molecular_data import MolecularData
+from moleditpy.core.spin_state import estimate_charge_and_multiplicity
 from moleditpy.ui.angle_dialog import AngleDialog
 from moleditpy.ui.bond_length_dialog import BondLengthDialog
 from PySide6.QtCore import QPointF
@@ -640,6 +641,28 @@ def test_worker_halt_error_not_caught_by_generic():
             raise WorkerHaltError("Halted")
         except WorkerHaltError:
             raise
+
+
+@pytest.mark.parametrize("mode", ["fallback", "direct"])
+@pytest.mark.parametrize("radical", [0, 1])
+def test_conversion_keeps_the_radicals_of_a_metal_with_arrows(
+    qtbot, app, mode, radical
+):
+    """[Mg(H2O)6]2+ came out as a triplet, as RDKit counts the arrows."""
+    data = MolecularData()
+    data.add_atom("Mg", QPointF(0, 0), 2 - radical, radical)
+    for i in range(6):
+        angle = math.radians(60 * i)
+        data.add_atom("O", QPointF(75 * math.cos(angle), 75 * math.sin(angle)))
+        data.add_bond(i + 1, 0, dative=True)
+    worker = CalculationWorker()
+
+    with qtbot.waitSignal(worker.finished, timeout=30000) as blocker:
+        worker.run_calculation(data.to_mol_block(), {"conversion_mode": mode})
+
+    mol = blocker.args[0][1]
+    assert mol.GetNumAtoms() == 19
+    assert estimate_charge_and_multiplicity(mol) == (2 - radical, 1 + radical)
 
 
 def test_iterative_optimize_mmff(app):
