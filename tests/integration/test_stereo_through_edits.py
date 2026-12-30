@@ -314,6 +314,27 @@ def test_deleting_one_drawn_hydrogen_keeps_the_stereocenter(window, tmp_path):
     _items_match_data(window)
 
 
+def test_wedge_moved_to_a_bond_drawn_toward_the_center_points_the_right_way(window):
+    """A plain bond's item may run against its key; its new wedge must not."""
+    scene = window.init_manager.scene
+    center = scene.create_atom("C", QPointF(0, 0))
+    others = [("O", 75, 0), ("N", 0, 75), ("C", -75, 0), ("H", 0, -75)]
+    for symbol, x, y in others:
+        atom_id = scene.create_atom(symbol, QPointF(x, y))
+        ends = [scene.atom_items[atom_id], scene.atom_items[center]]
+        if symbol == "H":
+            scene.create_bond(*reversed(ends), bond_stereo=1)
+        else:
+            scene.create_bond(*ends)
+    window.edit_actions_manager.push_undo_state()
+
+    scene.delete_items({scene.atom_items[atom_id]})
+
+    bonds = window.state_manager.data.bonds
+    assert any(bond["stereo"] in (1, 2) for bond in bonds.values())
+    _items_match_data(window)
+
+
 def test_remove_hydrogens_after_a_substituent_was_drawn_onto_a_full_atom(window):
     """While one carbon has five bonds, the other centers still keep theirs."""
     ids = _draw(window, _layout(MENTHOL, seed=1, mirror=True))

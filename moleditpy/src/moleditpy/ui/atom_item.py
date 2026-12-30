@@ -245,7 +245,7 @@ class AtomItem(QGraphicsItem):
 
         # Include radical symbol area in calculation
         if self.radical > 0:
-            half_width = max(8, 5 * self.radical)
+            half_width = max(8, 5 * self._radical_dots())
             radical_area = QRectF(
                 text_rect.center().x() - half_width,
                 text_rect.top() - 8,
@@ -408,6 +408,10 @@ class AtomItem(QGraphicsItem):
                 logging.debug("Hit shape skipped a neighbor", exc_info=True)
         return vectors
 
+    def _radical_dots(self) -> int:
+        """Dots to draw; a project file can hold any number of electrons."""
+        return min(self.radical, 8)
+
     def paint(
         self,
         painter: Optional[QPainter],
@@ -499,8 +503,9 @@ class AtomItem(QGraphicsItem):
                 painter.setPen(Qt.PenStyle.NoPen)
                 radical_pos_y = text_rect.top() - 5
                 # One dot per unpaired electron, 10 apart
-                first_x = text_rect.center().x() - 5 * (self.radical - 1)
-                for i in range(self.radical):
+                dots = self._radical_dots()
+                first_x = text_rect.center().x() - 5 * (dots - 1)
+                for i in range(dots):
                     painter.drawEllipse(QPointF(first_x + 10 * i, radical_pos_y), 3, 3)
 
         # Drawn even on a skeletal carbon, which has no symbol of its own.
