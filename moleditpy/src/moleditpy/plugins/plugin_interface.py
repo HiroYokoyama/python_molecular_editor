@@ -390,6 +390,24 @@ class PluginContext:
         """
         self._manager.register_3d_style(self._plugin_name, style_name, callback)
 
+    def register_after_draw_handler(
+        self, callback: Callable[[Optional[Chem.Mol]], None]
+    ) -> None:
+        """
+        Register a callback to be called each time the 3D molecule was drawn.
+
+        A draw clears the 3D scene, and what a plugin added to it. Unlike a
+        3D style, which draws the molecule itself, this leaves the molecule
+        alone and runs with every style, so use it to add an overlay again.
+
+        Args:
+            callback: Function taking (rdkit_mol) -> None, with the molecule
+                      that was drawn, or None when the view was cleared.
+                      If it draws the molecule again, the handlers are not
+                      called for that draw.
+        """
+        self._manager.register_after_draw_handler(self._plugin_name, callback)
+
     def register_document_reset_handler(self, callback: Callable[[], None]) -> None:
         """
         Register a callback to be called when a new document is created (File→New).

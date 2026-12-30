@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Plugin API: `context.register_after_draw_handler(callback)` calls the plugin each time the 3D molecule was drawn, in any style, or the view was cleared. A redraw removes everything plugins added to the scene; a plugin can now add its overlay again right away instead of polling for it or replacing the draw method.
+
 ## [5.4.0] - 2026-12-10
 
 ### Fixed
