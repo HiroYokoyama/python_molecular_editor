@@ -126,7 +126,7 @@ def drawn_handedness(data: MolecularData, label_only: bool = False) -> Dict[int,
 
 
 def kept_stereo(
-    before: MolecularData, after: MolecularData
+    before: MolecularData, after: MolecularData, renew_all: bool = False
 ) -> Tuple[Dict[Tuple[int, int], int], Dict[Any, Optional[str]]]:
     """What to redraw so that an edit keeps the configuration of its centers.
 
@@ -139,7 +139,8 @@ def kept_stereo(
     None where the center has no R/S any more. A center with only a label gets
     no wedge, unless no letter can state its configuration any more. Centers
     whose substituents did not change, and atoms that are no stereocenter after
-    the edit, are left alone.
+    the edit, are left alone; with *renew_all* the former get their letter too,
+    as a copy has no undo step that compares it with the original.
     """
     old, new = _heavy_neighbors(before), _heavy_neighbors(after)
     changed = {
@@ -150,13 +151,13 @@ def kept_stereo(
         if atom_id in before.atoms and atom_id in after.atoms
     }
     moved = {i: _replacement_is_odd(old[i], new[i]) for i in changed}
-    if all(odd is None for odd in moved.values()):
+    if not renew_all and all(odd is None for odd in moved.values()):
         return {}, {}
     hands = drawn_handedness(before, label_only=True)
     wanted = {
         i: hand != moved[i] for i, hand in hands.items() if moved.get(i) is not None
     }
-    if not wanted:
+    if not wanted and not renew_all:
         return {}, {}
     if after.to_rdkit_mol(use_rs_labels=False) is None:
         after = _without_surplus_hydrogens(after)
@@ -164,8 +165,11 @@ def kept_stereo(
     wanted = {i: hand for i, hand in wanted.items() if i in possible}
     wedges = wedges_for_handedness(after, wanted)
     unchanged = {i: hand for i, hand in hands.items() if i in possible - changed}
+    known = {**unchanged, **wanted}
     letters = _letters_for_handedness(
-        _with_bonds(after, _wedged_bonds(after.bonds, wedges)), wanted, unchanged
+        _with_bonds(after, _wedged_bonds(after.bonds, wedges)),
+        known,
+        known if renew_all else wanted,
     )
     wedged = {key[0] for key, b in before.bonds.items() if b.get("stereo") in (1, 2)}
     label_only = {i for i, letter in letters.items() if letter and i not in wedged}
@@ -194,7 +198,7 @@ def copied_part(data: MolecularData, atom_ids: Set[int]) -> MolecularData:
     part = snapshot(data)
     part.atoms = {i: atom for i, atom in part.atoms.items() if i in atom_ids}
     part.bonds = {k: bond for k, bond in part.bonds.items() if atom_ids.issuperset(k)}
-    wedges, letters = kept_stereo(data, part)
+    wedges, letters = kept_stereo(data, part, renew_all=True)
     part.bonds = _wedged_bonds(part.bonds, wedges)
     _set_labels(part, letters)
     _set_labels(
@@ -245,18 +249,17 @@ def _replacement_is_odd(old: Set[int], new: Set[int]) -> Optional[bool]:
 
 
 def _letters_for_handedness(
-    data: MolecularData, wanted: Dict[int, bool], unchanged: Dict[int, bool]
+    data: MolecularData, known: Dict[int, bool], centers: Iterable[int]
 ) -> Dict[Any, Optional[str]]:
-    """R/S letter that each labelled center of *wanted* has with that handedness.
+    """R/S letter that each labelled one of *centers* has.
 
-    It can depend on the other centers. Their handedness is *unchanged*, while
-    the edit may have made their letters wrong. None where a center has none.
-    Empty when the letters cannot be read.
+    It can depend on the other centers, so the handedness of all of them is
+    *known*: the edit may have made their letters wrong. None where a center has
+    none. Empty when the letters cannot be read.
     """
-    labelled = [i for i in wanted if data.atoms[i].get("rs") in RS_LABELS]
+    labelled = [i for i in centers if data.atoms[i].get("rs") in RS_LABELS]
     if not labelled:
         return {}
-    known = {**unchanged, **wanted}
     others = _with_bonds(data, data.bonds)
     others.atoms = {
         i: {k: v for k, v in atom.items() if k != "rs"} if i in known else atom
@@ -265,7 +268,7 @@ def _letters_for_handedness(
     mol = others.to_rdkit_mol()
     if mol is None:
         return {}
-    centers: Dict[int, int] = {}
+    index: Dict[int, int] = {}
     Chem.AssignChiralTypesFromBondDirs(mol)
     _clear_impossible_tags(mol, data)
     for atom in mol.GetAtoms():
@@ -273,14 +276,14 @@ def _letters_for_handedness(
         if atom_id in known:
             atom.SetChiralTag(_tag_for_handedness(atom, known[atom_id]))
         if atom_id in labelled:
-            centers[atom.GetIdx()] = atom_id
+            index[atom.GetIdx()] = atom_id
     try:
-        rdCIPLabeler.AssignCIPLabels(mol, list(centers), [], _MAX_CIP_ITERATIONS)
+        rdCIPLabeler.AssignCIPLabels(mol, list(index), [], _MAX_CIP_ITERATIONS)
     except (RuntimeError, ValueError) as e:
         logging.debug("CIP labels of the edited structure not read: %s", e)
         return {}
     letters: Dict[Any, Optional[str]] = {}
-    for idx, atom_id in centers.items():
+    for idx, atom_id in index.items():
         atom = mol.GetAtomWithIdx(idx)
         code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else None
         letters[atom_id] = code if code in RS_LABELS else None
@@ -401,7 +404,36 @@ def _rewedged(
             best, fewest = candidate, left
         if not left:
             break
-    return best
+    return _wedge_by_trial(data, best, wanted) if fewest else best
+
+
+def _wedge_by_trial(
+    data: MolecularData, bonds: Bonds, wanted: Dict[int, bool]
+) -> Bonds:
+    """*bonds* with a wedge or hash on the first bond that makes a center right.
+
+    For the centers left over, for example where a wedge of a neighbor ends:
+    every free bond is tried, as long as no other center reads differently.
+    """
+    mol = _with_bonds(data, bonds).to_rdkit_mol(use_rs_labels=False)
+    if mol is None:
+        return bonds
+    read = _handedness(mol)
+    for center in _wrong_centers(data, bonds, wanted):
+        expected = {**read, center: wanted[center]}
+        for key, bond in list(bonds.items()):
+            if center not in key or bond.get("stereo") or bond.get("order") != 1:
+                continue
+            if is_dative(bond):
+                continue
+            other = key[1] if key[0] == center else key[0]
+            rest = {k: b for k, b in bonds.items() if k != key}
+            trials = [{**rest, (center, other): dict(bond, stereo=s)} for s in (1, 2)]
+            found = [t for t in trials if not _wrong_centers(data, t, expected)]
+            if found:
+                bonds, read = found[0], expected
+                break
+    return bonds
 
 
 def _graph(

@@ -165,6 +165,8 @@ def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> List[int]:
         return []
     probe = Chem.Mol(mol)
     try:
+        # The wedges may tell the substituents on one end apart
+        Chem.AssignChiralTypesFromBondDirs(probe, replaceExistingTags=False)
         assign_cip_labels(probe, bonds=list(wanted))
     except (RuntimeError, ValueError) as e:
         logging.warning("CIP labelling for E/Z labels failed: %s", e)
