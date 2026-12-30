@@ -1361,3 +1361,137 @@ def test_constraint_on_an_untyped_metal_bond_wins_over_its_hold(make_dialog):
         "Constrained optimization finished "
         "(no UFF parameters for Zn: bond lengths kept)."
     )
+
+
+_AROUND_METAL = {
+    "linear": [(1, 0, 0), (-1, 0, 0)],
+    "trigonal": [(1, 0, 0), (-0.5, 0.866, 0), (-0.5, -0.866, 0)],
+    "square": [(1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0)],
+    "tetrahedral": [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)],
+    "octahedral": [
+        (1, 0, 0),
+        (0, 1, 0),
+        (-1, 0, 0),
+        (0, -1, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+    ],
+}
+
+
+def _metal_chloride(shape, length):
+    """A chloride of a metal without UFF parameters (atom 0 is the metal)."""
+    import numpy as np
+    from rdkit import Chem
+
+    directions = np.array(_AROUND_METAL[shape], dtype=float)
+    # Not quite regular: a minimizer cannot leave a perfectly straight line.
+    directions += 0.04 * np.sin(np.arange(directions.size)).reshape(-1, 3)
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    mol = Chem.MolFromSmiles("[Ir]" + "(Cl)" * (len(directions) - 1) + "Cl")
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    for i, direction in enumerate(directions, 1):
+        conf.SetAtomPosition(i, (direction * length).tolist())
+    mol.AddConformer(conf)
+    return mol
+
+
+def _shape_around_metal(mol):
+    """Bond lengths and angles at atom 0."""
+    from itertools import combinations
+    from rdkit.Chem import rdMolTransforms
+
+    conf = mol.GetConformer()
+    ligands = range(1, mol.GetNumAtoms())
+    lengths = [rdMolTransforms.GetBondLength(conf, 0, i) for i in ligands]
+    angles = {
+        (i, j): rdMolTransforms.GetAngleDeg(conf, i, 0, j)
+        for i, j in combinations(ligands, 2)
+    }
+    return lengths, angles
+
+
+@pytest.mark.parametrize("change", [-0.4, 0.4])
+@pytest.mark.parametrize("constrain_all", [True, False])
+@pytest.mark.parametrize("shape", list(_AROUND_METAL))
+def test_metal_ligand_distances_are_reached_in_one_run(
+    make_dialog, shape, constrain_all, change
+):
+    """The other ligands keep their bond lengths and all angles stay."""
+    mol = _metal_chloride(shape, 2.4)
+    count = mol.GetNumAtoms() - 1
+    changed = range(1, count + 1) if constrain_all else [1]
+    before = _shape_around_metal(mol)[1]
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Distance", [0, i], 2.4 + change, 1.0e5] for i in changed],
+    )
+    assert "not reached" not in _run(dlg)
+    lengths, angles = _shape_around_metal(mol)
+    expected = [2.4 + change if i in changed else 2.4 for i in range(1, count + 1)]
+    assert lengths == pytest.approx(expected, abs=0.02)
+    assert angles == pytest.approx(before, abs=12)
+
+
+@pytest.mark.parametrize(
+    "shape, value",
+    [
+        ("linear", 120.0),
+        ("trigonal", 100.0),
+        ("trigonal", 140.0),
+        ("square", 75.0),
+        ("square", 105.0),
+        ("tetrahedral", 90.0),
+        ("tetrahedral", 130.0),
+        ("octahedral", 75.0),
+        ("octahedral", 105.0),
+    ],
+)
+def test_angle_at_a_metal_is_reached_and_the_ligands_stay_apart(
+    make_dialog, shape, value
+):
+    mol = _metal_chloride(shape, 2.3)
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Angle", [1, 0, 2], value, 1.0e5]],
+    )
+    assert "not reached" not in _run(dlg)
+    lengths, angles = _shape_around_metal(mol)
+    assert lengths == pytest.approx([2.3] * len(lengths), abs=0.02)
+    assert angles.pop((1, 2)) == pytest.approx(value, abs=1)
+    assert min(angles.values(), default=180) > 70
+
+
+def test_distance_of_two_ligands_makes_the_others_give_way(make_dialog):
+    mol = _metal_chloride("square", 2.3)
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Distance", [1, 2], 3.65, 1.0e5]],
+    )
+    assert "not reached" not in _run(dlg)
+    lengths, angles = _shape_around_metal(mol)
+    assert lengths == pytest.approx([2.3] * 4, abs=0.02)
+    assert min(angles.values()) > 70
+
+
+def test_square_planar_tag_does_not_hold_a_constrained_length(make_dialog):
+    """Its pairs of opposite ligands stay on straight lines."""
+    from rdkit import Chem
+
+    mol = _metal_chloride("square", 2.4)
+    mol = Chem.Mol(mol)
+    metal = mol.GetAtomWithIdx(0)
+    metal.SetChiralTag(Chem.ChiralType.CHI_SQUAREPLANAR)
+    metal.SetIntProp("_chiralPermutation", 1)
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Distance", [0, 1], 1.9, 1.0e5]],
+    )
+    assert "not reached" not in _run(dlg)
+    lengths, angles = _shape_around_metal(mol)
+    assert lengths == pytest.approx([1.9, 2.4, 2.4, 2.4], abs=0.02)
+    assert angles[(1, 3)] > 170 and angles[(2, 4)] > 170

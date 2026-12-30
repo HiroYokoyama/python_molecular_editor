@@ -636,8 +636,10 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                     ff,
                     optimization_mol,
                     {
-                        frozenset((const[1][0], const[1][-1]))
-                        for const in self.constraints
+                        frozenset((atoms[0], atoms[-1])): (
+                            float(value) if const_type == "Distance" else None
+                        )
+                        for const_type, atoms, value, *_force in self.constraints
                     },
                 )
 
