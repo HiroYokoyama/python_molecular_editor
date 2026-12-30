@@ -105,6 +105,10 @@ class StateManager:
         self._unread_plugins: Set[str] = set()  # plugins whose load handler failed
         # Last entry read or written per plugin, for a save handler that fails
         self._known_plugin_data: Dict[str, Any] = {}
+        # Plugins with an entry in the project as it was opened or last saved
+        self._plugins_in_project: Set[str] = set()
+        # Data of missing plugins that have none; kept for them, but not saved
+        self._withheld_plugin_data: Dict[str, Any] = {}
         self.dragged_atom_info: Optional[Dict[str, Any]] = None
         self.saved_state: Optional[Dict[str, Any]] = None
 
@@ -620,6 +624,7 @@ class StateManager:
 
         # Plugin State Persistence (Phase 3)
         plugin_data = self.collect_plugin_data()
+        self._plugins_in_project = set(plugin_data)
         if plugin_data:
             json_data["plugins"] = plugin_data
 
@@ -630,6 +635,8 @@ class StateManager:
         self._preserved_plugin_data = {}
         self._unread_plugins = set()
         self._known_plugin_data = {}
+        self._plugins_in_project = set()
+        self._withheld_plugin_data = {}
 
     def collect_plugin_data(self) -> Dict[str, Any]:
         """Return the plugin entries of the document, as they go into a project."""
@@ -671,6 +678,7 @@ class StateManager:
         plugin without data, or one that still has it, is left alone.
         """
         self.reset_plugin_data()
+        self._plugins_in_project = set(plugin_data)
         pm = getattr(self.host, "plugin_manager", None)
         for name, p_state in plugin_data.items():
             # A copy, as the handler may change what it is given
@@ -708,9 +716,21 @@ class StateManager:
             return False
 
     def restore_plugin_data(self, plugin_data: Dict[str, Any]) -> None:
-        """Hand the data collected before a plugin reload to the new plugins."""
+        """Hand the data collected before a plugin reload to the new plugins.
+
+        The data of a plugin that is gone stays in the project only if the
+        project held data of it before: it may be personal, and the plugin was
+        perhaps disabled to keep it out of the file.
+        """
         was_modified = self.has_unsaved_changes
-        self._load_plugin_data(plugin_data, reloaded=True)
+        in_project = self._plugins_in_project
+        self._load_plugin_data(
+            {**self._withheld_plugin_data, **plugin_data}, reloaded=True
+        )
+        self._plugins_in_project = in_project
+        for name in set(self._preserved_plugin_data) - in_project:
+            if name not in self._unread_plugins:
+                self._withheld_plugin_data[name] = self._preserved_plugin_data.pop(name)
         if self.has_unsaved_changes != was_modified:
             # Restoring the state is no change to the document
             self.has_unsaved_changes = was_modified
