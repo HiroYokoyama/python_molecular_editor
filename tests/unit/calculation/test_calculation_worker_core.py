@@ -3,8 +3,9 @@
 import pytest
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem import AllChem, rdDistGeom
-from moleditpy.ui.calculation_worker import CalculationWorker
+from rdkit.Chem import AllChem, rdDepictor, rdDistGeom
+from moleditpy.core.metal_arrangement import read_arrangements, tag_arrangements
+from moleditpy.ui.calculation_worker import CalculationWorker, _embed_parameters
 from unittest.mock import patch
 
 
@@ -534,3 +535,14 @@ def test_a_metal_that_does_not_embed_costs_only_a_few_random_tries(monkeypatch):
     assert not CalculationWorker()._run_rdkit_workflow(mol, {}, {}, helpers)
     # The first attempt, a few random ones, and the fallback as for all molecules
     assert calls == [(False, 0), (True, 10), (False, 0)]
+
+
+def test_torsion_rules_are_off_for_a_planar_chelate():
+    """The rules are for organic rings and crush its rings."""
+    mol = Chem.MolFromSmiles("O=C1C[NH2]->[Pt]2(O1)<-[NH2]CC(=O)O2")
+    rdDepictor.Compute2DCoords(mol)
+    params = _embed_parameters(mol)
+    assert params.useExpTorsionAnglePrefs and params.useBasicKnowledge
+    tag_arrangements(mol, read_arrangements(mol))
+    params = _embed_parameters(mol)
+    assert not params.useExpTorsionAnglePrefs and not params.useBasicKnowledge
