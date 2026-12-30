@@ -166,7 +166,9 @@ def opposite_ligands(atom: Chem.Atom) -> List[Tuple[int, int]]:
         return []
     ligands = [bond.GetOtherAtomIdx(atom.GetIdx()) for bond in atom.GetBonds()]
     permutation = atom.GetIntProp(_PERMUTATION)
-    k = next(k for k, p in _PERMUTATION_OF_OPPOSITE.items() if p == permutation)
+    k = next((k for k, p in _PERMUTATION_OF_OPPOSITE.items() if p == permutation), 0)
+    if len(ligands) != 4 or not k:
+        return []  # one is an implicit hydrogen or missing, or a bare "@SP"
     rest = [ligands[i] for i in range(1, 4) if i != k]
     return [(ligands[0], ligands[k]), (rest[0], rest[1])]
 
