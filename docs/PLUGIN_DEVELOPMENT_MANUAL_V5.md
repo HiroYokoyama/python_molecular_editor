@@ -422,6 +422,7 @@ def open_my_format(path):
         return False                 # cancelled
     context.current_molecule = mol
     context.enter_3d_viewer_mode()
+    context.reset_3d_camera()
     context.finish_new_document(path)
 ```
 
@@ -810,7 +811,7 @@ def highlight_selection(context):
 | `mw.settings.get(key)` | `context.get_setting(key)` |
 | `mw.state_manager.has_unsaved_changes = True` + `mw.state_manager.update_window_title()` | `context.mark_project_modified()` |
 | `mw.init_manager.current_file_path = p` (title never repaints) | `context.set_current_file(p)` |
-| `mw.edit_actions_manager.clear_all()` | `context.new_document()`, then `context.finish_new_document(p)` |
+| `mw.edit_actions_manager.clear_all()` | `if context.new_document():` draw the structure, then `context.finish_new_document(p)`. On `False`, stop: the user kept the document |
 | `mw.current_file_path` (not an attribute — always empty) | `context.get_current_file()` |
 | `mw.state_manager.update_realtime_info()` + `mw.edit_actions_manager.update_undo_redo_actions()` + `mw.state_manager.update_window_title()` | `context.refresh_ui()` |
 | `mw.view_3d_manager.fit_to_view()` | `context.fit_2d_view()` |
