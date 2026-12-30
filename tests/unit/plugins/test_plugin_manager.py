@@ -1462,6 +1462,36 @@ def test_a_package_does_not_take_over_a_category_folder(installer, tmp_path):
     assert _read_files(plugins) == {"Analysis/a.py": "A = 1"}
 
 
+def test_a_refused_category_install_changes_nothing(installer, tmp_path):
+    """The conflict is in the last folder, after files that could be replaced."""
+    pm, plugins = installer
+    old = {"Analysis/a.py": "A = 1", "Analysis/z/existing.py": "Z = 1"}
+    _write_files(plugins, old)
+    files = {"a.py": "A = 2", "z/__init__.py": ""}
+
+    success, msg = pm.install_plugin(_source(tmp_path, "folder", "Analysis", files))
+
+    assert not success
+    assert "'z' already holds other plugins" in msg
+    assert _read_files(plugins) == old
+    assert pm.last_installed_entries == []
+
+
+def test_a_package_update_may_turn_its_folder_into_a_subpackage(installer, tmp_path):
+    """Files inside a package are not plugins, so they are no conflict."""
+    pm, plugins = installer
+    _write_files(plugins / "tool", {"__init__.py": "V = 1", "sub/part.py": ""})
+    files = {"__init__.py": "V = 2", "sub/__init__.py": ""}
+
+    success, msg = pm.install_plugin(_source(tmp_path, "folder", "tool", files))
+
+    assert success, msg
+    assert _read_files(plugins) == {
+        "tool/__init__.py": "V = 2",
+        "tool/sub/__init__.py": "",
+    }
+
+
 @pytest.mark.parametrize("kind", ["folder", "zip"])
 def test_a_package_update_keeps_the_settings(installer, tmp_path, kind):
     pm, plugins = installer

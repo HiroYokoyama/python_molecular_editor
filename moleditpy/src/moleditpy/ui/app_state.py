@@ -646,7 +646,8 @@ class StateManager:
                 # Preserve data so it's not lost on next save
                 self._preserved_plugin_data[name] = p_state
                 continue
-            if reloaded and (not p_state or self._plugin_has_state(name, p_state)):
+            # Empty data counts too: the new module may start with a default
+            if reloaded and (p_state is None or self._plugin_has_state(name, p_state)):
                 continue
             try:
                 load_hand(p_state)
