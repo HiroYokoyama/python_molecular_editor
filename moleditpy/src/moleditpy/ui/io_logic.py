@@ -69,6 +69,7 @@ from ..core.spin_state import (
     record_charge_and_multiplicity,
     recorded_charge_and_multiplicity,
 )
+from ..core.metal_arrangement import lay_out_keeping_arrangements
 from ..core.stereo_edit import ez_labels_match_drawing, wedge_for_import
 from .save_path import check_writable, complete_save_path
 from .sdf_record_dialog import SdfRecordDialog
@@ -1137,7 +1138,7 @@ class IOManager:
             Chem.Kekulize(mol)
 
             if mol.GetNumConformers() == 0 or mol.GetConformer().Is3D():
-                rdDepictor.Compute2DCoords(mol)
+                lay_out_keeping_arrangements(mol, rdDepictor.Compute2DCoords)
 
             rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
             mol = wedge_for_import(mol)
