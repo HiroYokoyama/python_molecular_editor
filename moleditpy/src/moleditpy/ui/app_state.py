@@ -34,6 +34,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from ..utils.constants import VERSION
 from ..core.molecular_data import MolecularData, rs_entry
+from ..core.stereo_check import with_stereo_from_3d
 
 
 from typing import TYPE_CHECKING
@@ -525,12 +526,13 @@ class StateManager:
 
                 # Identifiers (SMILES/InChI)
                 try:
+                    stereo_mol = with_stereo_from_3d(
+                        self.host.view_3d_manager.current_mol
+                    )
                     json_data["identifiers"] = {
-                        "smiles": Chem.MolToSmiles(
-                            self.host.view_3d_manager.current_mol
-                        ),
+                        "smiles": Chem.MolToSmiles(stereo_mol),
                         "canonical_smiles": Chem.MolToSmiles(
-                            self.host.view_3d_manager.current_mol, canonical=True
+                            stereo_mol, canonical=True
                         ),
                     }
 

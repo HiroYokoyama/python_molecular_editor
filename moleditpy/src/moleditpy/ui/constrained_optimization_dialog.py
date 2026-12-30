@@ -91,6 +91,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         # Closed dialogs must discard late optimization-thread results
         self._closed = False
         self._invalidated = False
+        self._adding_constraint = False  # Its row fills cell by cell
         self._optimization_baseline: Optional[np.ndarray] = None
         self._optimization_method = ""
         self.init_ui()
@@ -366,6 +367,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                 )
                 return
 
+        self._adding_constraint = True
         self.constraints.append((constraint_type, atom_indices, value, force_const))
 
         # Update table
@@ -398,6 +400,9 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         # Editable
         self.constraint_table.setItem(row_count, 3, item_force)
 
+        self._adding_constraint = False
+        self._save_constraints()
+
         # Clear selection
         self.selected_atoms.clear()
         self.update_selection_display()
@@ -418,6 +423,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             self.constraint_table.removeRow(row)
 
         self.constraint_table.blockSignals(False)
+        self._save_constraints()
 
         self.clear_constraint_labels()
 
@@ -433,6 +439,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         self.constraint_table.blockSignals(True)
         self.constraint_table.setRowCount(0)
         self.constraint_table.blockSignals(False)
+        self._save_constraints()
 
         # Clear 3D labels
         self.clear_constraint_labels()
@@ -783,7 +790,11 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             super().reject()
             return
 
-        # Save constraints list to MainWindow when closing the dialog
+        self._save_constraints()
+        super().reject()
+
+    def _save_constraints(self) -> None:
+        """Write the constraint list to the document as one undoable change."""
         try:
             # Save as list for JSON compatibility
             json_safe_constraints = []
@@ -810,8 +821,6 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:
             logging.warning("Failed to save constraints to main window: %s", e)
-
-        super().reject()
 
     def clear_selection(self) -> None:
         """Clear selection (called from Mixin when clicking outside an atom)"""
@@ -929,6 +938,8 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                         old_constraint[2],
                         new_value,
                     )
+            if not self._adding_constraint:
+                self._save_constraints()
 
         except (ValueError, TypeError):
             # Case of invalid input (non-numeric)

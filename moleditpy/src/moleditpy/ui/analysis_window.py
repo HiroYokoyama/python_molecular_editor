@@ -31,6 +31,8 @@ from rdkit import Chem
 from rdkit.Chem import Descriptors, rdMolDescriptors
 from rdkit.Chem import inchi as rd_inchi
 
+from ..core.stereo_check import with_stereo_from_3d
+
 
 class AnalysisWindow(QDialog):
     """Dialog displaying molecular formula, weight, and other computed properties."""
@@ -135,7 +137,8 @@ class AnalysisWindow(QDialog):
                 # Regular molecule (from MOL file or 2D editor): Calculate all properties
 
                 # Create temporary H-depleted molecule for SMILES generation
-                mol_for_smiles = Chem.RemoveHs(self.mol)
+                # (stereo from the coordinates, which InChI reads as well)
+                mol_for_smiles = Chem.RemoveHs(with_stereo_from_3d(self.mol))
                 # Generate canonical SMILES from H-depleted molecule
                 smiles = Chem.MolToSmiles(mol_for_smiles, isomericSmiles=True)
 

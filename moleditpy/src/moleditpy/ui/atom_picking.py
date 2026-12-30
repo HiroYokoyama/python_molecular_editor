@@ -67,6 +67,21 @@ def _atom_world_radius(view_3d_manager: Any, mol: Any, atom_idx: int) -> float:
     return float(VDW_DISPLAY_RADII.get(symbol, 0.4)) * float(scale)
 
 
+def _world_radii(view_3d_manager: Any, mol: Any, count: int) -> np.ndarray:
+    """Radii of the first *count* atoms, looked up once per element."""
+    by_symbol: dict[str, float] = {}
+    radii: np.ndarray = np.empty(count)
+    for idx in range(count):
+        try:
+            symbol = mol.GetAtomWithIdx(idx).GetSymbol()
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            symbol = "C"
+        if symbol not in by_symbol:
+            by_symbol[symbol] = _atom_world_radius(view_3d_manager, mol, idx)
+        radii[idx] = by_symbol[symbol]
+    return radii
+
+
 def _projected_radius_px(
     renderer: Any, center: Any, world_radius: float
 ) -> Optional[float]:
@@ -279,17 +294,30 @@ def _pick_vectorized(
         pixel_scale = 20.0  # Safe fallback scale
 
     # Pre-calculate world radii for all atoms
-    world_radii = np.array(
-        [_atom_world_radius(view_3d_manager, mol, idx) for idx in range(active_atoms)]
-    )
+    world_radii = _world_radii(view_3d_manager, mol, active_atoms)
 
     projected_radii = world_radii * pixel_scale
     hit_radii = np.maximum(
         min_radius_px, np.minimum(max_radius_px, projected_radii + padding_px)
     )
 
-    # 7. Mask out atoms that are further than their hit radius
-    valid_mask = distances <= hit_radii
+    # 7. The atom drawn under the cursor wins, whatever lies behind it
+    # (atoms behind the camera have a mirrored projection and never count)
+    in_front = w.flatten() > 1e-5
+    front_idx = _first_sphere_under_cursor(
+        positions_array[:, :3],
+        np.where(in_front, world_radii, 0.0),
+        matrix,
+        (
+            2.0 * click_pos[0] / max(size[0], 1) - 1.0,
+            2.0 * click_pos[1] / max(size[1], 1) - 1.0,
+        ),
+    )
+    if front_idx is not None:
+        return True, front_idx
+
+    # Otherwise mask out atoms that are further than their hit radius
+    valid_mask = (distances <= hit_radii) & in_front
     if not np.any(valid_mask):
         return True, None
 
@@ -301,6 +329,47 @@ def _pick_vectorized(
     best_idx = int(np.argmin(scores))
 
     return True, (best_idx if scores[best_idx] != np.inf else None)
+
+
+def _first_sphere_under_cursor(
+    centers: np.ndarray,
+    radii: np.ndarray,
+    matrix: np.ndarray,
+    cursor_ndc: tuple[float, float],
+) -> Optional[int]:
+    """Return the sphere that the view ray through the cursor enters first."""
+    try:
+        # World points on the near and far plane, under the cursor
+        ends = np.linalg.solve(
+            matrix,
+            np.array([[*cursor_ndc, -1.0, 1.0], [*cursor_ndc, 1.0, 1.0]]).T,
+        ).T
+    except np.linalg.LinAlgError:
+        return None
+    if np.any(np.abs(ends[:, 3]) < 1e-12):
+        return None
+    near, far = ends[:, :3] / ends[:, 3:4]
+    length = float(np.linalg.norm(far - near))
+    if not np.isfinite(length) or length == 0.0:
+        return None
+    direction = (far - near) / length
+
+    to_centers = centers - near
+    along = to_centers @ direction
+    half_chord_sq = radii**2 - (np.sum(to_centers**2, axis=1) - along**2)
+    hit = half_chord_sq > 0.0
+    half_chord = np.sqrt(np.where(hit, half_chord_sq, 0.0))
+    hit &= along + half_chord > 0.0  # not entirely before the near plane
+    if not np.any(hit):
+        return None
+    return int(np.argmin(np.where(hit, along - half_chord, np.inf)))
+
+
+def highlight_radius(view_3d_manager: Any, mol: Any, atom_idx: int) -> float:
+    """Return the radius of a selection highlight that encloses the drawn atom."""
+    symbol = mol.GetAtomWithIdx(int(atom_idx)).GetSymbol()
+    drawn = _atom_world_radius(view_3d_manager, mol, atom_idx)
+    return max(float(VDW_DISPLAY_RADII.get(symbol, 0.4)), drawn) * 1.3
 
 
 def pick_atom_index_from_screen(

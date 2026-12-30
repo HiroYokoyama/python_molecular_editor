@@ -34,7 +34,7 @@ from PySide6.QtWidgets import QGraphicsView
 
 from ..utils.constants import CPK_COLORS_PV, VDW_DISPLAY_RADII, pt
 from ..utils.label_style import label_kwargs
-from ..core.stereo_check import actual_ez
+from ..core.stereo_check import actual_ez, stereocenter_labels
 from .template_preview_item import TemplatePreviewItem
 
 
@@ -80,6 +80,10 @@ class View3DManager:
         self.chirality_mismatches: Dict[int, str] = {}
         # Same for labelled double bonds: RDKit bond index -> actual E/Z.
         self.ez_mismatches: Dict[int, str] = {}
+        # What the 2D drawing asks for there: once an edit in 3D has reached
+        # it, the center or bond is no longer marked.
+        self.chirality_drawn: Dict[int, str] = {}
+        self.ez_drawn: Dict[int, str] = {}
         self.current_atom_info_labels: Optional[List[pv.Actor]] = None
         self.atom_label_legend_names: List[str] = []
         self._camera_initialized: bool = False
@@ -962,10 +966,14 @@ class View3DManager:
                 aromatic_rings = []
 
                 # Find aromatic rings
-                for ring in ring_info.AtomRings():
-                    # Check if all atoms in ring are aromatic
+                for ring, ring_bonds in zip(
+                    ring_info.AtomRings(), ring_info.BondRings()
+                ):
+                    # By its bonds: a ring between aromatic rings, as in
+                    # biphenylene, has only aromatic atoms too.
                     is_aromatic = all(
-                        mol_to_draw.GetAtomWithIdx(idx).GetIsAromatic() for idx in ring
+                        mol_to_draw.GetBondWithIdx(idx).GetIsAromatic()
+                        for idx in ring_bonds
                     )
                     if is_aromatic:
                         aromatic_rings.append(ring)
@@ -1123,8 +1131,9 @@ class View3DManager:
         if getattr(self, "show_chiral_labels", False):
             try:
                 # Calculate chiral centers from 3D coordinates
-                chiral_centers = Chem.FindMolChiralCenters(mol, includeUnassigned=True)
+                chiral_centers = stereocenter_labels(mol)
                 wrong = getattr(self, "chirality_mismatches", {}) or {}
+                drawn = getattr(self, "chirality_drawn", {}) or {}
                 for name in ("chiral_labels", "chiral_labels_wrong"):
                     try:
                         self.plotter.remove_actor(name)  # type: ignore[arg-type, union-attr]
@@ -1136,12 +1145,10 @@ class View3DManager:
                         True: ([], []),
                     }
                     for idx, lbl in chiral_centers:
-                        is_wrong = idx in wrong
+                        is_wrong = idx in wrong and lbl != drawn.get(idx)
                         pts, labels = groups[is_wrong]
                         pts.append(self.atom_positions_3d[idx].copy())
-                        # A wrong center shows the chirality check's own label
-                        # (new CIP rules), so it matches the warning dialog.
-                        labels.append(wrong[idx] if is_wrong else (lbl or "?"))
+                        labels.append(lbl)
                     for is_wrong, (pts, labels) in groups.items():
                         if not pts:
                             continue
@@ -1286,6 +1293,7 @@ class View3DManager:
         wrong_pts: List[Any] = []
         wrong_labels: List[str] = []
         wrong = getattr(self, "ez_mismatches", {}) or {}
+        drawn = getattr(self, "ez_drawn", {}) or {}
 
         # Check if 3D coordinates exist
         if mol.GetNumConformers() == 0:
@@ -1312,10 +1320,10 @@ class View3DManager:
             center_pos = (
                 np.array([p1.x, p1.y, p1.z]) + np.array([p2.x, p2.y, p2.z])
             ) / 2
-            if idx in wrong:
-                # The check's actual 3D label; "?" only if E/Z was lost entirely.
+            if idx in wrong and (label is None or label != drawn.get(idx)):
+                # The actual 3D label; "?" only if E/Z was lost entirely.
                 wrong_pts.append(center_pos)
-                wrong_labels.append(label or wrong[idx])
+                wrong_labels.append(label or "?")
             elif label is not None:
                 pts.append(center_pos)
                 labels.append(label)
@@ -1395,10 +1403,11 @@ class View3DManager:
                 except (AttributeError, RuntimeError, TypeError, ValueError) as e:
                     logging.warning(f"AssignAtomChiralTagsFromStructure failed: {e}")
 
+            # Drop the tags of atoms that are no stereocenters
+            Chem.AssignStereochemistry(mol_for_chirality, cleanIt=True, force=True)
+
             # Get chiral centers (list of (idx, 'R'/'S'/'?'))
-            chiral_centers = Chem.FindMolChiralCenters(
-                mol_for_chirality, includeUnassigned=True
-            )
+            chiral_centers = stereocenter_labels(mol_for_chirality)
 
             # Mapping from RDKit atom index to editor atom_id
             rdkit_idx_to_my_id = {}

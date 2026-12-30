@@ -32,6 +32,22 @@ else:
     _MixinBase = object
 
 
+def newest_picking_dialog(main_window: Any) -> Optional[Any]:
+    """Return the 3D edit dialog opened last among those that pick atoms.
+
+    Several edit dialogs can be open at once; only this one gets the clicks
+    and drags in the 3D view, or each press would act in all of them.
+    """
+    manager = getattr(main_window, "edit_3d_manager", None)
+    dialogs = getattr(manager, "active_3d_dialogs", None)
+    if not isinstance(dialogs, list):
+        return None
+    for dialog in reversed(dialogs):
+        if getattr(dialog, "picking_enabled", False):
+            return dialog
+    return None
+
+
 class Dialog3DPickingMixin(_MixinBase):
     """Mixin providing common functionality for 3D atom selection."""
 
@@ -52,7 +68,7 @@ class Dialog3DPickingMixin(_MixinBase):
             return False
 
         plotter = self.main_window.view_3d_manager.plotter
-        if plotter is None or self.mol is None:
+        if plotter is None or self.mol is None or self._is_covered_by_newer_dialog():
             return False
 
         if (
@@ -160,6 +176,15 @@ class Dialog3DPickingMixin(_MixinBase):
                 self._mouse_moved = False
 
         return False
+
+    def _is_covered_by_newer_dialog(self) -> bool:
+        """Return True while a 3D edit dialog opened later takes the picks."""
+        newest = newest_picking_dialog(self.main_window)
+        return (
+            newest is not None
+            and newest is not self
+            and self in self.main_window.edit_3d_manager.active_3d_dialogs
+        )
 
     def on_atom_picked(self, atom_idx: int) -> None:
         """Handle atom picking. Must be implemented by the dialog."""

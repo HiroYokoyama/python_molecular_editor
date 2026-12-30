@@ -195,7 +195,7 @@ class MoveGroupDialog(MoveDialogMixin, BasePickingDialog):
     def eventFilter(self, obj: Any, event: Any) -> bool:
         """Mouse event handling in 3D view - delegate to CustomInteractorStyle if a group is selected."""
         plotter = self.main_window.view_3d_manager.plotter
-        if plotter is None or self.mol is None:
+        if plotter is None or self.mol is None or self._is_covered_by_newer_dialog():
             return False
 
         if obj == plotter.interactor:

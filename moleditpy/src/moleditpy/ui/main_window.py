@@ -138,10 +138,15 @@ class MainWindow(QMainWindow):
         described the previous structure; callers that set the molecule as the
         result of an optimization record the method afterwards.
         """
-        if mol is not self.view_3d_manager.current_mol:
+        replaced = mol is not self.view_3d_manager.current_mol
+        if replaced:
             self.edit_3d_manager.invalidate_molecule_dialogs()
             self.compute_manager.last_successful_optimization_method = None
         self.view_3d_manager.current_mol = mol
+        if replaced:
+            self.compute_manager.close_chirality_warning()
+        if mol is None:
+            self.view_3d_manager.atom_positions_3d = None
 
     def set_3d_atom_positions(self, positions: Any) -> None:
         """Update 3D atom positions."""
