@@ -182,3 +182,19 @@ def test_wedge_for_import_wedges_a_plain_layout():
     wedged = wedge_for_import(mol)
     dirs = [b.GetBondDir() for b in wedged.GetBonds()]
     assert sum(d != Chem.BondDir.NONE for d in dirs) == 1
+
+
+@pytest.mark.parametrize("label", [3, 4])
+def test_ez_label_goes_when_the_bond_cannot_be_ez_any_more(label):
+    """2-butene drawn E, one methyl deleted; a Z against the drawing stayed."""
+    data = MolecularData()
+    for x, y in ((0, 0), (40, -25), (80, 0), (120, -25)):
+        data.add_atom("C", (x, y))
+    data.add_bond(0, 1)
+    data.add_bond(1, 2, order=2, stereo=label)
+    data.add_bond(2, 3)
+    before = _state(data)
+    data.atoms[3]["symbol"] = "N"
+    assert None not in renewed_labels([before], *_state(data)).values()
+    del data.atoms[3], data.bonds[(2, 3)]
+    assert renewed_labels([before], *_state(data)) == {frozenset((1, 2)): None}

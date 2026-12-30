@@ -27,7 +27,7 @@ from .molecular_data import (
     _rdkit_rewedge,
     _rdkit_tags,
 )
-from .stereo_check import drawn_ez
+from .stereo_check import can_be_ez, drawn_ez
 
 Atoms = Dict[int, Dict[str, Any]]
 Bonds = Dict[Tuple[int, int], Dict[str, Any]]
@@ -361,7 +361,8 @@ def renewed_labels(
     substituents changed: the drawing still shows the same configuration, but
     its letter is another one now. A label that the user set against the
     drawing, or on a center without wedges, stays, and so does every label
-    when only wedges or positions changed. Returns the new letter by atom ID
+    when only wedges or positions changed; an E/Z label goes in any case when
+    its bond cannot be E or Z any more. Returns the new letter by atom ID
     (R/S) or atom ID pair (E/Z), None where the drawing has no letter any more.
     """
     labels: Dict[Any, str] = {
@@ -404,9 +405,17 @@ def renewed_labels(
         kept = [
             key for key in centers if old_atoms.get(key, {}).get("rs") == labels[key]
         ] + [key for key in pairs if old_stereo.get(key) == code[labels[key]]]
+        edited, original = MolecularData(), MolecularData()
+        edited.atoms, edited.bonds = atoms, bonds
+        original.atoms, original.bonds = old_atoms, old_bonds
         return {
             key: now.get(key) if now.get(key) in ("R", "S", "E", "Z") else None
             for key in kept
             if before.get(key) == labels[key]
+            or (
+                isinstance(key, frozenset)
+                and not can_be_ez(edited, *key)
+                and can_be_ez(original, *key)
+            )
         }
     return {}

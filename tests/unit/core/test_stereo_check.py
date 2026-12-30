@@ -11,6 +11,7 @@ from rdkit.Chem import AllChem, rdDepictor
 import moleditpy.core as core_pkg
 from moleditpy.core.molecular_data import MolecularData
 from moleditpy.core.stereo_check import (
+    can_be_ez,
     actual_chirality,
     drawn_chirality,
     find_chirality_mismatches,
@@ -978,3 +979,39 @@ def test_with_stereo_from_3d_survives_a_failing_perception(monkeypatch, caplog):
     mol = _embedded("C[C@H](O)F")
     assert Chem.MolToSmiles(with_stereo_from_3d(mol)) == Chem.MolToSmiles(mol)
     assert "Stereo perception from 3D failed" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "smiles,expected",
+    [
+        ("CC=CC", True),
+        ("C=C", False),
+        ("CC=C", False),
+        ("CC=C(C)C", False),
+        ("C1=CCCCC1", False),
+        ("C1=CC=CC=C1", False),
+        ("C1=CCCCCCC1", True),
+        ("CC=NC", True),
+        ("CC=N", True),
+        ("CC(=N)CC", True),
+        ("CC(=N)C", False),
+        ("NC(=N)N", False),
+        ("N=C1CCCCC1", False),
+    ],
+)
+@pytest.mark.parametrize("overvalent", ["", ".C(C)(C)(C)(C)C"])
+def test_can_be_ez(smiles, expected, overvalent):
+    """Also beside an atom with too many bonds, which once let everything pass."""
+    mol = Chem.MolFromSmiles(smiles + overvalent, sanitize=False)
+    data = MolecularData()
+    for atom in mol.GetAtoms():
+        data.add_atom(atom.GetSymbol(), (0, 0))
+    for bond in mol.GetBonds():
+        data.add_bond(
+            bond.GetBeginAtomIdx(),
+            bond.GetEndAtomIdx(),
+            order=int(bond.GetBondTypeAsDouble()),
+        )
+    bond = next(b for b in mol.GetBonds() if b.GetBondTypeAsDouble() == 2)
+    ends = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+    assert can_be_ez(data, *ends) is expected
