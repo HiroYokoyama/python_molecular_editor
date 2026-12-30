@@ -209,6 +209,12 @@ class AngleDialog(GeometryBaseDialog):
         super()._rebase_on_current_positions()
         self._baseline_sign = self._angle_sign
 
+    def refresh_after_move(self) -> None:
+        """Count the angle from the new geometry, as if just picked."""
+        if not self._slider_dragging:
+            self._angle_sign = 1.0
+        super().refresh_after_move()
+
     def on_atom_picked(self, atom_idx: int) -> None:
         """Handle atom picking event in the 3D view."""
         # Deselection logic: if already selected, remove and shift down

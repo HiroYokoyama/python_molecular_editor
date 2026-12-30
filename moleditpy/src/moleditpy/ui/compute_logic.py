@@ -609,6 +609,7 @@ class ComputeManager:
 
         self.last_successful_optimization_method = label
         self.host.view_3d_manager.draw_molecule_3d(mol)
+        self.host.edit_3d_manager.refresh_3d_edit_dialogs()
         self._refresh_ui_state()
         self.host.edit_actions_manager.push_undo_state()
         if self.host.view_3d_manager.plotter:
@@ -625,9 +626,12 @@ class ComputeManager:
         ):
             return
         conf = mol.GetConformer()
+        if self.host.view_3d_manager.current_mol is not mol:
+            return  # the optimizer put another molecule in its place
         for i, position in enumerate(positions):
             conf.SetAtomPosition(i, position.tolist())
         self.host.view_3d_manager.draw_molecule_3d(mol)
+        self.host.edit_3d_manager.refresh_3d_edit_dialogs()
 
     def _prepare_rdkit_mol_for_conversion(self) -> Optional[Chem.Mol]:
         """Prepare and sanitize RDKit molecule for 3D conversion."""
@@ -823,6 +827,7 @@ class ComputeManager:
         self.create_atom_id_mapping()
         self.host.view_3d_manager.update_chiral_labels()
         self.host.view_3d_manager.draw_molecule_3d(mol)
+        self.host.edit_3d_manager.refresh_3d_edit_dialogs()
         self._remove_calculating_text()
         self._refresh_ui_state()
         # Record the successful optimization method from mol property or current

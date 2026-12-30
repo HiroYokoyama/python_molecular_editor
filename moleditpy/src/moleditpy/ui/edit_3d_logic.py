@@ -33,6 +33,7 @@ from ..core.mol_geometry import (
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 from ..utils.label_style import label_kwargs
 from .atom_picking import highlight_radius
+from .dialog_3d_picking_mixin import Dialog3DPickingMixin
 
 
 # --- Classes ---
@@ -131,6 +132,14 @@ class Edit3DManager:
             if not sip_isdeleted_safe(dialog):
                 dialog.invalidate_molecule()
         self.active_3d_dialogs.clear()
+
+    def refresh_3d_edit_dialogs(self) -> None:
+        """Update the open 3D edit dialogs after a calculation moved the atoms."""
+        for dialog in self.active_3d_dialogs.copy():
+            if isinstance(dialog, Dialog3DPickingMixin) and not sip_isdeleted_safe(
+                dialog
+            ):
+                dialog.refresh_after_move()
 
     def close_all_3d_edit_dialogs(self) -> None:
         """Close all active 3D edit dialogs."""

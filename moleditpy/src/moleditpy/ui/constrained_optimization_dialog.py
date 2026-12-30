@@ -553,6 +553,11 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                     except (AttributeError, RuntimeError, TypeError) as e:
                         logging.debug(f"Could not restore camera position: {e}")
 
+    def refresh_after_move(self) -> None:
+        """Label the picked atoms and the selected constraint where they are now."""
+        self.show_selection_labels()
+        self.show_constraint_labels()
+
     def clear_constraint_labels(self) -> None:
         """Remove all constraint label actors from the 3D plotter."""
         for label_actor in self.constraint_labels:
@@ -831,6 +836,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
             # Update 3D view
             self.main_window.view_3d_manager.draw_molecule_3d(self.mol)
             self.main_window.view_3d_manager.update_chiral_labels()
+            self.main_window.edit_3d_manager.refresh_3d_edit_dialogs()
             self.main_window.edit_actions_manager.push_undo_state()
             self.main_window.state_manager.has_unsaved_changes = True
             self.main_window.state_manager.update_window_title()

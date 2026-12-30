@@ -7,7 +7,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from rdkit import Chem
-from rdkit.Chem import AllChem
+from rdkit.Chem import AllChem, rdMolTransforms
 from moleditpy.plugins.plugin_interface import PluginContext
 
 from moleditpy.ui.angle_dialog import AngleDialog
@@ -715,3 +715,200 @@ def test_typing_after_a_click_replaces_the_value(window, dialog_class, atoms, fi
         assert line_edit.text() == "1.7"
     finally:
         dialog.reject()
+
+
+def optimize_3d(window, run_id=7, plugin=False):
+    """Let Optimize 3D move every atom, by a worker or by a plugin."""
+    mol = window.current_mol
+    optimized = Chem.Mol(mol)
+    AllChem.EmbedMolecule(optimized, randomSeed=7)
+    AllChem.MMFFOptimizeMolecule(optimized)
+    compute = window.compute_manager
+    if plugin:
+        entry = {
+            "label": "Test",
+            "callback": lambda m: compute._take_coordinates(m, optimized) or True,
+        }
+        assert compute._run_plugin_optimization("TEST", entry)
+    else:
+        compute.active_worker_ids.add(run_id)
+        compute._optimized_from[run_id] = (mol, positions_of(window))
+        compute.on_calculation_finished((run_id, optimized))
+    assert window.current_mol is mol
+    np.testing.assert_allclose(
+        positions_of(window), optimized.GetConformer().GetPositions()
+    )
+
+
+@pytest.fixture
+def labels_in_3d(window, monkeypatch):
+    """Positions of the labels in the 3D view, which a redraw takes away."""
+    shown = {}
+
+    def add(points, texts, **_kwargs):
+        actor = object()
+        shown[actor] = [(text, *np.round(p, 3)) for p, text in zip(points, texts)]
+        return actor
+
+    def draw(mol):
+        shown.clear()
+        window.set_3d_atom_positions(mol.GetConformer().GetPositions())
+
+    plotter = window.view_3d_manager.plotter
+    monkeypatch.setattr(plotter, "add_point_labels", add, raising=False)
+    monkeypatch.setattr(
+        plotter, "remove_actor", lambda a, **_k: shown.pop(a, None), raising=False
+    )
+
+    def install(smiles="CCCO"):
+        mol = install_molecule(window, monkeypatch, smiles)
+        monkeypatch.setattr(window.view_3d_manager, "draw_molecule_3d", draw)
+        return mol
+
+    install.shown = lambda: sorted(entry for actor in shown.values() for entry in actor)
+    return install
+
+
+def expected_labels(window, *labels):
+    positions = positions_of(window)
+    return sorted((text, *np.round(positions[idx], 3)) for text, idx in labels)
+
+
+@pytest.mark.parametrize("plugin", [False, True])
+@pytest.mark.parametrize(
+    "tool, atoms, field, typed, value",
+    [
+        ("bond_length", (0, 1), "distance", "2.2", rdMolTransforms.GetBondLength),
+        ("angle", (0, 1, 2), "angle", "-100", rdMolTransforms.GetAngleDeg),
+        ("dihedral", (0, 1, 2, 3), "dihedral", "20", rdMolTransforms.GetDihedralDeg),
+    ],
+)
+def test_value_dialog_follows_optimize_3d(
+    window, labels_in_3d, tool, atoms, field, typed, value, plugin
+):
+    """It shows the optimized value, and Apply does not undo the optimization."""
+    labels_in_3d()
+    dialog = open_tool(window, tool, atoms)
+    box, slider = getattr(dialog, f"{field}_input"), getattr(dialog, f"{field}_slider")
+    box.setText(typed)
+    dialog.apply_changes()
+    box.setText("55")
+
+    optimize_3d(window, plugin=plugin)
+
+    assert dialog.isVisible()
+    optimized = positions_of(window)
+    real = value(window.current_mol.GetConformer(), *atoms)
+    assert float(box.text()) == pytest.approx(real, abs=0.006)
+    assert f"{real:.2f}" in getattr(dialog, f"{field}_label").text()
+    scale = 100 if tool == "bond_length" else 1
+    assert slider.value() == pytest.approx(real * scale, abs=1)
+    assert labels_in_3d.shown() == expected_labels(
+        window, *((str(i), idx) for i, idx in enumerate(atoms, 1))
+    )
+    dialog.apply_changes()
+    np.testing.assert_allclose(positions_of(window), optimized, atol=0.02)
+    dialog.reject()
+
+
+def test_translation_dialog_targets_the_optimized_position(window, labels_in_3d):
+    labels_in_3d()
+    dialog = open_tool(window, "translation", (1,))
+    optimize_3d(window)
+    x, y, z = positions_of(window)[1]
+    assert float(dialog.abs_x_input.text()) == pytest.approx(x, abs=1e-3)
+    assert float(dialog.abs_z_input.text()) == pytest.approx(z, abs=1e-3)
+    assert f"{y:.3f}" in dialog.abs_selection_label.text()
+    assert labels_in_3d.shown() == expected_labels(window, ("1", 1))
+    dialog.reject()
+
+
+@pytest.mark.parametrize("tool", ["planarize", "align_plane", "alignment"])
+def test_selection_labels_come_back_after_optimize_3d(window, labels_in_3d, tool):
+    labels_in_3d()
+    if tool == "align_plane":
+        window.dialog_manager.open_align_plane_dialog("xy")
+    elif tool == "alignment":
+        window.dialog_manager.open_alignment_dialog("x")
+    else:
+        window.dialog_manager.open_planarize_dialog()
+    dialog = window.edit_3d_manager.active_3d_dialogs[-1]
+    dialog.on_atom_picked(0)
+    dialog.on_atom_picked(3)
+    before = [text for text, *_position in labels_in_3d.shown()]
+    assert len(before) == 2
+    optimize_3d(window)
+    assert labels_in_3d.shown() == expected_labels(window, *zip(before, (0, 3)))
+    dialog.reject()
+
+
+def test_move_group_highlight_comes_back_after_optimize_3d(
+    window, labels_in_3d, monkeypatch
+):
+    labels_in_3d()
+    dialog = open_tool(window, "move_group", (0,))
+    dialog.x_trans_input.setText("1.5")
+    highlights = []
+    monkeypatch.setattr(
+        window.view_3d_manager.plotter,
+        "add_mesh",
+        lambda *_a, **kwargs: highlights.append(kwargs.get("name")),
+        raising=False,
+    )
+    optimize_3d(window)
+    assert dialog.HIGHLIGHT_ACTOR in highlights
+    assert dialog.x_trans_input.text() == "1.5"  # a shift, not a position
+    dialog.reject()
+
+
+def test_constrained_optimization_labels_come_back_after_optimize_3d(
+    window, labels_in_3d
+):
+    labels_in_3d()
+    dialog = open_tool(window, "constrained_optimization", (0, 1))
+    dialog.add_constraint()
+    dialog.constraint_table.selectRow(0)
+    dialog.on_atom_picked(2)
+    optimize_3d(window)
+    assert labels_in_3d.shown() == expected_labels(
+        window, ("A1", 0), ("A2", 1), ("A1", 2)
+    )
+    dialog.reject()
+
+
+def test_other_dialogs_follow_a_constrained_optimization(window, labels_in_3d):
+    labels_in_3d()
+    length = open_tool(window, "bond_length", (0, 1))
+    length.distance_input.setText("2.2")
+    length.apply_changes()
+    dialog = open_tool(window, "constrained_optimization")
+    dialog._on_optimization_finished("MMFF94s", _optimized_conformer(window))
+    real = np.linalg.norm(np.subtract(*positions_of(window)[:2]))
+    assert real < 1.7
+    assert float(length.distance_input.text()) == pytest.approx(real, abs=0.001)
+    dialog.reject()
+    length.reject()
+
+
+def _optimized_conformer(window):
+    optimized = Chem.Mol(window.current_mol)
+    AllChem.MMFFOptimizeMolecule(optimized)
+    return optimized.GetConformer()
+
+
+def test_failed_plugin_that_replaced_the_molecule_is_not_drawn_over(
+    window, monkeypatch
+):
+    mol = install_molecule(window, monkeypatch)
+    other = Chem.Mol(mol)
+
+    def swap(given):
+        given.GetConformer().SetAtomPosition(0, (9.0, 9.0, 9.0))
+        window.set_current_molecule(other)
+        window.view_3d_manager.draw_molecule_3d(other)
+        return False
+
+    entry = {"label": "Test", "callback": swap}
+    assert not window.compute_manager._run_plugin_optimization("TEST", entry)
+    assert window.current_mol is other
+    assert window.view_3d_manager.draw_molecule_3d.call_args[0][0] is other
