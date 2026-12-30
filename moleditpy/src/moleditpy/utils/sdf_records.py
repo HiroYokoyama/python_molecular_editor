@@ -95,18 +95,23 @@ def _molecule(record: str, sanitize: bool) -> Optional[Chem.Mol]:
 def _split_records(sdf_text: str) -> List[str]:
     """The text of each record, without the "$$$$" line that ends it.
 
-    A line with more on it is data, such as a price class "$$$$1".
+    More may follow on that line. It ends no record as a title, or with more on
+    it in the value of a data field, such as a price class "$$$$1".
     """
     records: List[str] = []
     lines: List[str] = []
+    in_value = False
     # Blank lines after the last "$$$$" are no record.
     text = sdf_text.rstrip()
     for line in text.split("\n") if text else []:
-        if line.rstrip() == "$$$$":
+        separator = line.startswith("$$$$") and lines and not in_value
+        if separator or line.rstrip() == "$$$$":
             records.append("\n".join(lines) + "\n")
-            lines = []
+            lines, in_value = [], False
         else:
             lines.append(line)
+            # From the header of the field, "> <NAME>", to the next blank line
+            in_value = line.startswith(">") or (in_value and bool(line.strip()))
     if lines:
         records.append("\n".join(lines) + "\n")
     return records
