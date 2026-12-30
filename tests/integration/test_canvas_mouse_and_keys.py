@@ -566,3 +566,20 @@ def test_ez_tool_takes_an_impossible_label_off(canvas):
     canvas.click(canvas.at((a, b)))
     assert canvas.data.bonds[(a, b)]["stereo"] == 0
     assert canvas.scene.bond_items[(a, b)].stereo == 0
+
+
+# --- Hydrogens beside a wrong atom -------------------------------------------
+
+
+def test_one_atom_with_too_many_bonds_keeps_the_h_of_the_others(canvas):
+    """One carbon with five bonds took the H off every label, also off water."""
+    water = canvas.draw("O", [], [(150, 150)])[0]
+    ids = canvas.draw(
+        "CCCCCN",
+        [(0, i, 1) for i in range(1, 6)],
+        [(0, 0), (-60, 0), (60, 0), (0, -60), (0, 60), (50, 50)],
+    )
+    QApplication.processEvents()
+    counts = {i: a.implicit_h_count for i, a in canvas.scene.atom_items.items()}
+    assert counts == {water: 2, **dict(zip(ids, [0, 3, 3, 3, 3, 2]))}
+    assert [i for i, a in canvas.scene.atom_items.items() if a.has_problem] == [ids[0]]

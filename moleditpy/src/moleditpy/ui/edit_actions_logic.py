@@ -20,7 +20,10 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING, TypedDict
 
 import numpy as np
 
-from ..core.mol_geometry import identify_valence_problems
+from ..core.mol_geometry import (
+    hydrogen_counts_of_invalid_drawing,
+    identify_valence_problems,
+)
 from ..core.formal_charge import infer_charge_adjustments
 from .app_state import _mol_to_binary, _serialize_constraints
 
@@ -1384,6 +1387,14 @@ class EditActionsManager:
                 mol = None
 
             h_count_map = self._compute_h_counts(mol)
+            if mol is None:
+                # One atom with too many bonds must not take the H off the others
+                h_count_map.update(
+                    hydrogen_counts_of_invalid_drawing(
+                        self.host.state_manager.data.atoms,
+                        self.host.state_manager.data.bonds,
+                    )
+                )
             problem_map = self._detect_chemistry_problems(mol)
 
             def _ui_closure() -> None:
