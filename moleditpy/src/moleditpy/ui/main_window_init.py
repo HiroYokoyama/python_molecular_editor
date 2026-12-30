@@ -289,7 +289,10 @@ class MainInitManager:
 
     def load_command_line_file(self, file_path: str) -> None:
         """Open file specified by command-line argument"""
-        if not file_path or not os.path.exists(file_path):
+        if not file_path:
+            return
+        if not os.path.exists(file_path):
+            self.host.statusBar().showMessage(f"File not found: {file_path}")
             return
 
         # Helper for extension
@@ -316,7 +319,8 @@ class MainInitManager:
                     self.current_file_path = file_path
                     self.host.state_manager.update_window_title()
                     return  # Success
-                except Exception:  # plugins have full app access; any failure falls through to the next opener
+                except (Exception, SystemExit):
+                    # plugins have full app access; any failure falls through to the next opener
                     logging.warning(
                         "Plugin opener failed for '%s'",
                         opener_info.get("plugin", "Unknown"),
@@ -983,20 +987,8 @@ class MainInitManager:
             style_menu.addAction(action)
             style_group.addAction(action)
 
-        if self.host.plugin_manager and self.host.plugin_manager.custom_3d_styles:
-            style_menu.addSeparator()
-            for style_name in self.host.plugin_manager.custom_3d_styles:
-                if not any(a.text() == style_name for a in style_menu.actions()):
-                    action = QAction(style_name, self.host)
-                    action.setCheckable(True)
-                    action.setProperty("moleditpy_3d_style", style_name)
-                    action.triggered.connect(
-                        lambda checked=False, s=style_name: (
-                            self.host.view_3d_manager.set_3d_style(s)
-                        )
-                    )
-                    style_menu.addAction(action)
-                    style_group.addAction(action)
+        if self.host.plugin_manager:
+            self.plugin_menu_manager.update_style_menu_with_plugins()
 
     def _create_bond_icon(self, bond_type: str, size: int = 32) -> QIcon:
         """Generate a QIcon for a specific bond type."""

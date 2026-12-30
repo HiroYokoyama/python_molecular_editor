@@ -2,6 +2,7 @@
 
 import os
 import json
+import shutil
 import sys
 import ast
 import zipfile
@@ -9,6 +10,24 @@ import pytest
 import textwrap
 from moleditpy.plugins.plugin_manager import PluginManager
 from unittest.mock import MagicMock, patch
+
+
+def _write_files(folder, files):
+    """Create *folder* with the given relative paths and texts."""
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return folder
+
+
+def _read_files(folder):
+    """The files of *folder* as relative path -> text."""
+    return {
+        path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
 
 
 def test_installing_own_package_preserves_source(tmp_path):
@@ -574,41 +593,34 @@ except BaseException:
         pm.open_plugin_folder()
         mock_open_url.assert_called_once()
 
-    @patch("shutil.rmtree")
-    @patch("shutil.copytree")
-    @patch("os.remove")
-    @patch("os.path.exists")
-    @patch("os.path.isdir")
-    def test_install_plugin_folder(
-        self, mock_isdir, mock_exists, mock_remove, mock_copytree, mock_rmtree
-    ):
-        """install_plugin handles a folder source, removing stale target when present."""
+    def test_install_plugin_folder(self, tmp_path):
+        """A folder source replaces the installed package, or a file of that name."""
         pm = PluginManager()
-        pm.ensure_plugin_dir = MagicMock()
+        pm.plugin_dir = str(tmp_path / "plugins")
+        installed = tmp_path / "plugins" / "folder"
+        _write_files(installed, {"__init__.py": "V = 1", "stale.py": ""})
+        source = _write_files(tmp_path / "src" / "folder", {"__init__.py": "V = 2"})
 
-        mock_exists.return_value = True
-        mock_isdir.side_effect = [True, True]
-        success, msg = pm.install_plugin("/some/folder")
+        success, msg = pm.install_plugin(str(source))
         assert success
         assert "package" in msg
-        mock_rmtree.assert_called()
+        assert _read_files(installed) == {"__init__.py": "V = 2"}
 
-        mock_isdir.side_effect = [True, False]
-        success, msg = pm.install_plugin("/some/folder")
-        mock_remove.assert_called()
+        (installed / "__init__.py").unlink()
+        installed.rmdir()
+        installed.write_text("a file")
+        success, msg = pm.install_plugin(str(source))
+        assert success
+        assert _read_files(installed) == {"__init__.py": "V = 2"}
 
-    @patch("os.path.isdir", side_effect=[False, True])
-    @patch("os.path.exists", return_value=True)
-    @patch("shutil.copy2")
-    @patch("shutil.rmtree")
-    def test_install_plugin_file_existing_dir(
-        self, mock_rmtree, mock_copy2, mock_exists, mock_isdir
-    ):
-        """install_plugin removes an existing directory before copying a file with the same name."""
+    def test_install_plugin_file_existing_dir(self, tmp_path):
+        """install_plugin replaces an existing directory with the same name as the file."""
         pm = PluginManager()
-        pm.ensure_plugin_dir = MagicMock()
-        pm.install_plugin("plugin.py")
-        mock_rmtree.assert_called()
+        pm.plugin_dir = str(tmp_path / "plugins")
+        _write_files(tmp_path / "plugins" / "plugin.py", {"x.txt": ""})
+        source = _write_files(tmp_path / "src", {"plugin.py": "V = 1"}) / "plugin.py"
+        assert pm.install_plugin(str(source))[0]
+        assert (tmp_path / "plugins" / "plugin.py").read_text() == "V = 1"
 
     @patch("os.path.basename", side_effect=RuntimeError("Install err"))
     def test_install_plugin_exception(self, mock_basename):
@@ -1376,3 +1388,242 @@ def test_zip_explicit_directories_are_created_inside_package(tmp_path):
     assert (package / "assets" / "data.txt").read_text() == "asset contents"
     assert (package / "__init__.py").read_text() == "plugin contents"
     assert list((tmp_path / "plugins").iterdir()) == [package]
+
+
+# =============================================================================
+# Installing over an existing plugin
+# =============================================================================
+
+
+@pytest.fixture
+def installer(tmp_path):
+    """A manager on a real plugin folder, and that folder."""
+    pm = PluginManager()
+    pm.plugin_dir = str(tmp_path / "plugins")
+    pm.disabled_plugins_path = str(tmp_path / "disabled.json")
+    (tmp_path / "plugins").mkdir()
+    return pm, tmp_path / "plugins"
+
+
+def _source(tmp_path, kind, name, files):
+    """The same package as a folder or a ZIP archive."""
+    if kind == "folder":
+        return str(_write_files(tmp_path / "src" / name, files))
+    path = tmp_path / f"{name}.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for file_name, text in files.items():
+            archive.writestr(f"{name}/{file_name}", text)
+    return str(path)
+
+
+@pytest.mark.parametrize("kind", ["folder", "zip"])
+def test_a_category_folder_is_merged(installer, tmp_path, kind):
+    """The other plugins of the category, and their files, stay."""
+    pm, plugins = installer
+    _write_files(
+        plugins / "Analysis",
+        {
+            "a.py": "A = 1",
+            "a.json": "{}",
+            "b/__init__.py": "B = 1",
+            "b/old.py": "",
+            "b/settings.json": '{"mine": 1}',
+        },
+    )
+    files = {"new.py": "N = 1", "a.py": "A = 2", "b/__init__.py": "B = 2"}
+
+    success, msg = pm.install_plugin(_source(tmp_path, kind, "Analysis", files))
+
+    assert success, msg
+    assert _read_files(plugins) == {
+        "Analysis/a.py": "A = 2",
+        "Analysis/a.json": "{}",
+        "Analysis/new.py": "N = 1",
+        "Analysis/b/__init__.py": "B = 2",
+        "Analysis/b/settings.json": '{"mine": 1}',
+    }
+    assert sorted(os.path.relpath(p, plugins) for p in pm.last_installed_entries) == [
+        os.path.join("Analysis", "a.py"),
+        os.path.join("Analysis", "b", "__init__.py"),
+        os.path.join("Analysis", "new.py"),
+    ]
+
+
+def test_a_package_does_not_take_over_a_category_folder(installer, tmp_path):
+    """With an __init__.py in it, the plugins of the category would disappear."""
+    pm, plugins = installer
+    _write_files(plugins / "Analysis", {"a.py": "A = 1"})
+    source = _source(tmp_path, "folder", "Analysis", {"__init__.py": ""})
+
+    success, msg = pm.install_plugin(source)
+
+    assert not success
+    assert "'Analysis' already holds other plugins" in msg
+    assert _read_files(plugins) == {"Analysis/a.py": "A = 1"}
+
+
+@pytest.mark.parametrize("kind", ["folder", "zip"])
+def test_a_package_update_keeps_the_settings(installer, tmp_path, kind):
+    pm, plugins = installer
+    _write_files(
+        plugins / "tool",
+        {"__init__.py": "V = 1", "old.py": "", "settings.json": '{"mine": 1}'},
+    )
+    files = {"__init__.py": "V = 2", "settings.json": '{"shipped": 1}'}
+
+    assert pm.install_plugin(_source(tmp_path, kind, "tool", files))[0]
+
+    assert _read_files(plugins) == {
+        "tool/__init__.py": "V = 2",
+        "tool/settings.json": '{"mine": 1}',
+    }
+
+
+@pytest.mark.parametrize("damage", ["checksum", "password", "copy", "exchange"])
+def test_a_failed_update_keeps_the_old_plugin(installer, tmp_path, monkeypatch, damage):
+    pm, plugins = installer
+    old = {"tool/__init__.py": "V = 1", "tool/settings.json": "{}"}
+    _write_files(plugins, old)
+    files = {"__init__.py": "V = 2", "core.py": "SENTINEL_AAAA"}
+    kind = "zip" if damage in ("checksum", "password") else "folder"
+    source = _source(tmp_path, kind, "tool", files)
+    if damage == "checksum":
+        data = open(source, "rb").read()
+        open(source, "wb").write(data.replace(b"SENTINEL_AAAA", b"SENTINEL_AAAX"))
+    elif damage == "password":
+        data = bytearray(open(source, "rb").read())
+        for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            start = 0
+            while (start := data.find(signature, start)) >= 0:
+                data[start + offset] |= 1
+                start += 4
+        open(source, "wb").write(bytes(data))
+    elif damage == "copy":
+        real_copy = shutil.copytree
+
+        def copytree(src, dst, **kwargs):
+            real_copy(src, dst, **kwargs)
+            raise shutil.Error("one file could not be read")
+
+        monkeypatch.setattr(shutil, "copytree", copytree)
+    else:
+        real = os.replace
+
+        def replace(src, dst):
+            if str(src).endswith("new"):
+                raise PermissionError("in use")
+            real(src, dst)
+
+        monkeypatch.setattr(os, "replace", replace)
+
+    success, msg = pm.install_plugin(source)
+
+    assert not success
+    assert msg
+    assert _read_files(plugins) == old
+    assert os.listdir(plugins) == ["tool"]  # no temporary folder left
+
+
+def test_installing_an_init_file_installs_its_package(installer, tmp_path):
+    """Copied alone it would turn the whole plugin folder into one package."""
+    pm, plugins = installer
+    _write_files(plugins, {"one.py": "V = 1"})
+    files = {"__init__.py": "from .logic import k", "logic.py": "k = 1"}
+    source = _source(tmp_path, "folder", "MyTool", files)
+
+    success, msg = pm.install_plugin(os.path.join(source, "__init__.py"))
+
+    assert success, msg
+    assert _read_files(plugins) == {
+        "one.py": "V = 1",
+        "MyTool/__init__.py": "from .logic import k",
+        "MyTool/logic.py": "k = 1",
+    }
+
+
+# =============================================================================
+# Discovery and reload
+# =============================================================================
+
+
+def test_an_init_file_in_the_plugin_folder_itself_is_ignored(installer):
+    pm, plugins = installer
+    _write_files(plugins, {"__init__.py": "1/0", "one.py": "", "two/__init__.py": ""})
+    pm.discover_plugins()
+    assert sorted(p["name"] for p in pm.plugins) == ["one", "two"]
+
+
+def test_discovery_order_does_not_depend_on_the_file_system(installer, monkeypatch):
+    pm, plugins = installer
+    _write_files(plugins, {"b.py": "", "a.py": "", "D/d.py": "", "C/c.py": ""})
+    real_walk = os.walk
+
+    def backwards(top, *args, **kwargs):
+        for root, dirs, files in real_walk(top, *args, **kwargs):
+            dirs.sort(reverse=True)
+            files.sort(reverse=True)
+            yield root, dirs, files
+
+    monkeypatch.setattr(os, "walk", backwards)
+    assert [p["name"] for p in pm.discover_plugins()] == ["a", "b", "c", "d"]
+
+
+@pytest.mark.parametrize(
+    ("source", "status"),
+    [
+        ("import sys\nsys.exit('ase is required')", "Error (Load): SystemExit('ase is"),
+        ("import pytest\npytest.importorskip('not_there')", "Error (Load): "),
+        ("import sys\ndef initialize(c): sys.exit(1)", "Error (Init): SystemExit(1)"),
+        ("import sys\ndef autorun(mw): sys.exit(1)", "Error (Autorun): SystemExit(1)"),
+    ],
+)
+def test_a_plugin_that_exits_does_not_end_the_application(installer, source, status):
+    pm, plugins = installer
+    _write_files(plugins, {"bad.py": source, "good.py": "def run(mw): pass"})
+    pm.discover_plugins(MagicMock())
+    bad, good = pm.plugins
+    assert bad["status"].startswith(status)
+    assert good["status"] == "Loaded"
+
+
+def test_an_interrupt_is_not_swallowed(installer):
+    pm, plugins = installer
+    _write_files(plugins, {"bad.py": "raise KeyboardInterrupt"})
+    with pytest.raises(KeyboardInterrupt):
+        pm.discover_plugins()
+
+
+def test_run_that_exits_is_reported(monkeypatch):
+    pm = PluginManager()
+    critical = MagicMock()
+    monkeypatch.setattr(
+        "moleditpy.plugins.plugin_manager.QMessageBox.critical", critical
+    )
+    module = MagicMock(PLUGIN_NAME="Leg")
+    module.run.side_effect = SystemExit("dependency missing")
+    pm.run_plugin(module, None)
+    assert "'Leg'" in critical.call_args[0][2]
+    assert "dependency missing" in critical.call_args[0][2]
+
+
+def test_reload_forgets_closed_windows_of_the_old_version(installer):
+    pm, _plugins = installer
+    closed, shown = MagicMock(), MagicMock()
+    closed.isVisible.return_value = False
+    deleted = MagicMock()
+    deleted.isVisible.side_effect = RuntimeError("already deleted")
+    for key, window in (("closed", closed), ("shown", shown), ("deleted", deleted)):
+        pm.register_window("P", key, window)
+
+    pm.discover_plugins()
+
+    assert pm.get_window("P", "closed") is None
+    assert pm.get_window("P", "deleted") is None
+    assert pm.get_window("P", "shown") is shown
+
+
+def test_plugin_info_reads_a_file_with_a_byte_order_mark(tmp_path):
+    path = tmp_path / "bom.py"
+    path.write_bytes(b"\xef\xbb\xbfPLUGIN_NAME = 'Nice'\nPLUGIN_VERSION = '7'\n")
+    info = PluginManager().get_plugin_info_safe(str(path))
+    assert (info["name"], info["version"]) == ("Nice", "7")

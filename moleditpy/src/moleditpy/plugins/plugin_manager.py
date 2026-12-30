@@ -35,6 +35,11 @@ from ..utils.constants import MOVE_DIALOG_TYPES
 from .plugin_interface import PluginContext
 
 
+def _error_text(error: BaseException) -> str:
+    """Return the message of *error*, naming those that say little themselves."""
+    return str(error) if isinstance(error, Exception) else repr(error)
+
+
 class PluginManager:
     """Discovers, loads, and manages lifecycle of all installed plugins."""
 
@@ -630,8 +635,11 @@ class PluginManager:
                     # Pass category to context if needed, currently not storing it in context directly but could be useful
                     try:
                         module.initialize(context)
-                    except Exception as e:  # plugins have full app access; catch everything to isolate faults
-                        status = f"Error (Init): {e}"
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as e:
+                        # plugins have full app access; catch everything, sys.exit() too, to isolate faults
+                        status = f"Error (Init): {_error_text(e)}"
                         logging.warning(
                             "Plugin %s initialize error", plugin_name, exc_info=True
                         )
@@ -641,8 +649,11 @@ class PluginManager:
                             module.autorun(self.main_window)
                         else:
                             status = "Skipped (No MW)"
-                    except Exception as e:  # plugins have full app access; catch everything to isolate faults
-                        status = f"Error (Autorun): {e}"
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as e:
+                        # plugins have full app access; catch everything, sys.exit() too, to isolate faults
+                        status = f"Error (Autorun): {_error_text(e)}"
                         logging.warning(
                             "Plugin %s autorun error", plugin_name, exc_info=True
                         )
@@ -663,7 +674,10 @@ class PluginManager:
                     }
                 )
 
-        except Exception as e:  # plugins have full app access; isolate any load failure to prevent crashing discovery
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:
+            # plugins have full app access; isolate any load failure, sys.exit() and pytest's Skipped too, to prevent crashing discovery
             logging.warning(
                 "Failed to load plugin %s: %s", module_name, e, exc_info=True
             )
@@ -730,7 +744,7 @@ class PluginManager:
                 "description": info.get("description", ""),
                 "module": None,
                 "category": category or info.get("category", ""),
-                "status": f"Error (Load): {error}",
+                "status": f"Error (Load): {_error_text(error)}",
                 "filepath": filepath,
                 "has_run": False,
             }
@@ -740,11 +754,12 @@ class PluginManager:
         """Executes the plugin's run method (Legacy manual trigger)."""
         try:
             module.run(main_window)
-        except Exception as e:  # plugins have full app access; catch everything so the error dialog can show the cause
+        except (Exception, SystemExit) as e:
+            # plugins have full app access; catch everything so the error dialog can show the cause
             QMessageBox.critical(
                 main_window,
                 "Plugin Error",
-                f"Error running plugin '{getattr(module, 'PLUGIN_NAME', 'Unknown')}':\n{e}",
+                f"Error running plugin '{getattr(module, 'PLUGIN_NAME', 'Unknown')}':\n{_error_text(e)}",
             )
 
     def rebuild_plugin_menus(self) -> None:
@@ -997,7 +1012,8 @@ class PluginManager:
                 continue
             try:
                 handler["callback"]()
-            except Exception as e:  # plugins have full app access; catch everything to prevent data loss on document reset
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to prevent data loss on document reset
                 logging.warning(
                     "Error in document reset handler for %s: %s",
                     handler["plugin"],
@@ -1010,7 +1026,8 @@ class PluginManager:
         for handler in self.after_draw_handlers:
             try:
                 handler["callback"](mol)
-            except Exception as e:  # plugins have full app access; catch everything to keep the 3D view functional
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to keep the 3D view functional
                 logging.warning(
                     "Error in after-draw handler for %s: %s",
                     handler["plugin"],
@@ -1028,7 +1045,8 @@ class PluginManager:
         for handler in self.atom_drag_handlers:
             try:
                 handler["callback"](event_type, atom_indices, positions)
-            except Exception as e:  # plugins have full app access; catch everything to keep the drag alive
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to keep the drag alive
                 logging.warning(
                     "Error in atom drag handler for %s: %s",
                     handler["plugin"],
