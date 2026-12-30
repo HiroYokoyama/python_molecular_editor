@@ -177,9 +177,12 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **UI** | `set_analysis_enabled(bool)` | Enable / disable the Analysis menu action |
 | **Files** | `register_file_opener(ext, cb, priority)` | Handle a file extension (Import + CLI); return `False` to decline |
 | **Files** | `register_drop_handler(cb, priority)` | Handle drag-and-drop onto the window |
+| **Files** | `new_document()` | Offer to save unsaved work, then clear the document; `False` if cancelled |
+| **Files** | `finish_new_document(path=None)` | Make the drawn structure the saved start of the document |
 | **Files** | `set_current_file(path)` | Name *path* in the window title as the open file |
 | **Files** | `get_current_file()` | Path the application currently has open, or `None` |
 | **Molecule** | `current_molecule` | Get / set the active RDKit mol |
+| **Molecule** | `is_xyz_derived` | Get / set whether the bond orders of the 3D structure are unknown |
 | **Molecule** | `load_from_smiles(smiles)` | Add molecule from SMILES string |
 | **Molecule** | `show_xyz_data(xyz_text, source_name="XYZ data")` | Display XYZ text in the 3D viewer |
 | **Molecule** | `set_charge_and_multiplicity(charge, multiplicity)` | Record both on the 3D molecule until its atoms change |
@@ -196,13 +199,14 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **2D** | `fit_2d_view()` | Fit all 2D scene items into the 2D editor viewport |
 | **3D** | `get_3d_controller()` | Atom/bond color overrides |
 | **3D** | `register_3d_style(name, cb)` | Custom visualization mode |
+| **3D** | `register_after_draw_handler(cb)` | Add an overlay again after each 3D redraw |
 | **3D** | `register_optimization_method(name, cb)` | Custom geometry optimizer |
 | **3D** | `plotter` | Direct PyVista plotter access |
 | **3D** | `register_atom_drag_handler(cb)` | Observe live 3D atom / group dragging |
 | **3D** | `is_dragging_atom` | True while a 3D drag gesture is in progress |
 | **Project** | `register_save_handler(cb)` | Save plugin data to `.pmeprj` |
 | **Project** | `register_load_handler(cb)` | Restore plugin data from `.pmeprj` |
-| **Project** | `register_document_reset_handler(cb)` | Reset on File > New |
+| **Project** | `register_document_reset_handler(cb)` | Reset when the document is cleared or replaced |
 | **Settings** | `get_setting(key, default)` | Read a persisted setting |
 | **Settings** | `set_setting(key, value)` | Write a persisted setting |
 | **Windows** | `register_window(id, win)` | Keep a Qt window alive |
@@ -399,6 +403,43 @@ must call `set_current_file()` on those paths.
 Saving is unaffected: **Ctrl+S** only writes back to a `.pmeprj`, so any other
 extension recorded here falls through to *Save As* rather than being overwritten.
 
+#### `new_document()` / `finish_new_document(path=None)`
+
+Open a file as a new document, the way the built-in loaders do. Both methods
+come with the release after 5.4.0.
+
+- **`new_document()`** offers to save unsaved work, then clears the 2D and 3D
+  views, the undo history and the file name. It returns `False` if the user
+  cancels, and the open document is then unchanged. The document reset handlers
+  of the other plugins run, but not those of your own plugin, so the window that
+  is opening the file stays open. Anything else your handler does, such as
+  dropping color overrides, you must do yourself.
+- **`finish_new_document(path)`** is called once the structure is drawn. It
+  restarts the undo history from it, so Undo does not go back to the empty
+  document, records *path* as the open file (`None` for "Untitled") and marks
+  the document as saved.
+
+```python
+def open_my_format(path):
+    mol = parse(path)                # first: a bad file leaves the document alone
+    if not context.new_document():
+        return False                 # cancelled
+    context.current_molecule = mol
+    context.enter_3d_viewer_mode()
+    context.reset_3d_camera()
+    context.finish_new_document(path)
+```
+
+After a cancel, a **file opener** returns `False`; with `None` the host would
+name the document that stays after the file. A **drop handler** returns `True`;
+with `False` the next handler is tried and may ask again.
+
+`finish_new_document()` marks the document as saved. If your plugin built the
+structure and no file holds it, call `mark_project_modified()` afterwards.
+
+Older hosts do not have these methods. Raise your minimum MoleditPy version, or
+check `hasattr(context, "new_document")` and keep a fallback.
+
 #### `register_atom_drag_handler(callback)`
 Register a callback to receive real-time notifications during 3D atom or group dragging (single atom drag, group translate, group rotate).
 - **callback** (`Callable[[str, List[int], Dict[int, Tuple[float, float, float]]], None]`): Function receiving `(event_type, atom_indices, positions)`.
@@ -445,6 +486,21 @@ Get or set the active RDKit molecule object.
 
 > [!NOTE]
 > `current_mol` is a shorthand alias for `current_molecule` — both are available.
+
+#### `is_xyz_derived` (Property)
+Get or set whether the bond orders of the 3D structure are unknown, as for a structure read from coordinates alone. The host then keeps **Optimize 3D** disabled, and the analysis window counts atoms instead of trusting the bonds. Comes with the release after 5.4.0.
+
+```python
+context.current_molecule = mol
+context.is_xyz_derived = True        # before the 3D features are enabled
+context.enter_3d_viewer_mode()
+```
+
+- It is a proxy for `is_xyz_derived` of the main window. Setting that directly keeps working.
+- Clearing the document (**File > New**, `clear_canvas()`) sets it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
+- Set it before `enter_3d_viewer_mode()` or `set_3d_features_enabled(True)`, which work out the state of the **Optimize 3D** button.
+- It belongs to the window, not to the molecule, so undo and project files do not keep it.
+- On an older host the assignment has no effect. If you support both, check `hasattr(context, "is_xyz_derived")` first, and otherwise set it on `context.get_main_window()`.
 
 #### Properties on the active molecule
 RDKit properties set on the 3D molecule are kept with it. An undo/redo snapshot or a saved project file keeps:
@@ -561,9 +617,10 @@ Register a callback to restore custom state from the project file.
 - **callback** (`Callable[[dict], None]`): Receives the dictionary previously saved by your save handler.
 
 #### `register_document_reset_handler(callback)`
-Register a callback to be invoked when a new document is created (**File > New**). Use this to reset your plugin's internal state when the user clears all data.
+Register a callback to be invoked when a new document is created (**File > New**) or another file replaces the document. Use this to reset your plugin's internal state when the user clears all data.
 - **callback** (`Callable[[], None]`): Function with no arguments that resets plugin state.
 - **Note**: This handler is called AFTER the main application has cleared all molecular data but BEFORE the "Cleared" message.
+- **Note**: It is not called when your own plugin starts the document with `new_document()`.
 
 ---
 
@@ -591,6 +648,26 @@ Returns a `Plugin3DController` instance (see Section 3). Use this for high-level
 Register a fully custom 3D visualization mode. This allows you to completely bypass the standard engine's rendering for specific research needs.
 - **style_name** (`str`): Unique name for the style (e.g., `"vdw_surface"`).
 - **callback** (`Callable[[MainWindow, rdkit.Chem.Mol], None]`): Function responsible for the entire drawing process. Access the PyVista plotter via `mw.plotter`.
+
+#### `register_after_draw_handler(callback)`
+Register a callback to be called each time the host has drawn the 3D molecule. Every redraw (a style, color or setting change, an optimization, an undo) clears the scene, and with it anything your plugin added. Use this to add it again, instead of polling or replacing the host's draw method. Comes with the release after 5.4.0.
+- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared.
+
+```python
+def on_drawn(mol):
+    if mol is not my_molecule:       # another structure, or none
+        return
+    context.plotter.add_mesh(surface, name="my_surface", reset_camera=False)
+
+context.register_after_draw_handler(on_drawn)
+```
+
+- It differs from `register_3d_style`: a style draws the molecule itself, and only the selected one runs. After-draw handlers run with every style, and all of them run.
+- Give your actors a `name`, so that a second call replaces them. The callback can run several times in a row, and on every frame while an atom is dragged (see `is_dragging_atom`).
+- After an undo, the molecule is a new object with the same atoms, so compare the coordinates rather than the object if your overlay should survive it.
+- If the callback draws the molecule again, that draw is carried out, but no handler is called for it.
+- Exceptions are logged, and the other handlers still run.
+- Older hosts do not have this method: check `hasattr(context, "register_after_draw_handler")`.
 
 #### `register_optimization_method(method_name, callback)`
 Add a custom geometry optimizer. As soon as it is registered, the method appears **dynamically** in **two** places (no restart or manual menu rebuild required):
@@ -788,6 +865,7 @@ def highlight_selection(context):
 | `mw.statusBar().showMessage(m)` | `context.show_status_message(m)` |
 | `mw.push_undo_state()` | `context.push_undo_checkpoint()` |
 | `mw.current_mol` | `context.current_molecule` |
+| `mw.is_xyz_derived = True` | `context.is_xyz_derived = True` |
 | `mw.plotter.reset_camera()` | `context.reset_3d_camera()` |
 | `mw.my_tool = win` | `context.register_window("my_tool", win)` |
 | `mw.draw_molecule_3d(...)` | `context.refresh_3d_view()` or `context.draw_molecule_3d(mol)` |
@@ -795,6 +873,7 @@ def highlight_selection(context):
 | `mw.settings.get(key)` | `context.get_setting(key)` |
 | `mw.state_manager.has_unsaved_changes = True` + `mw.state_manager.update_window_title()` | `context.mark_project_modified()` |
 | `mw.init_manager.current_file_path = p` (title never repaints) | `context.set_current_file(p)` |
+| `mw.edit_actions_manager.clear_all()` | `if context.new_document():` draw the structure, then `context.finish_new_document(p)`. On `False`, stop: the user kept the document |
 | `mw.current_file_path` (not an attribute — always empty) | `context.get_current_file()` |
 | `mw.state_manager.update_realtime_info()` + `mw.edit_actions_manager.update_undo_redo_actions()` + `mw.state_manager.update_window_title()` | `context.refresh_ui()` |
 | `mw.view_3d_manager.fit_to_view()` | `context.fit_2d_view()` |

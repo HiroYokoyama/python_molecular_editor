@@ -107,6 +107,7 @@ class PluginManager:
         self.load_handlers: Dict[str, Callable[..., Any]] = {}
         self.custom_3d_styles: Dict[str, Dict[str, Any]] = {}
         self.document_reset_handlers: List[Dict[str, Any]] = []
+        self.after_draw_handlers: List[Dict[str, Any]] = []
         self.atom_drag_handlers: List[Dict[str, Any]] = []
         self.plugin_windows: Dict[
             str, Dict[str, Any]
@@ -354,6 +355,7 @@ class PluginManager:
         self.load_handlers = {}
         self.custom_3d_styles = {}
         self.document_reset_handlers = []
+        self.after_draw_handlers = []
         self.atom_drag_handlers = []
 
         if not os.path.exists(self.plugin_dir):
@@ -789,6 +791,12 @@ class PluginManager:
             {"plugin": plugin_name, "callback": callback}
         )
 
+    def register_after_draw_handler(
+        self, plugin_name: str, callback: Callable[..., Any]
+    ) -> None:
+        """Register a handler called after the 3D molecule was drawn."""
+        self.after_draw_handlers.append({"plugin": plugin_name, "callback": callback})
+
     def register_atom_drag_handler(
         self, plugin_name: str, callback: Callable[..., Any]
     ) -> None:
@@ -877,14 +885,29 @@ class PluginManager:
         """Retrieve a registered plugin window."""
         return self.plugin_windows.get(plugin_name, {}).get(window_id)
 
-    def invoke_document_reset_handlers(self) -> None:
-        """Call all registered document reset handlers."""
+    def invoke_document_reset_handlers(self, skip_plugin: Optional[str] = None) -> None:
+        """Call the registered document reset handlers, except *skip_plugin*'s."""
         for handler in self.document_reset_handlers:
+            if skip_plugin is not None and handler["plugin"] == skip_plugin:
+                continue
             try:
                 handler["callback"]()
             except Exception as e:  # plugins have full app access; catch everything to prevent data loss on document reset
                 logging.warning(
                     "Error in document reset handler for %s: %s",
+                    handler["plugin"],
+                    e,
+                    exc_info=True,
+                )
+
+    def invoke_after_draw_handlers(self, mol: Optional[Any]) -> None:
+        """Call all registered after-draw handlers."""
+        for handler in self.after_draw_handlers:
+            try:
+                handler["callback"](mol)
+            except Exception as e:  # plugins have full app access; catch everything to keep the 3D view functional
+                logging.warning(
+                    "Error in after-draw handler for %s: %s",
                     handler["plugin"],
                     e,
                     exc_info=True,

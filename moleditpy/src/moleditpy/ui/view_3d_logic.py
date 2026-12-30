@@ -64,6 +64,7 @@ class View3DManager:
         self.host = host
         # State variables previously held by mixin
         self._drawing_3d: bool = False
+        self._in_after_draw: bool = False
         self._3d_color_map: Dict[str, Any] = {}
         self.current_3d_style: str = "ball_and_stick"
         self.atom_positions_3d: Optional[np.ndarray] = None
@@ -149,7 +150,36 @@ class View3DManager:
             self.draw_molecule_3d(self.current_mol)
 
     def draw_molecule_3d(self, mol: Chem.Mol) -> None:
-        """Dispatch to custom style or standard drawing."""
+        """Draw in the selected style, then call the after-draw handlers."""
+        if not self._draw_custom_3d_style(mol):
+            self.draw_standard_3d_style(mol)
+        self.notify_after_draw(mol)
+
+    def notify_after_draw(self, mol: Optional[Chem.Mol]) -> None:
+        """Tell the plugins that *mol* was drawn, or with None that the view was cleared.
+
+        Skipped inside another draw, which reports its own end, and inside a
+        handler, so that one that draws the molecule again cannot loop.
+        """
+        invoke = getattr(
+            getattr(self.host, "plugin_manager", None),
+            "invoke_after_draw_handlers",
+            None,
+        )
+        if (
+            invoke is None
+            or getattr(self, "_drawing_3d", False)
+            or getattr(self, "_in_after_draw", False)
+        ):
+            return
+        self._in_after_draw = True
+        try:
+            invoke(mol)
+        finally:
+            self._in_after_draw = False
+
+    def _draw_custom_3d_style(self, mol: Chem.Mol) -> bool:
+        """Draw with the selected plugin style; False if there is none or it failed."""
         mw = self.host
 
         plugin_manager = getattr(mw, "plugin_manager", None)
@@ -160,15 +190,14 @@ class View3DManager:
                 ]
                 try:
                     handler(mw, mol)
-                    return
+                    return True
                 except Exception:  # plugins have full app access; catch everything to keep 3D view functional
                     logging.warning(
                         "Error in custom 3D style '%s'",
                         self.current_3d_style,
                         exc_info=True,
                     )
-
-        self.draw_standard_3d_style(mol)
+        return False
 
     def draw_standard_3d_style(
         self, mol: Chem.Mol, style_override: Optional[str] = None

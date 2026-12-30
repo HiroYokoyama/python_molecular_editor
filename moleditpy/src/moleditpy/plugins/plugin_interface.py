@@ -249,6 +249,24 @@ class PluginContext:
         self.current_mol = mol
 
     @property
+    def is_xyz_derived(self) -> bool:
+        """
+        Whether the bond orders of the 3D structure are unknown.
+
+        Get or set the flag of the main window, which keeps "Optimize 3D"
+        disabled. Clearing the document resets it to False; setting
+        current_molecule does not change it.
+        """
+        return bool(getattr(self.get_main_window(), "is_xyz_derived", False))
+
+    @is_xyz_derived.setter
+    def is_xyz_derived(self, value: bool) -> None:
+        """Set the flag of the main window."""
+        mw = self.get_main_window()
+        if mw is not None:
+            mw.is_xyz_derived = value
+
+    @property
     def plotter(self) -> Any:
         """
         Returns the PyVista plotter from the MainWindow.
@@ -390,9 +408,29 @@ class PluginContext:
         """
         self._manager.register_3d_style(self._plugin_name, style_name, callback)
 
+    def register_after_draw_handler(
+        self, callback: Callable[[Optional[Chem.Mol]], None]
+    ) -> None:
+        """
+        Register a callback to be called each time the 3D molecule was drawn.
+
+        A draw clears the 3D scene, and what a plugin added to it. Unlike a
+        3D style, which draws the molecule itself, this leaves the molecule
+        alone and runs with every style, so use it to add an overlay again.
+
+        Args:
+            callback: Function taking (rdkit_mol) -> None, with the molecule
+                      that was drawn, or None when the view was cleared.
+                      If it draws the molecule again, the handlers are not
+                      called for that draw.
+        """
+        self._manager.register_after_draw_handler(self._plugin_name, callback)
+
     def register_document_reset_handler(self, callback: Callable[[], None]) -> None:
         """
-        Register a callback to be called when a new document is created (File→New).
+        Register a callback to be called when a new document is created (File→New)
+        or another file replaces the document. It is not called when this plugin
+        starts the document itself with new_document().
 
         Args:
             callback: Function with no arguments that resets plugin state.
@@ -491,6 +529,44 @@ class PluginContext:
                     fn()
         except (AttributeError, RuntimeError):
             logging.debug("set_current_file failed", exc_info=True)
+
+    def new_document(self) -> bool:
+        """
+        Start a new document, as File > New does.
+
+        Unsaved work is offered for saving first. The document reset handlers
+        of the other plugins are called, but not those of this plugin, so a
+        window that is opening a file stays open. Call finish_new_document()
+        once the new structure is drawn.
+
+        Returns:
+            True when the document was cleared, False when the user cancelled
+            and the open document was kept.
+        """
+        mw = self.get_main_window()
+        if mw is None or not hasattr(mw, "edit_actions_manager"):
+            return False
+        return bool(mw.edit_actions_manager.clear_all(skip_plugin=self._plugin_name))
+
+    def finish_new_document(self, path: Optional[str] = None) -> None:
+        """
+        Make what is drawn now the saved starting point of the document.
+
+        Call this after new_document() and drawing the structure. The undo
+        history restarts from the current state, so Undo does not go back to
+        the empty document, and the document counts as saved.
+
+        Args:
+            path: File the document was read from, or None for "Untitled".
+        """
+        mw = self.get_main_window()
+        if mw is None or not hasattr(mw, "edit_actions_manager"):
+            return
+        mw.set_current_file_path(path)
+        # Restarting the history marks the document as changed.
+        mw.edit_actions_manager.reset_history()
+        mw.set_has_unsaved_changes(False)
+        mw.state_manager.update_window_title()
 
     def mark_project_modified(self) -> None:
         """Mark the current project as having unsaved changes and update the window title."""

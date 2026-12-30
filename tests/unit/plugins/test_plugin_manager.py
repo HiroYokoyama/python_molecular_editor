@@ -272,6 +272,18 @@ def test_invoke_document_reset_handlers():
     assert called == ["P1", "P2"]
 
 
+def test_invoke_document_reset_handlers_skips_one_plugin():
+    """skip_plugin leaves out every handler of that plugin and no other."""
+    pm = PluginManager()
+    called = []
+    pm.register_document_reset_handler("P1", lambda: called.append("P1 a"))
+    pm.register_document_reset_handler("P2", lambda: called.append("P2"))
+    pm.register_document_reset_handler("P1", lambda: called.append("P1 b"))
+
+    pm.invoke_document_reset_handlers(skip_plugin="P1")
+    assert called == ["P2"]
+
+
 # =============================================================================
 # Discovery
 # =============================================================================
@@ -992,6 +1004,19 @@ def test_invoke_atom_drag_handlers_exception_handling():
     pm.invoke_atom_drag_handlers("end", [0], {})
     bad_cb.assert_called_once()
     good_cb.assert_called_once()
+
+
+def test_after_draw_handlers_all_run_after_an_error(caplog):
+    """A failing after-draw handler is logged and the next one still runs."""
+    pm = PluginManager()
+    good_cb = MagicMock()
+    pm.register_after_draw_handler("Bad", MagicMock(side_effect=RuntimeError("bug")))
+    pm.register_after_draw_handler("Good", good_cb)
+
+    pm.invoke_after_draw_handlers("mol")
+
+    good_cb.assert_called_once_with("mol")
+    assert "after-draw handler for Bad" in caplog.text
 
 
 def test_is_dragging_atom_status():

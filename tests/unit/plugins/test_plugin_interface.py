@@ -139,6 +139,12 @@ class TestPluginInterface:
                 ),
             ),
             (
+                lambda ctx, cb: ctx.register_after_draw_handler(cb),
+                lambda mgr, cb: mgr.register_after_draw_handler.assert_called_once_with(
+                    "TestPlugin", cb
+                ),
+            ),
+            (
                 lambda ctx, cb: ctx.register_atom_drag_handler(cb),
                 lambda mgr, cb: mgr.register_atom_drag_handler.assert_called_once_with(
                     "TestPlugin", cb
@@ -162,6 +168,7 @@ class TestPluginInterface:
             "register_window",
             "get_window",
             "show_status_message",
+            "register_after_draw_handler",
             "register_atom_drag_handler",
         ],
     )
