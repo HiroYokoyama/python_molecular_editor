@@ -537,11 +537,15 @@ class UIManager(QObject):
                 # Safe defensive fallback catching AttributeError, RuntimeError, TypeError, ValueError
                 logging.debug("Suppressed non-critical error", exc_info=True)
 
-        # Always enable these core 3D interactors
+        # Plugins may draw a structure without enabling the features above, so
+        # these core 3D interactors only go off while a calculation is running.
+        usable = enabled or not self.host.compute_manager.active_worker_ids
         for core_act in ["measurement_action", "edit_3d_action"]:
             obj = getattr(self.host, core_act, None)
+            if obj is None:
+                obj = getattr(self.host.init_manager, core_act, None)
             if obj:
-                obj.setEnabled(enabled)
+                obj.setEnabled(usable)
 
         self._enable_3d_edit_actions(enabled)
 
@@ -591,6 +595,14 @@ class UIManager(QObject):
 
         # Collectively disable 3D edit functions when returning to 2D mode
         self._enable_3d_edit_actions(False)
+
+    def ensure_2d_editable(self) -> None:
+        """Leave 3D viewer mode, keeping the 3D structure, before a 2D import."""
+        if self.is_2d_editable:
+            return
+        self.restore_ui_for_editing()
+        if self.host.view_3d_manager.current_mol is not None:
+            self._enable_3d_edit_actions(True)
 
     def minimize_2d_panel(self) -> None:
         """Minimize (hide) 2D panel."""
