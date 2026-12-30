@@ -216,7 +216,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
 
 ### 4.5. Copy/Cut/Paste
 
-  * In 'Select' mode, select atoms or bonds and execute `Edit` \> `Copy` (Ctrl+C) or `Cut` (Ctrl+X) from the menu.
+  * In 'Select' mode, select atoms (the bonds between them come along) and execute `Edit` \> `Copy` (Ctrl+C) or `Cut` (Ctrl+X) from the menu.
   * Execute `Edit` \> `Paste` (Ctrl+V) from the menu to paste the clipboard contents at the cursor's position. This supports internal copy & paste within MoleditPy.
 
 ### 4.6. Other Edit/View Functions
@@ -243,7 +243,7 @@ MoleditPy provides functions to generate, display, measure, and edit 3D structur
 3.  The calculation begins, and progress is displayed in the status bar. 3D coordinates are generated using RDKit (ETKDGv2 algorithm), and a simple structure optimization is performed using a force field (MMFF94 or UFF).
 4.  Upon success, the generated 3D structure is displayed in the 3D View.
 
-While it runs, the button reads **Halt conversion**. If you halt it, or it fails, the 3D structure you had before comes back. Undo, Redo and a new conversion stop it as well. If you edit the drawing in the meantime, the result shows the drawing as it was, and the status bar says so.
+While it runs, the button reads **Halt conversion**. If you halt it, or it fails, the 3D structure you had before comes back. Undo, Redo and a new conversion stop it as well. If you save the project while it runs, the file contains the 3D structure you had before. If you edit the drawing in the meantime, the result shows the drawing as it was, and the status bar says so.
 
 **Square-planar metals:** The drawing decides between cis and trans: ligands drawn opposite each other are opposite in the 3D structure too. This holds for four-coordinate Pt(II), Pd(II), Ni(II) (except with four halides), Rh(I), Ir(I), Au(III) and Ag(III). If the metal should not be flat, as in a tetrahedral Ni(II) complex, draw one bond at the metal as a wedge and one as a hash. If the drawn arrangement cannot be built, the status bar says "not as drawn". For other metals, such as Zn or Cu, and for metals with five or six ligands, only Direct mode follows the drawn arrangement.
 
@@ -354,7 +354,7 @@ These functions are available from the menu when a 3D structure is displayed. Ma
 
 ### 5.8. Constrained Optimization
 
-Geometry dialogs close when Undo, Redo, importing a document, or a 2D to 3D conversion replaces the molecule. Reopen the tool to edit the current molecule.
+Geometry dialogs close when Undo, Redo, importing a document, or a 2D to 3D conversion replaces the molecule. Reopen the tool to edit the current molecule. They stay open over **Optimize 3D** and then show the new values; a value you typed but did not apply is replaced.
 
 This is an advanced feature that performs a molecular structure optimization (force field calculation) while keeping the values of specific atomic distances, angles, or dihedral angles fixed (constrained).
 

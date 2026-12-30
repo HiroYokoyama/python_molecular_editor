@@ -346,6 +346,13 @@ def test_mol_export_and_import(window, tmp_path, smiles, arrows):
     assert Chem.MolToSmiles(mol) == expected
 
 
+def test_import_message_of_barium_names_no_hydrogens(window):
+    """RDKit gives Ba2+ a hydrogen for its arrow; the drawing has none."""
+    _import(window, "[OH2]->[Ba+2]")
+    assert _formula(window) == "H2BaO+2"
+    assert "changes" not in window.statusBar().currentMessage()
+
+
 def test_mol_import_of_an_arrow_to_boron(window, tmp_path):
     """RDKit cannot sanitize this file; other editors write it for BF3 adducts."""
     lines = ["", "  other", "", "  0  0  0     0  0            999 V3000"]

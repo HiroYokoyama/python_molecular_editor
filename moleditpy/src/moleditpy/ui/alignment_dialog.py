@@ -176,11 +176,15 @@ class AlignmentDialog(QDialog, Dialog3DPickingMixin):
         self.selected_atoms.clear()
         self.update_display()
 
-    def remove_atom_label(self, _atom_idx: int) -> None:
-        """Remove a label for a specific atom (redraws all labels)."""
+    def refresh_after_move(self) -> None:
+        """Label the selected atoms where they are now."""
         self.clear_selection_labels()
         for i, idx in enumerate(self.selected_atoms, 1):
             self.add_selection_label(idx, f"#{i}")
+
+    def remove_atom_label(self, _atom_idx: int) -> None:
+        """Remove a label for a specific atom (redraws all labels)."""
+        self.refresh_after_move()
 
     def invalidate_molecule(self) -> None:
         """Close the tool before undo, import or calculation replaces its molecule."""

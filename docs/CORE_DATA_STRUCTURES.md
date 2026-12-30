@@ -43,9 +43,9 @@ The structure in the 3D view is a separate RDKit molecule, `View3DManager.curren
 - **`_original_atom_id`** (atom): The `atom_id` in `MolecularData` that the atom came from.
 - **`_xyz_charge`** (molecule): The charge an XYZ file was loaded with. Missing if nobody stated one and the bonds are only estimated from distances.
 - **`_xyz_skip_checks`** (molecule): The bonds are estimated from distances, without bond orders.
-- **`_charge_multiplicity`** (molecule): Charge and spin multiplicity recorded through the plugin API, with a checksum of the atoms. Read and write it with `core/spin_state.py`.
+- **`_charge_multiplicity`** (molecule): Charge and spin multiplicity recorded through the plugin API or read from the comment line of an XYZ file, with a checksum of the atoms. Read and write it with `core/spin_state.py`.
 
-`MainWindow.is_xyz_derived` tells whether the bond orders of the 3D structure are unknown. It belongs to the window: undo and project files do not keep it.
+`MainWindow.is_xyz_derived` tells whether the bond orders of the 3D structure are unknown. It belongs to the window. Undo and project files store it as it was set; for a project saved before 5.5.0 it is worked out from `_xyz_skip_checks`.
 
 ---
 

@@ -27,6 +27,7 @@ from ..core.dative_bond import (
     drawn_charge,
     is_arrow,
     parse_with_dative,
+    separate_dative_charges,
     wedge_beside_arrows,
 )
 from ..core.molecular_data import RS_LABELS, assign_cip_labels, cip_ez_stereo
@@ -82,6 +83,7 @@ def import_changes(mol: Any) -> str:
         if order == 1 and bond.GetBondTypeAsDouble() != 1.0:
             single.append(f"{_name(begin)}-{_name(end)}")
             atoms_at_single.update((begin.GetIdx(), end.GetIdx()))
+    separate_dative_charges(drawn)
     try:
         Chem.SanitizeMol(drawn)
     except (RuntimeError, ValueError):
@@ -284,7 +286,8 @@ class StringImporterManager:
             if not cleaned_smiles:
                 raise ValueError("SMILES string was empty.")
             mol = parse_with_dative(
-                lambda sanitize: Chem.MolFromSmiles(cleaned_smiles, sanitize=sanitize)
+                lambda sanitize: Chem.MolFromSmiles(cleaned_smiles, sanitize=sanitize),
+                from_smiles=True,
             )
             if mol is None:
                 raise ValueError("Invalid SMILES string.")

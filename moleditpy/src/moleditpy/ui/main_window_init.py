@@ -70,6 +70,7 @@ from .custom_qt_interactor import CustomQtInteractor
 from ..core.molecular_data import MolecularData
 from .molecule_scene import MoleculeScene
 from .plugin_menu_manager import PluginMenuManager
+from .save_path import check_writable
 from .settings_dialog import SettingsDialog
 from .menu_utils import add_menu
 from .zoomable_view import ZoomableView
@@ -593,6 +594,8 @@ class MainInitManager:
             # real path, so that a linked settings file stays a link
             text = json.dumps(self.settings, indent=4)
             destination = os.path.realpath(self.settings_file)
+            # os.replace needs only a writable folder and ignores a protected file
+            check_writable(destination)
             temporary_path = f"{destination}.tmp"
             try:
                 # Private from the start: the settings file may be so

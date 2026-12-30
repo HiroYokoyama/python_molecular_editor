@@ -164,6 +164,12 @@ class BasePickingDialog(QDialog, Dialog3DPickingMixin):
         # 5. Refresh chiral/cis-trans labels if applicable
         self.main_window.view_3d_manager.update_chiral_labels()
 
+    def refresh_after_move(self) -> None:
+        """Show labels and values for the atoms where they are now."""
+        if hasattr(self, "show_atom_labels"):
+            self.show_atom_labels()
+        self._refresh_geometry_display()
+
     def _refresh_geometry_display(self) -> None:
         """Refresh labels and rendering while this dialog still owns its molecule."""
         if self._invalidated:

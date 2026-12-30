@@ -148,10 +148,11 @@ class SettingsDialog(QDialog):
     def reset_current_tab(self) -> None:
         """Reset the currently visible tab to its default values."""
         self.tab_widget.currentWidget().reset_to_defaults()
+        tab = self.tab_widget.tabText(self.tab_widget.currentIndex())
         QMessageBox.information(
             self,
             "Reset Complete",
-            f"Settings for '{self.tab_widget.tabText(self.tab_widget.currentIndex())}' tab have been reset to defaults.",
+            f"Settings for '{tab.replace('&&', '&')}' tab have been reset to defaults.",
         )
 
     def reset_all_settings(self) -> None:

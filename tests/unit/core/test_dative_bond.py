@@ -2,7 +2,7 @@
 
 import pytest
 from rdkit import Chem
-from rdkit.Chem import rdDepictor
+from rdkit.Chem import Descriptors, rdDepictor
 from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 from moleditpy.core.dative_bond import (
@@ -20,6 +20,7 @@ from moleditpy.core.mol_geometry import (
 )
 from moleditpy.core.molecular_data import MolecularData
 from moleditpy.core.project_validation import validate_project_data
+from moleditpy.core.spin_state import estimate_charge_and_multiplicity
 
 
 def _build(atoms, bonds):
@@ -47,9 +48,9 @@ def _adduct(donor, acceptor, substituent=None, count=0):
     return _build(atoms, bonds)
 
 
-def _smiles(text):
+def _smiles(text, **kwargs):
     return parse_with_dative(
-        lambda sanitize: Chem.MolFromSmiles(text, sanitize=sanitize)
+        lambda sanitize: Chem.MolFromSmiles(text, sanitize=sanitize), **kwargs
     )
 
 
@@ -266,6 +267,86 @@ def test_cutting_an_arrow_adds_no_hydrogen_to_the_acceptor():
 
     assert CalcMolFormula(mol) == "H3NNa"
     assert CalcMolFormula(without_dative_bonds(mol)) == "H3NNa"
+
+
+# --- radicals and hydrogens of group 1 and 2 metals --------------------------
+
+METALS = [("Li", 1), ("Na", 1), ("K", 1), ("Rb", 1), ("Cs", 1)]
+METALS += [("Be", 2), ("Mg", 2), ("Ca", 2), ("Sr", 2), ("Ba", 2), ("Ra", 2)]
+
+
+def _hydrate(metal, charge, count, radical=0):
+    """A metal ion with *count* arrows from water."""
+    data = MolecularData()
+    data.add_atom(metal, (0, 0), charge, radical)
+    for i in range(count):
+        data.add_atom("O", (75, 75 * i))
+        data.add_bond(i + 1, 0, dative=True)
+    return data
+
+
+def _back(data):
+    """The drawing exported to a MOL block and to SMILES, and read again."""
+    block = data.to_mol_block()
+    yield parse_with_dative(
+        lambda sanitize: Chem.MolFromMolBlock(block, sanitize=sanitize, removeHs=False)
+    )
+    text = Chem.MolToSmiles(data.to_rdkit_mol())
+    yield _smiles(text, from_smiles=True)
+
+
+@pytest.mark.parametrize("metal,charge", METALS)
+def test_arrows_give_a_metal_ion_no_radicals_or_hydrogens(metal, charge):
+    for count in range(1, 5):
+        data = _hydrate(metal, charge, count)
+        drawn = data.to_rdkit_mol()
+        assert CalcMolFormula(drawn).startswith(f"H{2 * count}")
+        for mol in (drawn, *_back(data)):
+            assert Descriptors.NumRadicalElectrons(mol) == 0
+            assert estimate_charge_and_multiplicity(mol) == (charge, 1)
+            assert CalcMolFormula(mol) == CalcMolFormula(drawn)
+
+
+def test_a_drawn_radical_on_the_metal_survives():
+    """Mg+ has one electron left, whatever is coordinated to it."""
+    data = _hydrate("Mg", 1, 6, radical=1)
+
+    for mol in (data.to_rdkit_mol(), *_back(data)):
+        assert estimate_charge_and_multiplicity(mol) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "text,radicals",
+    [
+        ("O->[Mg]", 2),
+        ("O->[Na]", 1),
+        ("O->[Mg+2]", 0),
+        ("C[Mg](Br)(<-O)<-O", 0),
+        ("C[Mg]<-O", 1),
+        ("O->[MgH]Cl", 0),
+    ],
+)
+def test_electrons_left_on_the_metal_in_a_smiles(text, radicals):
+    mol = _smiles(text, from_smiles=True)
+
+    assert Descriptors.NumRadicalElectrons(mol) == radicals
+
+
+@pytest.mark.parametrize("text", ["[Mg]", "[Fe+3]", "N->[Cu+2]", "N->[Fe+3]", "C[Mg]"])
+def test_other_radicals_are_left_to_rdkit(text):
+    mol, expected = _smiles(text, from_smiles=True), Chem.MolFromSmiles(text)
+
+    assert [a.GetNumRadicalElectrons() for a in mol.GetAtoms()] == [
+        a.GetNumRadicalElectrons() for a in expected.GetAtoms()
+    ]
+
+
+def test_radicals_are_kept_beside_an_arrow_to_boron():
+    """This molecule takes the other way through the parser."""
+    mol = _smiles("N->B.O->[Mg+2].O->[Mg+]", from_smiles=True)
+
+    metals = [a for a in mol.GetAtoms() if a.GetSymbol() == "Mg"]
+    assert [a.GetNumRadicalElectrons() for a in metals] == [0, 1]
 
 
 # --- project files ----------------------------------------------------------

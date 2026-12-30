@@ -88,6 +88,22 @@ class _AngleSpinBox(QDoubleSpinBox):
         point = self.locale().decimalPoint()
         return text.rstrip("0").rstrip(point) if point in text else text
 
+    def _with_decimal_point(self, text: str) -> str:
+        """Return *text* with "," and "." as the decimal sign of the locale.
+
+        Qt would drop the other one as a thousands separator: 22.5 became 225.
+        """
+        point = self.locale().decimalPoint()
+        return text.replace(",", point).replace(".", point)
+
+    def validate(self, text: str, pos: int) -> Any:
+        """Accept both decimal signs."""
+        return super().validate(self._with_decimal_point(text), pos)
+
+    def valueFromText(self, text: str) -> float:
+        """Read both decimal signs."""
+        return super().valueFromText(self._with_decimal_point(text))
+
 
 class Rotate2DDialog(QDialog):
     """Simple dialog with a slider and spinbox for choosing a 2D rotation angle."""
@@ -256,7 +272,6 @@ class EditActionsManager:
         ):
             # Deepcopy state via pickling or explicit get_current_state call
             state = copy.deepcopy(self.host.state_manager.get_current_state())
-            state["is_xyz_derived"] = is_xyz_derived
             self.undo_stack.append(state)
             # Drop oldest entries beyond the cap
             if len(self.undo_stack) > UNDO_STACK_MAX_DEPTH:

@@ -892,8 +892,12 @@ class MolecularData:
         # sanitize
         final_mol = mol.GetMol()
         separate_dative_charges(final_mol)
+        # The radicals are those of the drawing; RDKit is not to find others.
+        flags = Chem.SanitizeFlags
         try:
-            Chem.SanitizeMol(final_mol)
+            Chem.SanitizeMol(
+                final_mol, flags.SANITIZE_ALL ^ flags.SANITIZE_FINDRADICALS
+            )
         except (RuntimeError, ValueError, TypeError):
             # Sanitization failure: return None to trigger manual MOL block fallback
             return None
