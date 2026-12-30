@@ -5,7 +5,8 @@ import sys
 import pytest
 import numpy as np
 from PySide6.QtWidgets import QDialog
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
 from unittest.mock import MagicMock, call, patch
 
 from moleditpy.ui.edit_actions_logic import EditActionsManager
@@ -678,6 +679,35 @@ class TestRotate2DDialog:
         dlg = Rotate2DDialog()
         dlg.slider.setValue(-120)
         assert dlg.get_angle() == -120
+        dlg.destroy()
+
+    @pytest.mark.parametrize("old", [0, 300, 22.5])
+    @pytest.mark.parametrize("typed", ["30", "22.5", "-45", "1234.125"])
+    def test_typing_replaces_the_old_angle(self, qtbot, old, typed):
+        """30 typed next to the old 0 turned by 300; with 300 nothing went in."""
+        dlg = Rotate2DDialog(initial_angle=old)
+        qtbot.addWidget(dlg)
+        dlg.show()
+        dlg.angle_spin.setFocus()
+        QTest.keyClicks(dlg.angle_spin, typed)
+        assert dlg.get_angle() == float(typed)
+        assert dlg.angle_spin.text() == typed
+
+    def test_a_digit_next_to_the_old_angle_is_accepted(self, qtbot):
+        """The three digits of 360 left no room, so keys seemed to do nothing."""
+        dlg = Rotate2DDialog(initial_angle=300)
+        qtbot.addWidget(dlg)
+        dlg.show()
+        QTest.keyClick(dlg.angle_spin, Qt.Key.Key_End)
+        QTest.keyClicks(dlg.angle_spin, "45")
+        assert dlg.angle_spin.text() == "30045"
+
+    def test_the_slider_leaves_the_typed_angle_alone(self, app):
+        dlg = Rotate2DDialog()
+        dlg.angle_spin.setValue(500.25)
+        assert (dlg.get_angle(), dlg.slider.value()) == (500.25, 360)
+        dlg.angle_spin.setValue(-22.5)
+        assert (dlg.get_angle(), dlg.slider.value()) == (-22.5, -22)
         dlg.destroy()
 
 

@@ -118,6 +118,8 @@ class MoveSelectedAtomsDialog(MoveDialogMixin, BasePickingDialog):
         x_in = QLineEdit("0.0")
         y_in = QLineEdit("0.0")
         z_in = QLineEdit("0.0")
+        # The field has the focus from the start: typing has to replace the 0.0
+        x_in.selectAll()
 
         self.x_trans_input = x_in
         self.widgets["x_trans_input"] = x_in
