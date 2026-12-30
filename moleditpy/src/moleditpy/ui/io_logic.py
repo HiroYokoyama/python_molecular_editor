@@ -50,12 +50,14 @@ from rdkit.Chem import (
 
 from ..utils.sdf_records import read_sdf_records
 from ..utils.finite_float import finite_float
+from ..core.molecular_data import cip_ez_stereo
 from ..core.project_validation import (
     load_raw_project,
     validate_project_data,
     validate_raw_project_data,
 )
 from ..core.spin_state import recorded_charge_and_multiplicity
+from ..core.stereo_edit import ez_labels_match_drawing, wedge_for_import
 from .sdf_record_dialog import SdfRecordDialog
 from ..utils.constants import (
     COVALENT_RADII,
@@ -1003,12 +1005,13 @@ class IOManager:
 
             Chem.Kekulize(mol)
 
-            if mol.GetNumConformers() == 0:
+            if mol.GetNumConformers() == 0 or mol.GetConformer().Is3D():
                 rdDepictor.Compute2DCoords(mol)
 
             rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
+            mol = wedge_for_import(mol)
             conf = mol.GetConformer()
-            rdmolops.WedgeMolBonds(mol, conf)
+            ez_stereo = cip_ez_stereo(mol)
 
             SCALE_FACTOR = 50.0
             existing_atoms = self.host.state_manager.data.atoms
@@ -1056,11 +1059,7 @@ class IOManager:
                     stereo = 1
                 elif b_dir == Chem.BondDir.BEGINDASH:
                     stereo = 2
-                if bond.GetBondType() == Chem.BondType.DOUBLE:
-                    if bond.GetStereo() == Chem.BondStereo.STEREOZ:
-                        stereo = 3
-                    elif bond.GetStereo() == Chem.BondStereo.STEREOE:
-                        stereo = 4
+                stereo = ez_stereo.get(bond.GetIdx(), stereo)
                 self.host.init_manager.scene.create_bond(
                     self.host.init_manager.scene.atom_items[
                         rdkit_idx_to_my_id[bond.GetBeginAtomIdx()]
@@ -1091,7 +1090,14 @@ class IOManager:
     def save_as_mol(self) -> None:
         """Save current 2D structure as MOL file."""
         try:
-            mol_block = self.host.state_manager.data.to_mol_block()
+            # The file has no field for E/Z: a label that differs from the
+            # drawing needs a layout that shows it.
+            data = self.host.state_manager.data
+            mol_block = None
+            if not ez_labels_match_drawing(data):
+                mol_block = self.host.compute_manager._ez_consistent_mol_block()
+            if not mol_block:
+                mol_block = data.to_mol_block()
             if not mol_block:
                 self.host.statusBar().showMessage("Error: No 2D data to save.")
                 return
