@@ -15,6 +15,19 @@ What it covers: the application launches, benzene is drawn through the actual
 toolbar/mouse path, and the 2D→3D conversion produces chemically correct
 geometry that reaches the real renderer.
 
+`test_checklist_2d.py`, `test_checklist_3d.py` and `test_checklist_files.py`
+work through [`tests/MANUAL_CHECKLIST.md`](../MANUAL_CHECKLIST.md): the items
+marked **[auto]** there. They use the `gui` fixture, a `GuiDriver`
+(`gui_driver.py`) that clicks, drags, opens menu entries and presses the buttons
+of dialogs.
+
+Some things it replaces, so they still need a person: the pointer position and
+the held buttons (Qt reads them from the system), the system clipboard, the
+native file, color and message dialogs, and the delivery of shortcuts, which
+needs a window manager. A shortcut is checked on its menu entry instead. In the
+3D edit dialogs, atoms are handed to the dialog rather than clicked; the clicks
+themselves are covered by the measurement and atom drag tests.
+
 ## Running it
 
 ```bash

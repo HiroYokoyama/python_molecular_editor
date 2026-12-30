@@ -154,6 +154,28 @@ def full_window(app, qtbot, monkeypatch, tmp_path):
         _teardown_window(win, app)
 
 
+@pytest.fixture
+def local_clipboard(app, monkeypatch):
+    """Must come before the window, which connects to the clipboard's signal."""
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QApplication
+
+    from gui_driver import LocalClipboard
+
+    clipboard = LocalClipboard()
+    for cls in (QApplication, QGuiApplication):
+        monkeypatch.setattr(cls, "clipboard", staticmethod(lambda: clipboard))
+    return clipboard
+
+
+@pytest.fixture
+def gui(local_clipboard, full_window, qtbot, monkeypatch):
+    """The launched window with a mouse and a keyboard."""
+    from gui_driver import GuiDriver
+
+    return GuiDriver(full_window, qtbot, monkeypatch, local_clipboard)
+
+
 _live_plotters: list = []
 
 
