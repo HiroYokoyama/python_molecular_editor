@@ -33,6 +33,7 @@ Covers:
 
 import json
 import pytest
+import shiboken6
 from unittest.mock import MagicMock, patch
 from PySide6.QtCore import QPointF, QRectF, QSize
 from PySide6.QtGui import QImage, QPainter, QResizeEvent, QShowEvent
@@ -659,6 +660,19 @@ def test_redraw_with_data_calls_draw_template_preview(app):
     view.parent_dialog = parent
     view.redraw_with_current_size()
     parent.draw_template_preview.assert_called_once()
+
+
+def test_redrawn_preview_may_be_deleted_before_it_is_fitted(qtbot):
+    """Closing the template window at once must not raise from the timer."""
+    scene = QGraphicsScene(0, 0, 100, 100)
+    view = TemplatePreviewView(scene)
+    view.template_data = {"atoms": [], "bonds": []}
+    view.parent_dialog = MagicMock()
+    with qtbot.captureExceptions() as raised:
+        view.redraw_with_current_size()
+        shiboken6.delete(view)
+        qtbot.wait(50)
+    assert not raised
 
 
 # ---------------------------------------------------------------------------

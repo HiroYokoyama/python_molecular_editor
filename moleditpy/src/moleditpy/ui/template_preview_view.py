@@ -86,6 +86,7 @@ class TemplatePreviewView(QGraphicsView):
                 self.original_scene_rect = padded_rect
                 QTimer.singleShot(
                     10,
+                    self,  # No call once the view is gone
                     lambda: self.fitInView(
                         padded_rect, Qt.AspectRatioMode.KeepAspectRatio
                     ),
