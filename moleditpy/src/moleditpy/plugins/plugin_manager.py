@@ -256,6 +256,24 @@ class PluginManager:
             raise
         shutil.rmtree(backup_dir, ignore_errors=True)
 
+    def _check_category_conflicts(self, new_path: str, dest_path: str) -> None:
+        """Raise if a package in *new_path* would hide plugins in a category."""
+        for root, dirs, files in os.walk(new_path):
+            target = os.path.normpath(
+                os.path.join(dest_path, os.path.relpath(root, new_path))
+            )
+            if (
+                not os.path.isdir(target)
+                or os.path.islink(target)
+                or os.path.exists(os.path.join(target, "__init__.py"))
+            ):
+                dirs[:] = []  # New, or replaced as a whole
+            elif "__init__.py" in files and self._entry_points(target):
+                raise ValueError(
+                    f"The folder '{os.path.basename(target)}' already holds "
+                    "other plugins. Remove them or rename the new package first."
+                )
+
     def _put_in_place(self, new_path: str, dest_path: str) -> None:
         """Install the complete copy *new_path* as *dest_path*.
 
@@ -268,12 +286,6 @@ class PluginManager:
             and not os.path.islink(dest_path)
         )
         if both_folders and not os.path.exists(os.path.join(dest_path, "__init__.py")):
-            if os.path.exists(os.path.join(new_path, "__init__.py")):
-                if self._entry_points(dest_path):
-                    raise ValueError(
-                        f"The folder '{os.path.basename(dest_path)}' already holds "
-                        "other plugins. Remove them or rename the new package first."
-                    )
             for name in sorted(os.listdir(new_path)):
                 target = os.path.join(dest_path, name)
                 if name != "settings.json" or not os.path.exists(target):
@@ -294,6 +306,8 @@ class PluginManager:
             ]
         else:
             entries = [dest_path]
+        # Checked for all of it first, so that a refused install changes nothing
+        self._check_category_conflicts(new_path, dest_path)
         self._put_in_place(new_path, dest_path)
         self.last_installed_entries = entries
 

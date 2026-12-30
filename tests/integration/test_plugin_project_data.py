@@ -181,6 +181,30 @@ def test_reload_hands_over_nothing_that_is_already_there(window, plugins):
     assert not window.state_manager.has_unsaved_changes
 
 
+def test_reload_hands_over_emptied_data_to_a_plugin_with_a_default(window, plugins):
+    """The default of the new module would replace the emptied data on a save."""
+    _write(
+        plugins,
+        "tags",
+        """
+        PLUGIN_NAME = "Tags"
+        tags = {"draft": 1}
+        def load(data):
+            tags.clear()
+            tags.update(data)
+        def initialize(context):
+            context.register_save_handler(lambda: tags)
+            context.register_load_handler(load)
+        """,
+    )
+    plugins.discover_plugins(window)
+    _module(plugins, "Tags").tags.clear()
+
+    plugins.discover_plugins(window)
+
+    assert _module(plugins, "Tags").tags == {}
+
+
 def test_reload_with_a_failing_save_handler_keeps_the_last_known_data(
     window, plugins, tmp_path
 ):
