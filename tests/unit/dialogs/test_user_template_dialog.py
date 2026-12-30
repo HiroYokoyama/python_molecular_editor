@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from PySide6.QtWidgets import QMessageBox
 
-from moleditpy.ui.user_template_dialog import UserTemplateDialog
+from moleditpy.ui.user_template_dialog import UserTemplateDialog, stored_template_name
 
 
 def _template_payload(name="Benzene"):
@@ -138,6 +138,25 @@ class TestLoadUserTemplates:
         dlg, _mw = make_dialog()
         assert [t["name"] for t in dlg.user_templates] == ["Zed"]
 
+    @pytest.mark.parametrize(
+        "atoms", [[{"id": 0, "symbol": "C"}], ["C"], 5, [{"x": "a", "y": 0}]]
+    )
+    def test_template_that_cannot_be_drawn_is_skipped(
+        self, make_dialog, tmp_path, atoms
+    ):
+        """Valid JSON with broken atoms made the USER button do nothing."""
+        for name in ("Alpha", "Omega"):
+            _write_template(tmp_path, name)
+        damaged = tmp_path / "user-templates" / "Damaged.pmetmplt"
+        damaged.write_text(
+            json.dumps({"name": "Damaged", "atoms": atoms, "bonds": []}),
+            encoding="utf-8",
+        )
+        dlg, _mw = make_dialog()
+        assert [t["name"] for t in dlg.user_templates] == ["Alpha", "Omega"]
+        assert dlg.template_layout.count() == 2
+        assert damaged.exists()
+
     def test_templates_listed_in_file_name_order(self, make_dialog, tmp_path):
         for name in ("Charlie", "Alpha", "Bravo"):
             _write_template(tmp_path, name)
@@ -245,6 +264,34 @@ class TestSaveCurrentAsTemplate:
         ):
             dlg.save_current_as_template()
         assert existing.read_text(encoding="utf-8") == original_content
+
+    def test_question_names_the_template_that_would_be_replaced(
+        self, make_dialog, tmp_path
+    ):
+        """ "a b" and "a_b" share one file; the question must say which is there."""
+        _write_template(tmp_path, "a b", filename="a_b.pmetmplt")
+        dlg, mw = make_dialog()
+        mw.state_manager.data.atoms = {1: {"symbol": "O", "pos": (5.0, 5.0)}}
+        mw.state_manager.data.bonds = {}
+        with (
+            patch(
+                "moleditpy.ui.user_template_dialog.QInputDialog.getText",
+                return_value=("a_b", True),
+            ),
+            patch(
+                "moleditpy.ui.user_template_dialog.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.No,
+            ) as question,
+        ):
+            dlg.save_current_as_template()
+        assert "'a b'" in question.call_args.args[2]
+
+    def test_stored_name_of_an_unreadable_file(self, tmp_path):
+        path = tmp_path / "x.pmetmplt"
+        path.write_text("{broken", encoding="utf-8")
+        assert stored_template_name(str(path), "x") == "x"
+        path.write_text("[]", encoding="utf-8")
+        assert stored_template_name(str(path), "x") == "x"
 
 
 class TestDeleteSelectedTemplate:

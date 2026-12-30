@@ -54,6 +54,17 @@ def template_file_stem(name: str) -> str:
     return stem or "template"
 
 
+def stored_template_name(filepath: str, default: str) -> str:
+    """Name inside an existing template file; "a b" and "a_b" share one file."""
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        logging.warning("Error loading template file %s: %s", filepath, e)
+        return default
+    return str(data.get("name", default)) if isinstance(data, dict) else default
+
+
 class UserTemplateDialog(QDialog):
     """Dialog for managing user-defined molecular templates."""
 
@@ -135,10 +146,19 @@ class UserTemplateDialog(QDialog):
         super().reject()
 
     def cleanup_template_mode(self) -> None:
-        """Exit template mode and revert to atom_C (Carbon) mode."""
+        """Exit template mode and revert to atom_C (Carbon) mode.
+
+        A tool the user has picked in the meantime stays active.
+        """
         # 1. Reset Dialog State
         self.selected_template = None
         self.delete_button.setEnabled(False)
+
+        active_scene = getattr(self.main_window.init_manager, "scene", None)
+        if active_scene is not None and not active_scene.mode.startswith(
+            "template_user"
+        ):
+            return
 
         # 2. Reset Main Window Mode (UI/Toolbar)
         target_mode = "atom_C"
@@ -236,6 +256,18 @@ class UserTemplateDialog(QDialog):
             logging.warning(f"Error loading user templates: {e}")
 
         self.update_template_grid()
+        self._reselect_active_template()
+
+    def _reselect_active_template(self) -> None:
+        """Point the active template at its reloaded file, or leave if it is gone."""
+        if not self.selected_template:
+            return
+        filepath = self.selected_template.get("filepath")
+        for i, template in enumerate(self.user_templates):
+            if template["filepath"] == filepath:
+                self.select_template(template, self.template_layout.itemAt(i).widget())
+                return
+        self.cleanup_template_mode()
 
     def load_template_file(self, filepath: str) -> Any:
         """Load and parse a template JSON file; None if unreadable or not an object."""
@@ -270,12 +302,22 @@ class UserTemplateDialog(QDialog):
 
         # Add template previews (left-to-right, top-to-bottom ordering)
         cols = 4
-        for i, template in enumerate(self.user_templates):
-            row = i // cols
-            col = i % cols  # Left-to-right ordering
-
-            preview_widget = self.create_template_preview(template)
+        drawable: List[Any] = []
+        for template in self.user_templates:
+            try:
+                preview_widget = self.create_template_preview(template)
+            except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+                logging.warning(
+                    "Skipping damaged template %s",
+                    template.get("filepath"),
+                    exc_info=True,
+                )
+                continue
+            row = len(drawable) // cols
+            col = len(drawable) % cols  # Left-to-right ordering
             self.template_layout.addWidget(preview_widget, row, col)
+            drawable.append(template)
+        self.user_templates[:] = drawable
 
         # Ensure all previews are properly fitted after grid update
         QTimer.singleShot(200, self.refit_all_previews)
@@ -511,10 +553,11 @@ class UserTemplateDialog(QDialog):
             filepath = os.path.join(self.get_template_directory(), filename)
 
             if os.path.exists(filepath):
+                stored_name = stored_template_name(filepath, name)
                 reply = QMessageBox.question(
                     self,
                     "Overwrite Template",
-                    f"Template '{name}' already exists. Overwrite?",
+                    f"Template '{stored_name}' already exists. Overwrite?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
                 if reply != QMessageBox.StandardButton.Yes:
@@ -599,8 +642,6 @@ class UserTemplateDialog(QDialog):
                 QMessageBox.information(
                     self, "Success", f"Template '{name}' deleted successfully."
                 )
-                self.load_user_templates()  # Refresh the display
-                self.selected_template = None
-                self.delete_button.setEnabled(False)
+                self.load_user_templates()  # Refresh the display, leave its mode
             except OSError as e:
                 logging.exception("Failed to delete template: %s", e)

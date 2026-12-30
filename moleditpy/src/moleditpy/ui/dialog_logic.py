@@ -39,7 +39,11 @@ from .planarize_dialog import PlanarizeDialog
 from .settings_dialog import SettingsDialog
 from .color_settings_dialog import ColorSettingsDialog
 from .translation_dialog import TranslationDialog
-from .user_template_dialog import UserTemplateDialog, template_file_stem
+from .user_template_dialog import (
+    UserTemplateDialog,
+    stored_template_name,
+    template_file_stem,
+)
 
 # Import VERSION from constants
 from ..utils.constants import VERSION
@@ -154,10 +158,11 @@ class DialogManager:
             filepath = os.path.join(template_dir, filename)
 
             if os.path.exists(filepath):
+                stored_name = stored_template_name(filepath, name)
                 reply = QMessageBox.question(
                     self.host,
                     "Overwrite Template",
-                    f"Template '{name}' already exists. Overwrite?",
+                    f"Template '{stored_name}' already exists. Overwrite?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
                 if reply != QMessageBox.StandardButton.Yes:
@@ -169,6 +174,9 @@ class DialogManager:
             QMessageBox.information(
                 self.host, "Success", f"Template '{name}' saved successfully."
             )
+            template_dialog = getattr(self.host, "template_dialog", None)
+            if template_dialog is not None and not template_dialog.isHidden():
+                template_dialog.load_user_templates()
 
         except OSError as e:
             logging.warning("Failed to save template: %s", e)
