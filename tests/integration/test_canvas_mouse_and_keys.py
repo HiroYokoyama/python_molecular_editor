@@ -9,6 +9,8 @@ from PySide6.QtGui import QCursor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QGraphicsLineItem
 
+from moleditpy.core.stereo_check import drawn_chirality
+
 LEFT = Qt.MouseButton.LeftButton
 RIGHT = Qt.MouseButton.RightButton
 NO_MODIFIER = Qt.KeyboardModifier.NoModifier
@@ -617,3 +619,32 @@ def test_key_1_twice_gives_a_ring_atom_two_methyls(canvas, size):
         for i, a in enumerate(items)
         for b in items[:i]
     )
+
+
+@pytest.mark.parametrize("edit", ["Delete"])
+def test_edits_of_a_stereocenter_keep_its_wedge_and_letter(canvas, edit):
+    """The program chooses what the drawing looks like; the hand stays."""
+    symbols = ["C", "F", "Cl", "Br", "C"]
+    points = [(0, 0), (0, -75), (75, 0), (-75, 0), (0, 75)]
+    last = 5 if edit == "Delete" else 4
+    ids = canvas.draw(
+        symbols[:last], [(0, i, 1) for i in range(1, last)], points[:last]
+    )
+    scene, data = canvas.scene, canvas.data
+    scene._set_bond_stereo_by_key((ids[0], ids[1]), 1)
+    center = scene.atom_items[ids[0]]
+    letter = drawn_chirality(data)[ids[0]]
+    scene.set_atom_rs_label(center, letter)
+    canvas.window.edit_actions_manager.push_undo_state()
+
+    if edit == "Delete":  # the lowest rank, as the H that takes its place
+        canvas.key(Qt.Key.Key_Delete, canvas.at(ids[4]))
+    elif edit == "1":
+        canvas.key(Qt.Key.Key_1, canvas.at(ids[0]))
+    else:
+        canvas.mode("atom_C")
+        canvas.click(canvas.at(ids[0]))
+
+    assert len(data.atoms) == (4 if edit == "Delete" else 5)
+    assert drawn_chirality(data, use_rs_labels=False) == {ids[0]: letter}
+    assert center.rs_label == letter

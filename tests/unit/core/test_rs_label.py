@@ -708,7 +708,7 @@ def test_copy_writes_label_from_data_model(mock_parser_host):
     scene, items = _center_scene(mock_parser_host)
     scene.apply_rs_label(items[0], "R")
     mock_parser_host.state_manager.data = scene.data
-    mock_parser_host.init_manager.scene.selectedItems.return_value = items[:2]
+    mock_parser_host.init_manager.scene.selectedItems.return_value = items
     mgr = EditActionsManager(mock_parser_host)
     clipboard = MagicMock()
     with patch(
@@ -720,7 +720,7 @@ def test_copy_writes_label_from_data_model(mock_parser_host):
     import json
 
     payload = json.loads(bytes(mime.data(mime.formats()[0])).decode("utf-8"))
-    assert [a.get("rs") for a in payload["atoms"]] == ["R", None]
+    assert [a.get("rs") for a in payload["atoms"]] == ["R"] + [None] * len(items[1:])
 
 
 # ---------------------------------------------------------------------------

@@ -9,11 +9,14 @@ from rdkit.Chem import rdDepictor
 
 from moleditpy.core import stereo_edit
 from moleditpy.core.molecular_data import MolecularData
-from moleditpy.core.stereo_check import drawn_chirality
+from moleditpy.core.stereo_check import drawn_chirality, possible_stereocenters
 from moleditpy.core.stereo_edit import (
+    copied_part,
     drawn_handedness,
     ez_labels_match_drawing,
+    kept_stereo,
     renewed_labels,
+    snapshot,
     wedge_for_import,
     wedges_for_handedness,
 )
@@ -198,3 +201,126 @@ def test_ez_label_goes_when_the_bond_cannot_be_ez_any_more(label):
     assert None not in renewed_labels([before], *_state(data)).values()
     del data.atoms[3], data.bonds[(2, 3)]
     assert renewed_labels([before], *_state(data)) == {frozenset((1, 2)): None}
+
+
+def _read(data):
+    """Canonical SMILES of the drawing, labels left out."""
+    mol = data.to_rdkit_mol(use_rs_labels=False)
+    return Chem.MolToSmiles(Chem.MolFromMolBlock(Chem.MolToMolBlock(mol)))
+
+
+def _from_smiles(smiles, first=()):
+    """Drawing of *smiles*; the atoms *first* get the lowest atom IDs."""
+    mol = Chem.MolFromSmiles(smiles)
+    rest = [i for i in range(mol.GetNumAtoms()) if i not in first]
+    mol = Chem.RenumberAtoms(mol, [*first, *rest])
+    mol.RemoveAllConformers()
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    data = MolecularData()
+    for atom in mol.GetAtoms():
+        p = mol.GetConformer().GetAtomPosition(atom.GetIdx())
+        data.add_atom(atom.GetSymbol(), (p.x * 50, -p.y * 50))
+    stereo = {Chem.BondDir.BEGINWEDGE: 1, Chem.BondDir.BEGINDASH: 2}
+    for bond in mol.GetBonds():
+        data.add_bond(
+            bond.GetBeginAtomIdx(),
+            bond.GetEndAtomIdx(),
+            int(bond.GetBondTypeAsDouble()),
+            stereo.get(bond.GetBondDir(), 0),
+        )
+    return data
+
+
+def _canonical(smiles):
+    return Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+
+@pytest.mark.parametrize("lost", range(4))
+@pytest.mark.parametrize("hand", ["@", "@@"])
+def test_any_lost_substituent_gives_its_place_to_an_h(lost, hand):
+    symbols = ["F", "Cl", "Br", "I"]
+    smiles = "{}[C%s]({})({}){}" % hand
+    data = _from_smiles(smiles.format(*symbols))
+    before = snapshot(data)
+    data.remove_atom((0, 2, 3, 4)[lost])
+    wedges, letters = kept_stereo(before, data)
+    _apply(data, wedges)
+
+    symbols[lost] = "[H]"
+    assert _read(data) == _canonical(smiles.format(*symbols))
+    assert letters == {}  # no label is invented
+
+
+@pytest.mark.parametrize("first", [(), (4, 5), (2,), (5, 0)])
+@pytest.mark.parametrize("hand", ["@", "@@"])
+def test_ring_closed_onto_an_atom_drawn_before_keeps_the_hand(first, hand):
+    """The new neighbor is counted elsewhere than the H it replaces."""
+    data = _from_smiles(f"[H][C{hand}](F)(O)CCC", first)
+    [center] = [i for i, n in data.adjacency_list.items() if len(n) == 3]
+    [end] = [
+        i
+        for i, n in data.adjacency_list.items()
+        if len(n) == 1 and data.atoms[i]["symbol"] == "C"
+    ]
+    before = snapshot(data)
+    data.add_bond(center, end)
+    _apply(data, kept_stereo(before, data)[0])
+
+    assert _read(data) == _canonical(f"C1[C{hand}](F)(O)CC1")
+
+
+def test_only_the_edited_center_is_redrawn():
+    data = _alanine()
+    before = snapshot(data)
+    data.add_bond(4, data.add_atom("C", (-195, 37)))
+    assert kept_stereo(before, data) == ({}, {})
+    assert kept_stereo(before, before) == ({}, {})
+
+
+def test_two_lost_substituents_leave_nothing_to_keep():
+    data = _alanine(label="S")
+    before = snapshot(data)
+    data.remove_atom(1)
+    data.remove_atom(2)
+    assert kept_stereo(before, data) == ({}, {})
+
+
+def test_copied_part_leaves_the_drawing_alone():
+    data = _from_smiles("F[C@](Cl)(Br)CO")
+    before = _state(data)
+    part = copied_part(data, {1, 2, 3, 4, 5})
+    assert _read(part) == _canonical("[H][C@](Cl)(Br)CO")
+    assert _state(data) == before
+
+
+@pytest.mark.parametrize("label", ["R", "S"])
+def test_label_goes_when_the_atom_cannot_be_rs_any_more(label):
+    """Also a label that the drawing does not show."""
+    data = _alanine(label=label)
+    data.bonds[(0, 2)]["stereo"] = 0
+    before = _state(data)
+    data.remove_atom(2)
+    assert renewed_labels([before], *_state(data)) == {0: None}
+
+
+@pytest.mark.parametrize(
+    "smiles,centers",
+    [
+        ("C[C@H](N)C(=O)O", {1}),
+        ("CC1CC(C)C1", {1, 3}),
+        ("C[SiH2]F", set()),
+        ("CC[PH2]=O", set()),
+        ("CCOP=O", set()),
+        ("CS(=O)CC", {1}),
+        ("CC(C)O", set()),
+    ],
+)
+def test_possible_stereocenters(smiles, centers):
+    assert possible_stereocenters(_from_smiles(smiles)) == centers
+
+
+def test_all_atoms_are_possible_stereocenters_when_rdkit_cannot_tell():
+    data = _alanine()
+    data.atoms[4]["symbol"] = "Xx"
+    assert possible_stereocenters(data) == set(data.atoms)

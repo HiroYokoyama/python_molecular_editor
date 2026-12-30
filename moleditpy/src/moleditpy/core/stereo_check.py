@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from rdkit import Chem
 
@@ -125,11 +125,13 @@ def drawn_chirality(data: MolecularData, use_rs_labels: bool = True) -> Dict[int
         return {}
 
 
-def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
-    """Whether the double bond between two atoms can be E or Z.
+def _potential_stereo(
+    data: MolecularData,
+) -> Optional[Tuple[Chem.Mol, Dict[int, int], List[Any]]]:
+    """(molecule, index -> atom ID, stereogenic units) of the drawing.
 
-    Not so for ethylene, or in benzene and other small rings. Atoms with too
-    many bonds elsewhere in the drawing do not matter. True if RDKit cannot tell.
+    Atoms with too many bonds do not keep the others from being read. None if
+    RDKit cannot tell.
     """
     try:
         rwmol, idx_to_id = build_unsanitized_mol(data.atoms, data.bonds)
@@ -142,10 +144,22 @@ def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
         # carbon, unless the hydrogen is an atom of its own
         nitrogens = [a.GetIdx() for a in rwmol.GetAtoms() if a.GetSymbol() == "N"]
         mol = Chem.AddHs(rwmol, onlyOnAtoms=nitrogens) if nitrogens else rwmol
-        found = Chem.FindPotentialStereo(mol)
+        return mol, idx_to_id, list(Chem.FindPotentialStereo(mol))
     except (RuntimeError, ValueError, TypeError, KeyError) as e:
-        logging.debug("Stereogenic double bonds not found: %s", e)
+        logging.debug("Stereogenic atoms and bonds not found: %s", e)
+        return None
+
+
+def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
+    """Whether the double bond between two atoms can be E or Z.
+
+    Not so for ethylene, or in benzene and other small rings. Atoms with too
+    many bonds elsewhere in the drawing do not matter. True if RDKit cannot tell.
+    """
+    potential = _potential_stereo(data)
+    if potential is None:
         return True
+    mol, idx_to_id, found = potential
     for info in found:
         if info.type != Chem.StereoType.Bond_Double:
             continue
@@ -154,6 +168,26 @@ def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
         if {idx_to_id.get(idx) for idx in ends} == {id1, id2}:
             return True
     return False
+
+
+def possible_stereocenters(data: MolecularData) -> Set[int]:
+    """Atom IDs of the tetrahedral stereocenters, drawn as such or not.
+
+    All atoms if RDKit cannot tell.
+    """
+    potential = _potential_stereo(data)
+    if potential is None:
+        return set(data.atoms)
+    mol, idx_to_id, found = potential
+    centers = set()
+    for info in found:
+        if info.type != Chem.StereoType.Atom_Tetrahedral:
+            continue
+        # RDKit counts Si, Ge or P with two H, and P with two neighbors, too
+        atom = mol.GetAtomWithIdx(info.centeredOn)
+        if atom.GetTotalNumHs(True) < 2 and atom.GetTotalDegree() > 2:
+            centers.add(idx_to_id[info.centeredOn])
+    return centers
 
 
 @dataclass(frozen=True)
