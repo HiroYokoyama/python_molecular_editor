@@ -589,6 +589,8 @@ def test_key_press_change_atom(window, qtbot, monkeypatch):
     # 2. Move cursor over the atom
     atom_item = window.init_manager.scene.atom_items[0]
     view = scene.views()[0]
+    # A key acts only on what is visible under the cursor
+    view.centerOn(atom_item.pos())
     viewport_pos = view.mapFromScene(atom_item.pos())
     # Ensure the global cursor position maps to the atom in the test environment
     from PySide6.QtGui import QCursor
@@ -624,6 +626,8 @@ def test_key_press_change_bond(window, qtbot, monkeypatch):
     # 2. Move cursor over the bond
     bond_item = window.init_manager.scene.bond_items[(0, 1)]
     view = scene.views()[0]
+    # A key acts only on what is visible under the cursor
+    view.centerOn(bond_item.sceneBoundingRect().center())
     viewport_pos = view.mapFromScene(bond_item.sceneBoundingRect().center())
     # Ensure the global cursor position maps to the bond in the test environment
     from PySide6.QtGui import QCursor
