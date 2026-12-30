@@ -19,6 +19,10 @@ Open Babel and PyQt6 are excluded from the core and frozen bundles.
 | `zenodo.yml` | Separate manual Zenodo publication workflow. |
 | `test-zenodo.yml` | Manual Zenodo Sandbox workflow. The `draft` input controls whether the sandbox record is published. |
 
+A new push to a pull request cancels the older runs of `tests.yml`,
+`full-gui-tests.yml` and `windows-exe-smoke.yml` on that pull request. Runs on
+`main` and the `dev` branches and manually started runs are never cancelled.
+
 ## Manual plugin tests
 
 Plugin test workflows that install MoleditPy expose a manual `moleditpy_ref`

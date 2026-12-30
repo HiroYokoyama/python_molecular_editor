@@ -244,6 +244,9 @@ def window(app, qtbot, monkeypatch, tmp_path):
             self.camera_position = [(0, 0, 5), (0, 0, 0), (0, 1, 0)]
             self.add_light = _mock.MagicMock(return_value="light_actor")
             self.remove_actor = _mock.MagicMock()
+            # Called by a 50 ms timer after a file is opened, which a slow run
+            # reaches before the window is gone.
+            self.view_isometric = _mock.MagicMock()
 
     monkeypatch.setattr(
         "moleditpy.ui.main_window_init.CustomQtInteractor",
