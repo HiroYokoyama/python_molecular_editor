@@ -1467,6 +1467,22 @@ def test_angle_at_a_metal_is_reached_and_the_ligands_stay_apart(
     assert min(angles.values(), default=180) > 70
 
 
+def test_both_ligands_turn_for_an_angle(make_dialog):
+    """One alone turned by the whole angle, onto its other neighbor."""
+    mol = _chelate()
+    before = _platinum_angles(mol)
+    dlg = make_dialog(
+        mol=mol,
+        opt_method="UFF_RDKIT",
+        constraints=[["Angle", [0, 1, 2], before[0, 2] + 45, 1.0e5]],
+    )
+    assert "not reached" not in _run(dlg)
+    after = _platinum_angles(mol)
+    assert after[0, 2] == pytest.approx(before[0, 2] + 45, abs=1)
+    turned = [abs(after[pair] - before[pair]) for pair in ((0, 3), (2, 3))]
+    assert max(turned) < 30
+
+
 def test_distance_of_two_ligands_makes_the_others_give_way(make_dialog):
     mol = _metal_chloride("square", 2.3)
     dlg = make_dialog(

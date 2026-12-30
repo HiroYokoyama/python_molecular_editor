@@ -54,6 +54,7 @@ All notable changes to this project are recorded here. The format follows
 - A held arrow key or the mouse wheel on a slider of a 3D edit dialog is one undo step. It pushed all older work out of the undo history.
 - Changing the movement option of **Adjust Bond Length** no longer takes back the last edit.
 - The keys **W** and **D** select the wedge and hash tools on an empty place, as the tooltips say.
+- Unsaved data of a plugin that no longer loads after an update is saved with the project. It was left out without a message.
 - The yellow selection is visible in CPK style and with a larger ball-and-stick atom size.
 - The measurement text disappears when the atoms are deselected.
 - Aromatic circles are no longer drawn in rings that are not aromatic, such as the four-membered ring of biphenylene.

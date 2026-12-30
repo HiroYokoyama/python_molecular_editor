@@ -959,6 +959,12 @@ def test_stereocenter_labels_mark_a_center_without_configuration():
     assert stereocenter_labels(Chem.MolFromSmiles("CCO")) == []
 
 
+@pytest.mark.parametrize("smiles", ["C1C2CC3CC1CC(C2)C3", "C1CN2CCC1CC2"])
+def test_bridgeheads_with_equal_branches_get_no_question_mark(smiles):
+    """Adamantane had four, quinuclidine two; 5.4.0 showed none."""
+    assert stereocenter_labels(_embedded(smiles)) == []
+
+
 def test_with_stereo_from_3d_reads_coordinates_on_a_copy():
     mol = _embedded("C[C@H](O)F")
     conf = mol.GetConformer()
@@ -1071,6 +1077,17 @@ def test_check_sees_a_wrong_center_beside_a_cage(smiles):
         conf.SetAtomPosition(i, (x, y, -z))
     [mismatch] = find_chirality_mismatches(drawing, mol)
     assert {mismatch.drawn, mismatch.actual} == {"R", "S"}
+
+
+def test_can_be_ez_with_oh_beside_an_oxygen_radical():
+    data = MolecularData()
+    for n, (symbol, radical) in enumerate(
+        [("O", 0), ("C", 0), ("O", 1), ("C", 0), ("C", 0)]
+    ):
+        data.add_atom(symbol, (50 * n, 0), radical=radical)
+    for id1, id2, order in ((0, 1, 1), (1, 2, 1), (1, 3, 2), (3, 4, 1)):
+        data.add_bond(id1, id2, order)
+    assert can_be_ez(data, 1, 3)
 
 
 @pytest.mark.parametrize("radical,expected", [(1, True), (0, False)])

@@ -209,7 +209,10 @@ def _place_ligands(
                 cos = (a * a + b * b - value * value) / (2 * a * b)
                 value = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
             try:
-                rdMolTransforms.SetAngleDeg(conf, first, metal, last, float(value))
+                angle = rdMolTransforms.GetAngleDeg(conf, first, metal, last)
+                half = (angle + float(value)) / 2  # each ligand turns by half
+                rdMolTransforms.SetAngleDeg(conf, first, metal, last, half)
+                rdMolTransforms.SetAngleDeg(conf, last, metal, first, float(value))
             except RuntimeError:  # no plane to turn in where both are in line
                 x, y, z = conf.GetAtomPosition(last)
                 conf.SetAtomPosition(last, [x + 0.001, y + 0.002, z + 0.003])
