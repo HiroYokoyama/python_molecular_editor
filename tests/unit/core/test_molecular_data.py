@@ -2,7 +2,7 @@
 
 import pytest
 from rdkit import Chem
-from rdkit.Chem import Descriptors, rdMolDescriptors
+from rdkit.Chem import AllChem, Descriptors, rdCIPLabeler, rdMolDescriptors
 from moleditpy.core.molecular_data import MolecularData
 from moleditpy.utils.constants import ANGSTROM_PER_PIXEL
 from PySide6.QtCore import QPointF
@@ -856,3 +856,29 @@ def test_align_ez_to_cip_leaves_the_mol_alone_when_cip_fails():
     ):
         md.align_ez_to_cip(mol, {double.GetIdx(): "Z"})
     assert mol.GetBondWithIdx(double.GetIdx()).GetStereo() == before
+
+
+@pytest.mark.parametrize("label", [3, 4])
+def test_ez_label_where_the_groups_differ_in_drawn_wedges(label):
+    """The two groups are diastereomers: E and Z exist, and the label counts."""
+    smiles = "C/C=C(/[C@H](O)[C@H](C)F)[C@H](O)[C@@H](C)F"
+    mol = Chem.MolFromSmiles(smiles)
+    AllChem.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    data = MolecularData()
+    for atom, (x, y, _z) in zip(mol.GetAtoms(), mol.GetConformer().GetPositions()):
+        data.add_atom(atom.GetSymbol(), (50 * x, -50 * y))
+    wedge = {Chem.BondDir.BEGINWEDGE: 1, Chem.BondDir.BEGINDASH: 2}
+    for bond in mol.GetBonds():
+        double = bond.GetBondType() == Chem.BondType.DOUBLE
+        data.add_bond(
+            bond.GetBeginAtomIdx(),
+            bond.GetEndAtomIdx(),
+            order=2 if double else 1,
+            stereo=label if double else wedge.get(bond.GetBondDir(), 0),
+        )
+    built = data.to_rdkit_mol()
+    Chem.AssignChiralTypesFromBondDirs(built)
+    rdCIPLabeler.AssignCIPLabels(built)
+    codes = [b.GetProp("_CIPCode") for b in built.GetBonds() if b.HasProp("_CIPCode")]
+    assert codes == [{3: "Z", 4: "E"}[label]]

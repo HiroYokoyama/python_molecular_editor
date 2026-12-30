@@ -823,6 +823,59 @@ def test_translation_dialog_targets_the_optimized_position(window, labels_in_3d)
     dialog.reject()
 
 
+def test_the_refresh_after_an_edit_leaves_the_number_being_typed(
+    window, labels_in_3d, monkeypatch
+):
+    """The rest of the typing became the whole number: 5 instead of 95."""
+    labels_in_3d()
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    dialog.angle_input.setFocus()
+    monkeypatch.setattr(dialog.angle_input, "hasFocus", lambda: True)
+    dialog.angle_input.selectAll()
+    QTest.keyClicks(dialog.angle_input, "110")
+    QTest.keyClick(dialog.angle_input, Qt.Key.Key_Return)
+    QTest.keyClicks(dialog.angle_input, "9")
+    QTest.qWait(300)  # the refresh comes 200 ms after the edit
+    assert "110.00" in dialog.angle_label.text()
+    QTest.keyClicks(dialog.angle_input, "5")
+    assert dialog.angle_input.text() == "95"
+    QTest.keyClick(dialog.angle_input, Qt.Key.Key_Return)
+    angle = rdMolTransforms.GetAngleDeg(window.current_mol.GetConformer(), 0, 1, 2)
+    assert angle == pytest.approx(95, abs=0.01)
+    QTest.qWait(300)
+    assert "95.00" in dialog.angle_label.text()
+    assert not dialog.angle_input.isModified()
+    dialog.reject()
+
+
+def test_optimize_3d_leaves_what_is_being_typed(window, labels_in_3d):
+    labels_in_3d()
+    dialog = open_tool(window, "bond_length", (0, 1))
+    box = dialog.distance_input
+    box.setFocus()
+    box.selectAll()
+    QTest.keyClicks(box, "1.")
+    optimize_3d(window)
+    QTest.keyClicks(box, "6")
+    assert box.text() == "1.6"
+    real = rdMolTransforms.GetBondLength(window.current_mol.GetConformer(), 0, 1)
+    assert f"{real:.2f}" in dialog.distance_label.text()
+    dialog.reject()
+
+
+def test_optimize_3d_leaves_a_typed_target_of_translation(window, labels_in_3d):
+    labels_in_3d()
+    dialog = open_tool(window, "translation", (1,))
+    boxes = (dialog.abs_x_input, dialog.abs_y_input, dialog.abs_z_input)
+    for box, number in zip(boxes, "001"):
+        box.setFocus()
+        box.selectAll()
+        QTest.keyClicks(box, number)
+    optimize_3d(window)
+    assert [box.text() for box in boxes] == ["0", "0", "1"]
+    dialog.reject()
+
+
 @pytest.mark.parametrize("tool", ["planarize", "align_plane", "alignment"])
 def test_selection_labels_come_back_after_optimize_3d(window, labels_in_3d, tool):
     labels_in_3d()

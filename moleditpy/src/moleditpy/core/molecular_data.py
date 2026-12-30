@@ -42,8 +42,8 @@ class PointTuple(Tuple[float, ...]):
 # Dative bond in an MDL V3000 bond line, written from donor to acceptor.
 _MDL_DATIVE = 9
 
-# RDKit: about 0.5 s. Real molecules need a few thousand steps, cages up to a
-# million, and on dodecahedrane it would not finish at all.
+# RDKit: about 0.5 s. Most molecules need a few thousand steps, cages such as
+# cubanes a million and more, and on dodecahedrane it would not finish at all.
 _MAX_CIP_ITERATIONS = 1_250_000
 
 
@@ -134,13 +134,30 @@ def _to_v3000_block(
     return "\n".join(lines) + "\n"
 
 
-def assign_cip_labels(mol: Chem.Mol) -> None:
+def assign_cip_labels(
+    mol: Chem.Mol,
+    atoms: Optional[List[int]] = None,
+    bonds: Optional[List[int]] = None,
+) -> None:
     """Give the atoms and bonds of *mol* their CIP labels.
 
-    Raises RuntimeError for the few highly symmetrical cages, such as
-    dodecahedrane, on which RDKit would otherwise not finish.
+    With *atoms* or *bonds* (indices) at least these: the side chain of a cage
+    is labelled even where the cage itself cannot be. Raises RuntimeError for
+    symmetrical cages, such as dodecahedrane, on which RDKit would take long or
+    not finish.
     """
-    rdCIPLabeler.AssignCIPLabels(mol, maxRecursiveIterations=_MAX_CIP_ITERATIONS)
+    chosen = atoms is not None or bonds is not None
+    if chosen and not atoms and not bonds:
+        return  # RDKit would take two empty lists for everything
+    try:
+        rdCIPLabeler.AssignCIPLabels(mol, [], [], _MAX_CIP_ITERATIONS)
+    except RuntimeError:
+        if not chosen:
+            raise
+        # Second choice: older RDKit then ignores R/S that decides a label
+        for part in [*mol.GetAtoms(), *mol.GetBonds()]:
+            part.ClearProp("_CIPCode")  # the part of the cage that was reached
+        rdCIPLabeler.AssignCIPLabels(mol, atoms or [], bonds or [], _MAX_CIP_ITERATIONS)
 
 
 def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> List[int]:
@@ -158,7 +175,9 @@ def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> List[int]:
         return []
     probe = Chem.Mol(mol)
     try:
-        assign_cip_labels(probe)
+        # The wedges may tell the substituents on one end apart
+        Chem.AssignChiralTypesFromBondDirs(probe, replaceExistingTags=False)
+        assign_cip_labels(probe, bonds=list(wanted))
     except (RuntimeError, ValueError) as e:
         logging.warning("CIP labelling for E/Z labels failed: %s", e)
         return []
@@ -647,7 +666,7 @@ def _tag_for_label(
     Chem.AssignStereochemistry(probe, cleanIt=True, force=True)
     if probe.GetAtomWithIdx(center).GetChiralTag() != cw:
         return None  # perception dropped it: not a stereocenter
-    assign_cip_labels(probe)
+    assign_cip_labels(probe, atoms=[center])
     atom = probe.GetAtomWithIdx(center)
     code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else None
     if code not in RS_LABELS:

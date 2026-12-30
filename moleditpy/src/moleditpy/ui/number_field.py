@@ -49,6 +49,13 @@ class NumberField(QLineEdit):
         if self.hasFocus():
             self._select_value()
 
+    def keep_typing(self, text: str, cursor: int) -> None:
+        """Put back *text*, which the user has not finished, after a refresh."""
+        super().setText(text)
+        self.setCursorPosition(cursor)
+        self.setModified(True)
+        self._place_cursor_on_click()
+
     def focusInEvent(self, event: QFocusEvent) -> None:
         """Select a value that the user has not typed."""
         super().focusInEvent(event)

@@ -19,6 +19,7 @@ follows, and by moving ligands where a 2D layout did not follow it.
 
 from __future__ import annotations
 
+import itertools
 import math
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -115,12 +116,23 @@ def _ring_order(mol: Chem.Mol, idx: int) -> Optional[RingOrder]:
 
 
 def read_arrangements(mol: Chem.Mol) -> Dict[int, RingOrder]:
-    """Ring order of the ligands of every four-coordinate metal in *mol*."""
+    """Ring order of the ligands of every four-coordinate metal in *mol*.
+
+    Not of one in a three-membered ring, as in an olefin or peroxo complex: two
+    atoms bonded to each other cannot stand 90 degrees apart.
+    """
     if mol.GetNumConformers() == 0:
         return {}
     found = {}
     for atom in mol.GetAtoms():
-        if atom.GetDegree() == 4 and accepts_freely(atom.GetSymbol()):
+        if (
+            atom.GetDegree() == 4
+            and accepts_freely(atom.GetSymbol())
+            and not any(
+                mol.GetBondBetweenAtoms(a.GetIdx(), b.GetIdx())
+                for a, b in itertools.combinations(atom.GetNeighbors(), 2)
+            )
+        ):
             order = _ring_order(mol, atom.GetIdx())
             if order is not None:
                 found[atom.GetIdx()] = order

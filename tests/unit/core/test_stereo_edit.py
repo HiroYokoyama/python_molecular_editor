@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from rdkit import Chem
-from rdkit.Chem import rdDepictor
+from rdkit.Chem import rdCIPLabeler, rdDepictor
 
 from moleditpy.core import stereo_edit
 from moleditpy.core.molecular_data import MolecularData
@@ -20,6 +20,11 @@ from moleditpy.core.stereo_edit import (
     wedge_for_import,
     wedges_for_handedness,
 )
+
+
+def _smiles(data):
+    """What the exported MOL file says."""
+    return Chem.MolToSmiles(Chem.MolFromMolBlock(data.to_mol_block()))
 
 
 def _alanine(third="C", label=None):
@@ -345,3 +350,75 @@ def test_sulfur_or_phosphorus_elsewhere_does_not_turn_a_t_shape(group, stem):
         return drawn_handedness(data)
 
     assert hands(group) == hands("CO") == {0: hands("CO")[0]}
+
+
+@pytest.mark.parametrize("remove", ["delete", "copy"])
+def test_center_where_the_wedge_of_a_neighbor_ends(remove):
+    """RDKit wedges no other bond there; the configuration was lost."""
+    data = MolecularData()
+    for symbol, x, y in (
+        ("C", 0, 0),
+        ("C", -25, -90),
+        ("F", -60, -10),
+        ("Cl", 0, 45),
+        ("Br", 90, 15),
+    ):
+        data.add_atom(symbol, (x, y))
+    data.add_bond(0, 1)
+    data.add_bond(2, 0, stereo=1)
+    data.add_bond(0, 3, stereo=1)
+    data.add_bond(0, 4)
+    assert _smiles(data) == Chem.CanonSmiles("C[C@](F)(Cl)Br")
+    if remove == "copy":
+        part = copied_part(data, {0, 1, 2, 4})
+    else:
+        before = snapshot(data)
+        part = snapshot(data)
+        del part.atoms[3], part.bonds[(0, 3)]
+        wedges, _letters = kept_stereo(before, part)
+        part.bonds = stereo_edit._wedged_bonds(part.bonds, wedges)
+    assert _smiles(part) == Chem.CanonSmiles("C[C@@H](F)Br")
+
+
+def test_copied_center_without_wedges_gets_the_letter_of_the_part():
+    """Its neighbors stay, but without the rest their rank is another one."""
+    data = MolecularData()
+    smiles = "C[C@H](O)[C@H](O)[C@@H](O)[C@@H](C)O"
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    rdCIPLabeler.AssignCIPLabels(mol)
+    for atom, (x, y, _z) in zip(mol.GetAtoms(), mol.GetConformer().GetPositions()):
+        data.add_atom(atom.GetSymbol(), (50 * x, -50 * y))
+        if atom.HasProp("_CIPCode"):
+            data.atoms[atom.GetIdx()]["rs"] = atom.GetProp("_CIPCode")
+    for bond in mol.GetBonds():
+        data.add_bond(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx())
+    assert _smiles(data) == Chem.CanonSmiles(smiles)
+    part = copied_part(data, set(data.atoms) - {7, 8, 9})
+    assert _smiles(part) == Chem.CanonSmiles("C[C@H](O)[C@H](O)CO")
+
+
+@pytest.mark.parametrize("smiles", ["C[C@H](F)[CH2]", "C[C@@H](F)[CH2]"])
+def test_label_is_renewed_beside_a_radical(smiles):
+    """RDKit takes CH2 with an unpaired electron for CH3: no stereocenter."""
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    data = MolecularData()
+    for atom, (x, y, _z) in zip(mol.GetAtoms(), mol.GetConformer().GetPositions()):
+        radical = atom.GetNumRadicalElectrons()
+        data.add_atom(atom.GetSymbol(), (50 * x, -50 * y), radical=radical)
+    wedge = {Chem.BondDir.BEGINWEDGE: 1, Chem.BondDir.BEGINDASH: 2}
+    for bond in mol.GetBonds():
+        stereo = wedge.get(bond.GetBondDir(), 0)
+        data.add_bond(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), stereo=stereo)
+    data.atoms[1]["rs"] = letter = drawn_chirality(data)[1]
+    before = _state(data)
+    data.add_atom("O", (200, 0), radical=1)  # now the CH2 ranks higher
+    data.atoms[3]["radical"] = 0
+    data.add_bond(3, 4)
+    after = _state(data)
+    del data.atoms[1]["rs"]
+    new = drawn_chirality(data)[1]
+    changes = renewed_labels([before], *after)
+    assert (changes or {1: letter}) == {1: new}

@@ -999,7 +999,7 @@ def test_labels_when_the_newer_rules_give_up(monkeypatch):
     expected = stereocenter_labels(mol)
     assert len(expected) == len(drawn_chirality(drawing)) == 2
 
-    def give_up(_mol):
+    def give_up(_mol, atoms=None, bonds=None):
         raise RuntimeError("Max Iterations Exceeded in CIP label calculation")
 
     monkeypatch.setattr(stereo_check, "assign_cip_labels", give_up)
@@ -1046,3 +1046,39 @@ def test_can_be_ez(smiles, expected, overvalent):
     bond = next(b for b in mol.GetBonds() if b.GetBondTypeAsDouble() == 2)
     ends = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
     assert can_be_ez(data, *ends) is expected
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        # Side chains on cubane and on dodecahedrane
+        "c1ccccc1C(=O)NC12C3C4C1C5C2C3C45[C@@H](O)c1ccccc1",
+        "C[C@H](N)C12C3C4C5C1C6C7C2C8C3C9C4C1C5C6C2C7C8C9C12",
+    ],
+)
+def test_check_sees_a_wrong_center_beside_a_cage(smiles):
+    """RDKit gives up on the 3D labels of the cage, not on the side chain."""
+    drawing = _draw(smiles)
+    assert len(drawn_chirality(drawing)) == 1
+    mol = drawing.to_rdkit_mol()
+    Chem.AssignChiralTypesFromBondDirs(mol)  # before a hydrogen covers a bond
+    mol = Chem.AddHs(mol)
+    assert AllChem.EmbedMolecule(mol, randomSeed=7, useRandomCoords=True) == 0
+    assert find_chirality_mismatches(drawing, mol) == []
+
+    conf = mol.GetConformer()
+    for i, (x, y, z) in enumerate(conf.GetPositions().tolist()):
+        conf.SetAtomPosition(i, (x, y, -z))
+    [mismatch] = find_chirality_mismatches(drawing, mol)
+    assert {mismatch.drawn, mismatch.actual} == {"R", "S"}
+
+
+@pytest.mark.parametrize("radical,expected", [(1, True), (0, False)])
+def test_can_be_ez_beside_a_radical(radical, expected):
+    """CH2 with an unpaired electron is another group than CH3."""
+    data = MolecularData()
+    for n in range(5):  # CH3-C(CH2)=CH-CH3
+        data.add_atom("C", (50 * n, 0), radical=radical if n == 1 else 0)
+    for id1, id2, order in ((0, 2, 1), (1, 2, 1), (2, 3, 2), (3, 4, 1)):
+        data.add_bond(id1, id2, order=order)
+    assert can_be_ez(data, 2, 3) is expected

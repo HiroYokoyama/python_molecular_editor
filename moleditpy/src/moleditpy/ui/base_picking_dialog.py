@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QDialog, QWidget
 from rdkit import Chem, Geometry
 
 from .dialog_3d_picking_mixin import Dialog3DPickingMixin
+from .number_field import NumberField
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
@@ -124,6 +125,9 @@ class BasePickingDialog(QDialog, Dialog3DPickingMixin):
         """
         if self._invalidated:
             return
+        field = self._field_being_typed()
+        if field is not None:
+            field.setModified(False)  # its number is applied now
         conf = self.mol.GetConformer()
         num_atoms = conf.GetNumAtoms()
 
@@ -164,6 +168,11 @@ class BasePickingDialog(QDialog, Dialog3DPickingMixin):
         # 5. Refresh chiral/cis-trans labels if applicable
         self.main_window.view_3d_manager.update_chiral_labels()
 
+    def _field_being_typed(self) -> Optional[NumberField]:
+        """The field with a number that the user typed and has not applied."""
+        field = self.focusWidget()
+        return field if isinstance(field, NumberField) and field.isModified() else None
+
     def refresh_after_move(self) -> None:
         """Show labels and values for the atoms where they are now."""
         if hasattr(self, "show_atom_labels"):
@@ -179,7 +188,11 @@ class BasePickingDialog(QDialog, Dialog3DPickingMixin):
         if is_dragging and hasattr(self, "show_atom_labels"):
             self.show_atom_labels()
         elif hasattr(self, "update_display"):
+            field = self._field_being_typed()
+            typed = (field.text(), field.cursorPosition()) if field else None
             self.update_display()
+            if field is not None and typed is not None:
+                field.keep_typing(*typed)
 
         plotter = self.main_window.view_3d_manager.plotter
         if plotter is not None:
