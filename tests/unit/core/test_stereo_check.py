@@ -9,7 +9,7 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdDepictor
 
 import moleditpy.core as core_pkg
-from moleditpy.core import molecular_data
+from moleditpy.core import stereo_check
 from moleditpy.core.molecular_data import MolecularData
 from moleditpy.core.stereo_check import (
     actual_chirality,
@@ -998,7 +998,10 @@ def test_labels_when_the_newer_rules_give_up(monkeypatch):
     expected = stereocenter_labels(mol)
     assert len(expected) == len(drawn_chirality(drawing)) == 2
 
-    monkeypatch.setattr(molecular_data, "_MAX_CIP_ITERATIONS", 1)
+    def give_up(_mol):
+        raise RuntimeError("Max Iterations Exceeded in CIP label calculation")
+
+    monkeypatch.setattr(stereo_check, "assign_cip_labels", give_up)
     assert stereocenter_labels(mol) == expected
     assert drawn_chirality(drawing) == {}
     for bond in drawing.bonds.values():
