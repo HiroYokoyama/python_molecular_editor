@@ -135,10 +135,17 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
     def _find_move_dialog(self) -> Any:
         """Return the Move Group / Move Selected Atoms dialog to drag for, if any.
 
-        With several edit dialogs open only the newest one takes part.
+        With several edit dialogs open only the newest one takes part, but a
+        drag stays with its dialog when another one opens before the release.
         """
         newest = newest_picking_dialog(self.main_window)
         if newest is not None:
+            for dialog in self.main_window.edit_3d_manager.active_3d_dialogs:
+                if (
+                    getattr(dialog, "is_dragging_group_vtk", False) is True
+                    or getattr(dialog, "is_rotating_group_vtk", False) is True
+                ):
+                    return dialog
             return newest if type(newest).__name__ in MOVE_DIALOG_TYPES else None
         try:
             for widget in QApplication.topLevelWidgets():

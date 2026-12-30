@@ -646,9 +646,8 @@ class PluginMenuManager:
         for ext, openers in self._im.host.plugin_manager.file_openers.items():
             for info in openers:
                 # Highest priority first
-                plugin_map.setdefault(info.get("plugin", "Plugin"), {}).setdefault(
-                    ext, info["callback"]
-                )
+                ext_map = plugin_map.setdefault(info.get("plugin", "Plugin"), {})
+                ext_map.setdefault(ext, []).append(info["callback"])
 
         for p_name, ext_map in sorted(plugin_map.items()):
             exts = sorted(ext_map.keys())
@@ -672,12 +671,18 @@ class PluginMenuManager:
                     if fpath:
                         ext = os.path.splitext(fpath)[1].lower()
                         if ext in m:
-                            try:
-                                handled = m[ext](fpath)
-                            except (Exception, SystemExit):
-                                logging.exception("Plugin file opener error (%s)", n)
-                                handled = False
-                            if handled is False:
+                            handled = False
+                            for callback in m[ext]:
+                                try:
+                                    # Only an explicit False declines the file
+                                    handled = callback(fpath) is not False
+                                except (Exception, SystemExit):
+                                    logging.exception(
+                                        "Plugin file opener error (%s)", n
+                                    )
+                                if handled:
+                                    break
+                            if not handled:
                                 self._im.host.statusBar().showMessage(
                                     f"{n} could not open {os.path.basename(fpath)}"
                                 )
