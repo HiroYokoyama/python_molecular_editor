@@ -635,12 +635,18 @@ def test_check_unsaved_changes_no_changes_returns_true(mock_parser_host):
     assert sm.check_unsaved_changes() is True
 
 
-def test_check_unsaved_changes_empty_document_returns_true(mock_parser_host):
+def test_check_unsaved_changes_empty_document_asks(mock_parser_host):
+    """Without a molecule the change can be plugin data, which a project keeps."""
     sm = _make_state_manager(mock_parser_host)
     sm.has_unsaved_changes = True
     mock_parser_host.view_3d_manager.current_mol = None
     assert not sm.data.atoms
-    assert sm.check_unsaved_changes() is True
+    with patch(
+        "moleditpy.ui.app_state.QMessageBox.question",
+        return_value=QMessageBox.StandardButton.Cancel,
+    ) as question:
+        assert sm.check_unsaved_changes() is False
+    question.assert_called_once()
 
 
 def test_check_unsaved_changes_no_choice_returns_true(mock_parser_host):

@@ -77,6 +77,7 @@ class DihedralDialog(GeometryBaseDialog):
             self.atom2_idx = preselected_atoms[1]
             self.atom3_idx = preselected_atoms[2]
             self.atom4_idx = preselected_atoms[3]
+            self._baseline_positions = self.mol.GetConformer().GetPositions().copy()
 
         self.init_ui()
 
@@ -150,6 +151,13 @@ class DihedralDialog(GeometryBaseDialog):
             "Bond (2-3) fixed: Both ends rotate equally"
         )
         group_layout.addWidget(self.both_groups_radio)
+
+        for option in (
+            self.rotate_group_radio,
+            self.rotate_atom_radio,
+            self.both_groups_radio,
+        ):
+            option.toggled.connect(lambda _on: self._rebase_on_current_positions())
 
         layout.addWidget(group_box)
 

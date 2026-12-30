@@ -31,6 +31,7 @@ MoleditPy 5 uses PySide6-Essentials, RDKit and PyVista on Python 3.9–3.15. Use
 | Calling `mw.edit_actions_manager.clear_all()` and resetting the undo history to open a file | [`new_document()` / `finish_new_document()`](#new_document--finish_new_documentpathnone) |
 | Polling with a timer, or replacing `draw_molecule_3d()`, to put an overlay back after a redraw | [`register_after_draw_handler()`](#register_after_draw_handlercallback) |
 | Setting `mw.is_xyz_derived` for a structure with unknown bond orders | [`is_xyz_derived`](#is_xyz_derived-property) |
+| Drawing a coordinate bond as a plain single bond | [`"dative"` bond mark and `create_bond(..., bond_dative=True)`](#data-model-notes) |
 | Estimating the charge and multiplicity in each plugin | [`set_charge_and_multiplicity()` / `get_charge_and_multiplicity()`](#set_charge_and_multiplicitycharge-multiplicity--get_charge_and_multiplicity) |
 
 The old ways keep working. A plugin that relies on the new methods sets `PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"`. One that also supports older 5.x hosts checks for each method, for example with `hasattr(context, "new_document")`. [Section 10.8](#108-result-viewer-a-new-document-with-an-overlay) shows all of them together.
@@ -45,6 +46,7 @@ Whatever license you choose, the libraries and data you bundle keep their own te
 
 - `data.atoms` and `data.bonds` hold chemistry only; they have no `'item'` key. Reach the 2D scene items through `scene.atom_items` and `scene.bond_items`.
 - The next free atom ID is `data.next_atom_id`.
+- **Dative bonds (5.5.0+):** a bond record may carry `"dative": True`. Its order is 1 and its stereo 0, so code that does not know the mark sees a plain single bond. The key is `(donor, acceptor)`, and `bond_item.dative` tells the same of the 2D item, whose `atom1` is the donor. To draw one, call `scene.create_bond(donor_item, acceptor_item, bond_order=1, bond_stereo=0, bond_dative=True)`; hosts before 5.5.0 do not take `bond_dative`. A plugin that copies bonds with `create_bond()` should pass the mark on: without it the donor is counted with one hydrogen fewer. `data.to_rdkit_mol()` returns RDKit `DATIVE` bonds for metal acceptors, and a single bond with charges on both ends for main-group ones.
 
 ---
 
@@ -244,7 +246,7 @@ Register a custom item in the main menu. MoleditPy will automatically create any
     - Use `MyPlugin/Action` to create a new top-level menu.
 - **callback** (`Callable`): Function to execute when the action is triggered.
 - **text** (`str`, optional): The label of the menu item. Defaults to the last part of `path`.
-- **icon** (`str`, optional): Path to an image file or a standard icon name.
+- **icon** (`str`, optional): Path to an image file. A path that does not exist is ignored.
 - **shortcut** (`str`, optional): Keyboard shortcut (e.g., `"Ctrl+Shift+X"`).
 - **pin** (`str`, optional): Placement request — see [Pinning to the Plugin menu header](#pinning-to-the-plugin-menu-header) below.
 
@@ -622,11 +624,15 @@ Manage how your plugin interacts with the application's overall lifecycle and th
 #### `register_save_handler(callback)`
 Register a callback to save custom state into the application's project file.
 - **callback** (`Callable[[], dict]`): Must return a dictionary of JSON-serializable data.
+- **Note**: If the callback raises, or returns data that JSON cannot store, the project is still saved with the last data the host knows from your plugin, and the user is told which plugin failed.
+- **Note**: The callback also runs when plugins are reloaded, see [Hot Reloading](#85-hot-reloading).
 - **Note**: A project is saved even when the document has no molecule, so state that does not depend on a molecule is kept on its own. Your save handler may therefore run with an empty editor.
 
 #### `register_load_handler(callback)`
 Register a callback to restore custom state from the project file.
 - **callback** (`Callable[[dict], None]`): Receives the dictionary previously saved by your save handler.
+- **Note**: The order on opening a project is: the document reset handlers, then the load handlers, then the 2D drawing and the 3D molecule. In a load handler `context.current_molecule` is therefore still `None` and the drawing is empty. Keep the data, and apply what belongs to the molecule in an after-draw handler or with `QTimer.singleShot(0, ...)`.
+- **Note**: If the callback raises, the data stays in the project exactly as it was read, and what your plugin would save is left out. Raise for data you cannot read, such as that of a newer version, instead of starting empty.
 
 #### `register_document_reset_handler(callback)`
 Register a callback to be invoked when a new document is created (**File > New**) or another file replaces the document. Use this to reset your plugin's internal state when the user clears all data.
@@ -707,7 +713,7 @@ Use the **Namespaced Registry** to keep your windows alive in memory and prevent
 | Method | Description |
 | :--- | :--- |
 | `register_window(id, window)` | Stores a Qt window/dialog. The ID is automatically prefixed with your `PLUGIN_NAME`. |
-| `get_window(id)` | Retrieves your registered window by ID. Returns `None` if not found. It does not check whether the underlying Qt window has been deleted. |
+| `get_window(id)` | Retrieves your registered window by ID. Returns `None` if not found. It does not check whether the underlying Qt window has been deleted. After a plugin reload, windows that were closed are no longer returned, so that the new version makes its own. |
 
 ---
 
@@ -723,7 +729,7 @@ Retrieve a plugin-specific setting. The key is automatically namespaced by your 
 #### `set_setting(key, value)`
 Save a plugin-specific setting. These are saved to the user's disk when the application closes.
 - **key** (`str`): The setting name.
-- **value** (`Any`): The value to store (must be JSON-serializable).
+- **value** (`Any`): The value to store. Raises `TypeError` or `ValueError` if it is not JSON-serializable.
 
 > [!CAUTION]
 > **Persistence Limit**: Settings saved via `set_setting` reside in the application's global `settings.json`. If the user triggers **"Reset All Settings"** via the main menu, these settings will be **REMOVED**.
@@ -736,10 +742,10 @@ The correct file name and location depend on your plugin type:
 | Plugin type | File to use | Why it survives updates |
 |---|---|---|
 | **Single-file** (`my_plugin.py`) | `my_plugin.json` — same name, same folder | Installer only overwrites the `.py` file |
-| **Folder** (`MyPlugin/__init__.py`) | `MyPlugin/settings.json` | Plugin Installer plugin backs up and restores `settings.json` before/after replacing the folder |
+| **Folder** (`MyPlugin/__init__.py`) | `MyPlugin/settings.json` | The Plugin Manager, `--install-plugin` and the Plugin Installer plugin carry `settings.json` over when they replace the folder |
 
 > [!IMPORTANT]
-> For folder plugins, the file **must** be named exactly `settings.json`. The Plugin Installer plugin only preserves this specific filename during updates — any other name will be wiped.
+> For folder plugins, the file **must** be named exactly `settings.json`. Only this specific filename is preserved during updates — any other name will be wiped.
 
 **Single-file plugin** — name your JSON after the plugin file:
 
@@ -825,7 +831,7 @@ def toggle_viewer(context):
 Correct ordering is essential for the Undo/Redo system to function.
 
 ```python
-from rdkit.Chem import AllChem
+from rdkit.Chem import rdMolTransforms
 
 PLUGIN_NAME = "Geometry Tools"
 
@@ -837,8 +843,8 @@ def center_molecule(context):
     if not mol:
         return
 
-    # 1. Modify coordinates
-    AllChem.ComputeCanonicalTransform(mol)
+    # 1. Modify coordinates (centroid to the origin, principal axes along x, y, z)
+    rdMolTransforms.CanonicalizeConformer(mol.GetConformer())
 
     # 2. Push back — this triggers the redraw
     context.current_molecule = mol
@@ -882,7 +888,7 @@ def highlight_selection(context):
 | `mw.my_tool = win` | `context.register_window("my_tool", win)` |
 | `mw.draw_molecule_3d(...)` | `context.refresh_3d_view()` or `context.draw_molecule_3d(mol)` |
 | `context.register_menu_action(path, text, cb)` | `context.add_menu_action(path, cb, text)` |
-| `mw.settings.get(key)` | `context.get_setting(key)` |
+| `mw.settings["my_plugin_key"]` | `context.get_setting(key)` and `context.set_setting(key, value)`. They reach your plugin's own keys only; read a setting of the application, such as `optimization_method`, with `mw.init_manager.settings.get(key)` |
 | `mw.state_manager.has_unsaved_changes = True` + `mw.state_manager.update_window_title()` | `context.mark_project_modified()` |
 | `mw.init_manager.current_file_path = p` (title never repaints) | `context.set_current_file(p)` |
 | `mw.edit_actions_manager.clear_all()` | `if context.new_document():` draw the structure, then `context.finish_new_document(p)`. On `False`, stop: the user kept the document |
@@ -1008,13 +1014,13 @@ def _show_bonds(context):
 
 ### 7.2 The `autorun(mw)` Function
 
-Executed once while plugins are loaded at startup. It is called **only when the file has no `initialize()`**: a plugin that defines both never has its `autorun` run. Use sparingly — slow `autorun` code delays application launch.
+Executed while plugins are loaded: once at startup, and again at every plugin reload (after a plugin was installed, removed, enabled or disabled, or with **Reload Plugins**). It is called **only when the file has no `initialize()`**: a plugin that defines both never has its `autorun` run. Use sparingly — slow `autorun` code delays application launch.
 
 ```python
 PLUGIN_NAME = "Startup Logger"
 
 def autorun(main_window):
-    """Runs once at startup."""
+    """Runs at startup and at every plugin reload."""
     import logging
     logging.info("MoleditPy started — Startup Logger active.")
 ```
@@ -1051,7 +1057,11 @@ Use `context.register_window()` for all persistent UI elements (dialogs, panels)
 MoleditPy uses **0-based RDKit indices**. These may differ from atom numbers in some chemical file formats. Always verify your mappings.
 
 ### 8.5 Hot Reloading
-Click **Reload Plugins** in **Plugin > Plugin Manager...** to pick up code changes without restarting. Plugins survive reloads correctly as long as all persistent windows are registered via `context.register_window()`.
+Click **Reload Plugins** in **Plugin > Plugin Manager...** to pick up code changes without restarting. Installing, removing, enabling or disabling a plugin reloads all plugins too: every module is executed again and starts with empty state.
+
+- Data of the open project is carried over: the host calls your save handler before the reload and passes the result to the load handler of the new module, unless that already returns the same data. A plugin that is disabled or removed leaves its data in the project.
+- Everything else kept in module or object variables is lost, so keep it in a setting or a file.
+- Register all persistent windows via `context.register_window()`. A window that is open during the reload stays open and goes on with the old code until it is closed; close and reopen it.
 
 ### 8.6 Logging & Debugging
 Use Python's standard `logging` module for all diagnostics — **never `print()`** and **never a silent `except: pass`**. The host configures the root logger at startup, so a plugin only needs to call `logging` and its output is captured automatically.

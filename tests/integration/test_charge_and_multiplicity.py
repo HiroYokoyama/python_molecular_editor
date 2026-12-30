@@ -60,7 +60,8 @@ def test_only_optimizing_keeps_the_record(window, context, conversion):
         compute._conversion_run_ids.add(7)
     result = _rebuilt(context.current_molecule)
     compute.on_calculation_finished((7, result))
-    assert context.current_molecule is result
+    # Optimize 3D keeps the molecule and only takes the coordinates of the result.
+    assert (context.current_molecule is result) is conversion
     assert context.get_charge_and_multiplicity() == (0, 1 if conversion else 3)
 
 

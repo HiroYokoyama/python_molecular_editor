@@ -84,6 +84,19 @@ class GeometryBaseDialog(BasePickingDialog):
             self._baseline_positions = current.copy()
         self._last_written_positions = None
 
+    def _rebase_on_current_positions(self) -> None:
+        """Start further edits from the geometry that is on screen now.
+
+        Every update is built from the saved positions, so after a change of
+        the movement option the old ones would take back what the previous
+        option had moved.
+        """
+        current = np.asarray(self.mol.GetConformer().GetPositions(), dtype=float)
+        if self._snapshot_positions is not None:
+            self._snapshot_positions = current.copy()
+        if getattr(self, "_baseline_positions", None) is not None:
+            self._baseline_positions = current.copy()
+
     def _sync_input_to_slider(
         self,
         val: Union[str, float],
@@ -128,6 +141,10 @@ class GeometryBaseDialog(BasePickingDialog):
         self.main_window.view_3d_manager.draw_molecule_3d(self.mol)
         if hasattr(self.main_window.view_3d_manager, "update_chiral_labels"):
             self.main_window.view_3d_manager.update_chiral_labels()
+        # The inputs are left alone during the drag; refresh them now.
+        self._geometry_refresh_timer.start(200)
+        if self._molecule_modified:
+            self._push_undo()
 
     def on_slider_value_changed_click(
         self, value: int, input_box: QLineEdit, scale: float = 1.0
@@ -154,6 +171,8 @@ class GeometryBaseDialog(BasePickingDialog):
 
         if hasattr(self.main_window.view_3d_manager, "update_chiral_labels"):
             self.main_window.view_3d_manager.update_chiral_labels()
+        if self._molecule_modified:
+            self._push_undo()
 
     def on_slider_moved_realtime(
         self, value: int, input_box: QLineEdit, scale: float = 1.0

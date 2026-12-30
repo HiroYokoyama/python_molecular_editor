@@ -16,10 +16,11 @@ import base64
 import re
 import binascii
 import copy
+import json
 import logging
 import os
 from ..utils.suppress_log import suppress_log
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 import numpy as np
@@ -33,7 +34,9 @@ from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from ..utils.constants import VERSION
+from ..core.dative_bond import dative_entry, without_dative_bonds
 from ..core.molecular_data import MolecularData, rs_entry
+from ..core.stereo_check import with_stereo_from_3d
 
 
 from typing import TYPE_CHECKING
@@ -84,6 +87,11 @@ def _deserialize_constraints(raw: List[Any]) -> List[Tuple[Any, ...]]:
     return result
 
 
+def _json_copy(data: Any) -> Any:
+    """Return *data* as a project file would give it back."""
+    return json.loads(json.dumps(data))
+
+
 class StateManager:
     """Manages serialized undo/redo state and document save state for MainWindow."""
 
@@ -92,7 +100,11 @@ class StateManager:
         self.host = host
         self.data: MolecularData  # Dynamically assigned in main_window_init.py
         self.has_unsaved_changes = False
+        # Entries kept as they were read: no plugin to load them, or it failed
         self._preserved_plugin_data: Dict[str, Any] = {}
+        self._unread_plugins: Set[str] = set()  # plugins whose load handler failed
+        # Last entry read or written per plugin, for a save handler that fails
+        self._known_plugin_data: Dict[str, Any] = {}
         self.dragged_atom_info: Optional[Dict[str, Any]] = None
         self.saved_state: Optional[Dict[str, Any]] = None
 
@@ -109,7 +121,11 @@ class StateManager:
             for atom_id, data in self.data.atoms.items()
         }
         bonds = {
-            key: {"order": data["order"], "stereo": data.get("stereo", 0)}
+            key: {
+                "order": data["order"],
+                "stereo": data.get("stereo", 0),
+                **dative_entry(data),
+            }
             for key, data in self.data.bonds.items()
         }
         state = {
@@ -150,6 +166,9 @@ class StateManager:
     def set_state_from_data(self, state_data: Dict[str, Any]) -> None:
         """Restore the document from a previously captured state dict."""
         self.dragged_atom_info = None
+        splitter = self.host.init_manager.splitter
+        panel_sizes = splitter.sizes() if splitter is not None else None
+        was_2d_editable = self.host.ui_manager.is_2d_editable
         self.host.edit_actions_manager.clear_2d_editor(push_to_undo=False)
 
         loaded_data = copy.deepcopy(state_data)
@@ -250,6 +269,7 @@ class StateManager:
                     ):
                         self.host.view_3d_manager.plotter.reset_camera()  # type: ignore[call-arg]
 
+                    self._restore_xyz_flag()
                     self.host.ui_manager.enable_3d_features(True)
                     self.host.view_3d_manager.setup_3d_hover()
                 else:
@@ -283,6 +303,15 @@ class StateManager:
             ):
                 self.host.ui_manager.enable_3d_edit_actions(True)
 
+        # Undo and redo leave the panels as they are within the same mode.
+        if (
+            getattr(self.host, "is_restoring_state", False)
+            and splitter is not None
+            and panel_sizes
+            and self.host.ui_manager.is_2d_editable == was_2d_editable
+        ):
+            splitter.setSizes(panel_sizes)
+
         # Restored after the 3D molecule, whose replacement clears it, and only
         # with that molecule: a failed 3D restore leaves nothing it describes.
         with suppress_log(AttributeError, RuntimeError, TypeError):
@@ -294,6 +323,19 @@ class StateManager:
 
         # Update labels after undo/redo
         self.host.edit_3d_manager.update_2d_measurement_labels()
+
+    def _restore_xyz_flag(self) -> None:
+        """Set is_xyz_derived again from what the restored molecule carries."""
+        mol = self.host.view_3d_manager.current_mol
+        if mol is None:
+            return
+        self.host.is_xyz_derived = bool(
+            mol.HasProp("_xyz_skip_checks")
+            or (
+                mol.GetNumBonds() == 0
+                and self.host.view_3d_manager.is_xyz_derived_molecule()
+            )
+        )
 
     def push_undo_state(self) -> None:
         """Push the current state onto the undo stack."""
@@ -318,9 +360,6 @@ class StateManager:
         """Check for unsaved changes and show warning."""
         if not self.has_unsaved_changes:
             return True  # Saved or no changes
-
-        if not self.data.atoms and self.host.view_3d_manager.current_mol is None:
-            return True  # Empty document
 
         reply = QMessageBox.question(
             self.host,
@@ -367,6 +406,8 @@ class StateManager:
                     self.host.update_formula_label(
                         f"Formula: {mol_formula}   |   Atoms: {num_atoms}"
                     )
+                else:
+                    self.host.update_formula_label("Invalid structure")
             except (RuntimeError, TypeError, ValueError) as e:
                 logging.debug(
                     f"Molecular info update suppressed for unstable structure: {e}"
@@ -411,6 +452,7 @@ class StateManager:
                     "atom2": atom2_id,
                     "order": bond_data["order"],
                     "stereo": bond_data.get("stereo", 0),
+                    **dative_entry(bond_data),
                 }
                 bonds_2d.append(bond_info)
 
@@ -525,21 +567,23 @@ class StateManager:
 
                 # Identifiers (SMILES/InChI)
                 try:
+                    stereo_mol = with_stereo_from_3d(
+                        self.host.view_3d_manager.current_mol
+                    )
                     json_data["identifiers"] = {
-                        "smiles": Chem.MolToSmiles(
-                            self.host.view_3d_manager.current_mol
-                        ),
+                        "smiles": Chem.MolToSmiles(stereo_mol),
                         "canonical_smiles": Chem.MolToSmiles(
-                            self.host.view_3d_manager.current_mol, canonical=True
+                            stereo_mol, canonical=True
                         ),
                     }
 
                     # Attempt InChI generation
                     try:
-                        inchi = Chem.MolToInchi(self.host.view_3d_manager.current_mol)
-                        inchi_key = Chem.MolToInchiKey(
+                        inchi_mol = without_dative_bonds(
                             self.host.view_3d_manager.current_mol
                         )
+                        inchi = Chem.MolToInchi(inchi_mol)
+                        inchi_key = Chem.MolToInchiKey(inchi_mol)
                         json_data["identifiers"]["inchi"] = inchi
                         json_data["identifiers"]["inchi_key"] = inchi_key
                     except (AttributeError, RuntimeError, TypeError, ValueError):
@@ -568,27 +612,106 @@ class StateManager:
             json_data["last_successful_optimization_method"] = None
 
         # Plugin State Persistence (Phase 3)
-        # Start with preserved data from missing plugins
-        plugin_data = (
-            self._preserved_plugin_data.copy() if self._preserved_plugin_data else {}
-        )
-
-        pm = getattr(self.host, "plugin_manager", None)
-        if pm and pm.save_handlers:
-            for name, callback in pm.save_handlers.items():
-                if callable(callback):
-                    try:
-                        p_state = callback()
-                        plugin_data[name] = p_state
-                    except Exception:  # plugins have full app access; catch everything to prevent save corruption
-                        logging.warning(
-                            "Error saving state for plugin %s", name, exc_info=True
-                        )
-
+        plugin_data = self.collect_plugin_data()
         if plugin_data:
             json_data["plugins"] = plugin_data
 
         return json_data
+
+    def reset_plugin_data(self) -> None:
+        """Forget the plugin entries of the previous document."""
+        self._preserved_plugin_data = {}
+        self._unread_plugins = set()
+        self._known_plugin_data = {}
+
+    def collect_plugin_data(self) -> Dict[str, Any]:
+        """Return the plugin entries of the document, as they go into a project."""
+        # Start with preserved data from missing plugins
+        plugin_data = self._preserved_plugin_data.copy()
+
+        pm = getattr(self.host, "plugin_manager", None)
+        if pm and pm.save_handlers:
+            for name, callback in pm.save_handlers.items():
+                if not callable(callback) or name in self._unread_plugins:
+                    continue
+                try:
+                    p_state = _json_copy(callback())
+                except (Exception, SystemExit):
+                    # plugins have full app access; catch everything to prevent save corruption
+                    known = name in self._known_plugin_data
+                    if known:
+                        plugin_data[name] = self._known_plugin_data[name]
+                    self._report_plugin_data_error(
+                        f"Plugin '{name}' could not save its project data. "
+                        + (
+                            "Its last known data was kept instead."
+                            if known
+                            else "The project does not contain it."
+                        )
+                    )
+                    continue
+                plugin_data[name] = p_state
+                self._known_plugin_data[name] = p_state
+
+        return plugin_data
+
+    def _load_plugin_data(
+        self, plugin_data: Dict[str, Any], reloaded: bool = False
+    ) -> None:
+        """Pass the plugin entries of a document to the load handlers.
+
+        With *reloaded* the document stays and only the plugins are new, so a
+        plugin without data, or one that still has it, is left alone.
+        """
+        self.reset_plugin_data()
+        pm = getattr(self.host, "plugin_manager", None)
+        for name, p_state in plugin_data.items():
+            # A copy, as the handler may change what it is given
+            self._known_plugin_data[name] = copy.deepcopy(p_state)
+            load_hand = pm.load_handlers.get(name) if pm else None
+            if not (load_hand and callable(load_hand)):
+                # No handler found (plugin disabled or missing)
+                # Preserve data so it's not lost on next save
+                self._preserved_plugin_data[name] = p_state
+                continue
+            if reloaded and (not p_state or self._plugin_has_state(name, p_state)):
+                continue
+            try:
+                load_hand(p_state)
+            except (Exception, SystemExit):
+                # plugins have full app access; catch everything to prevent load corruption
+                self._preserved_plugin_data[name] = self._known_plugin_data[name]
+                self._unread_plugins.add(name)
+                self._report_plugin_data_error(
+                    f"Plugin '{name}' could not read its project data. The data is "
+                    "kept unchanged in the project, and changes made in the plugin "
+                    "are not saved."
+                )
+
+    def _plugin_has_state(self, name: str, p_state: Any) -> bool:
+        """Return whether the save handler of *name* already returns *p_state*."""
+        try:
+            return bool(
+                _json_copy(self.host.plugin_manager.save_handlers[name]()) == p_state
+            )
+        except (Exception, SystemExit):
+            # plugins have full app access; the load handler decides
+            logging.debug("State of plugin %s not readable", name, exc_info=True)
+            return False
+
+    def restore_plugin_data(self, plugin_data: Dict[str, Any]) -> None:
+        """Hand the data collected before a plugin reload to the new plugins."""
+        was_modified = self.has_unsaved_changes
+        self._load_plugin_data(plugin_data, reloaded=True)
+        if self.has_unsaved_changes != was_modified:
+            # Restoring the state is no change to the document
+            self.has_unsaved_changes = was_modified
+            self.update_window_title()
+
+    def _report_plugin_data_error(self, message: str) -> None:
+        """Log the current exception; an ERROR record is also shown in a dialog."""
+        logging.exception(message)
+        self.host.update_status_message(message)
 
     def load_from_json_data(self, json_data: Dict[str, Any]) -> None:
         """Restore state from JSON."""
@@ -601,27 +724,8 @@ class StateManager:
         is_3d_mode = json_data.get("is_3d_viewer_mode", False)
 
         # Plugin State Restoration (Phase 3)
-        self._preserved_plugin_data = {}  # Reset preserved data on new load
-        pm = getattr(self.host, "plugin_manager", None)
-        if "plugins" in json_data:
-            plugin_data = json_data["plugins"]
-            if isinstance(plugin_data, dict):
-                for name, p_state in plugin_data.items():
-                    load_hand = None
-                    if pm:
-                        load_hand = pm.load_handlers.get(name)
-
-                    if load_hand and callable(load_hand):
-                        try:
-                            load_hand(p_state)
-                        except Exception:  # plugins have full app access; catch everything to prevent load corruption
-                            logging.warning(
-                                "Error loading state for plugin %s", name, exc_info=True
-                            )
-                    else:
-                        # No handler found (plugin disabled or missing)
-                        # Preserve data so it's not lost on next save
-                        self._preserved_plugin_data[name] = p_state
+        plugin_data = json_data.get("plugins")
+        self._load_plugin_data(plugin_data if isinstance(plugin_data, dict) else {})
 
         # Restore 2D data
         if "2d_structure" in json_data:
@@ -705,7 +809,16 @@ class StateManager:
                                 logging.debug(
                                     "Suppressed non-critical error", exc_info=True
                                 )
+                            # New atoms must not take the id of a 3D atom.
+                            mol_3d = self.host.view_3d_manager.current_mol
+                            for atom in mol_3d.GetAtoms():
+                                if atom.HasProp("_original_atom_id"):
+                                    self.data.next_atom_id = max(
+                                        self.data.next_atom_id,
+                                        atom.GetIntProp("_original_atom_id") + 1,
+                                    )
 
+                        self._restore_xyz_flag()
                         # Always show 3D if 3D molecule exists
                         self.host.view_3d_manager.draw_molecule_3d(
                             self.host.view_3d_manager.current_mol

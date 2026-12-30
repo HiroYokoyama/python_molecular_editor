@@ -17,7 +17,7 @@ import numpy as np
 import pyvista as pv
 from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox
 
-from ..utils.constants import VDW_DISPLAY_RADII
+from .atom_picking import highlight_radius
 from ..utils.finite_float import finite_float
 
 
@@ -96,7 +96,7 @@ class MoveDialogMixin:
         ]
         selected_radii = np.array(
             [
-                VDW_DISPLAY_RADII.get(self.mol.GetAtomWithIdx(i).GetSymbol(), 0.4) * 1.3
+                highlight_radius(self.main_window.view_3d_manager, self.mol, i)
                 for i in selected_indices
             ]
         )

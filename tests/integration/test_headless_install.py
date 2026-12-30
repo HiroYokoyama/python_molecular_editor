@@ -117,3 +117,35 @@ def test_headless_install_no_terminal_aborts(tmp_path, capsys):
 
     mock_pm.install_plugin.assert_not_called()
     assert "Installation aborted." in capsys.readouterr().out
+
+
+def test_headless_install_of_an_init_file_installs_the_package(
+    tmp_path, capsys, monkeypatch
+):
+    """The other plugins stay, and the hash shown covers the whole package."""
+    from moleditpy.plugins.plugin_manager import PluginManager
+
+    package = tmp_path / "MyTool"
+    package.mkdir()
+    (package / "__init__.py").write_text("PLUGIN_NAME = 'My Tool'")
+    (package / "logic.py").write_text("k = 1")
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    with (
+        patch.object(
+            sys, "argv", ["moleditpy", "--install-plugin", str(package / "__init__.py")]
+        ),
+        patch("builtins.input", return_value="y"),
+    ):
+        with pytest.raises(SystemExit) as cm:
+            main()
+    assert cm.value.code == 0
+
+    plugins = home / ".moleditpy" / "plugins"
+    assert not (plugins / "__init__.py").exists()
+    assert (plugins / "MyTool" / "logic.py").exists()
+    out = capsys.readouterr().out
+    assert "My Tool" in out
+    assert PluginManager().compute_sha256(str(package)) in out

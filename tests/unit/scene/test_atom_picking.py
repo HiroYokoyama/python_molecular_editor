@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 import numpy as np
+import pytest
 from moleditpy.ui.atom_picking import (
     pick_atom_index_from_screen,
     pick_atom_index_from_screen_vectorized,
@@ -379,3 +380,117 @@ def test_pick_vectorized_empty_molecule_is_a_miss():
         True,
         None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Overlapping atoms and a real perspective matrix
+# ---------------------------------------------------------------------------
+
+
+class _RealCamera:
+    """vtkCamera at (0, 0, 10) looking down -z, 200 x 200 px, near 0.1, far 100."""
+
+    def __init__(self, parallel):
+        self.parallel = parallel
+
+    def GetCompositeProjectionTransformMatrix(self, _aspect, _near, _far):
+        near, far = 0.1, 100.0
+        view = np.eye(4)
+        view[2, 3] = -10.0
+        if self.parallel:
+            projection = np.diag([1 / 5.0, 1 / 5.0, -2 / (far - near), 1.0])
+            projection[2, 3] = -(far + near) / (far - near)
+        else:
+            focal = 1 / np.tan(np.radians(30.0) / 2)
+            projection = np.diag([focal, focal, -(far + near) / (far - near), 0.0])
+            projection[2, 3] = -2 * far * near / (far - near)
+            projection[3, 2] = -1.0
+        return _VtkMatrix((projection @ view).tolist())
+
+    def GetParallelProjection(self):
+        return self.parallel
+
+    def GetParallelScale(self):
+        return 5.0
+
+    def GetViewAngle(self):
+        return 30.0
+
+
+def _real_view(symbols, positions, style="cpk", parallel=False):
+    from rdkit import Chem
+
+    mol = Chem.RWMol()
+    for symbol in symbols:
+        mol.AddAtom(Chem.Atom(symbol))
+    view = _view()
+    view.atom_positions_3d = np.array(positions, dtype=float)
+    view.current_3d_style = style
+    view.current_mol = mol
+    renderer = _Renderer()
+    renderer.GetActiveCamera = lambda: _RealCamera(parallel)
+    view.plotter = SimpleNamespace(renderer=renderer)
+    return view, mol
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_pick_takes_the_atom_drawn_in_front(parallel):
+    """A hidden atom straight below the cursor loses to the sphere covering it."""
+    view, mol = _real_view(["C", "C"], [[0, 0, 0], [0.9, 0, 2.0]], parallel=parallel)
+    assert pick_atom_index_from_screen(view, (100, 100), mol) == 1
+    # Swapped in depth, the other one is on top.
+    view.atom_positions_3d[1, 2] = -2.0
+    assert pick_atom_index_from_screen(view, (100, 100), mol) == 0
+
+
+def test_pick_ignores_atoms_behind_the_camera():
+    """Their projection is mirrored, so they appear under some pixel too."""
+    view, mol = _real_view(["C", "C"], [[0, 0, 12.0], [40, 0, 0]])
+    assert pick_atom_index_from_screen(view, (100, 100), mol) is None
+
+
+def test_pick_covers_the_whole_of_a_large_sphere():
+    """Zoomed in, the drawn sphere counts beyond the 96 px of the near miss."""
+    view, mol = _real_view(["C"], [[0, 0, 6.5]])
+    assert pick_atom_index_from_screen(view, (199, 100), mol) == 0
+
+
+def test_pick_near_miss_still_takes_the_closest_atom():
+    """Beside every drawn sphere the tolerance around the centres applies."""
+    view, mol = _real_view(["C", "C"], [[0, 0, 0], [1.5, 0, 0]], style="stick")
+    x = 100 + 1.5 / 10 / np.tan(np.radians(15)) * 100
+    assert pick_atom_index_from_screen(view, (int(x) + 9, 100), mol) == 1
+
+
+def test_radii_are_looked_up_per_element():
+    from moleditpy.ui.atom_picking import _atom_world_radius, _world_radii
+
+    view, mol = _real_view(["C", "H", "O", "C"], np.zeros((4, 3)))
+    assert _world_radii(view, mol, 4).tolist() == [
+        _atom_world_radius(view, mol, i) for i in range(4)
+    ]
+    assert _world_radii(view, None, 1).tolist() == [_atom_world_radius(view, None, 0)]
+
+
+@pytest.mark.parametrize(
+    "style, settings",
+    [
+        ("cpk", {}),
+        ("ball_and_stick", {"ball_stick_atom_scale": 1.5}),
+        ("ball_and_stick", {}),
+        ("stick", {}),
+    ],
+)
+def test_highlight_encloses_the_drawn_atom(style, settings):
+    """The yellow sphere is visible round the atom in every style."""
+    from moleditpy.ui.atom_picking import _atom_world_radius, highlight_radius
+
+    view, mol = _real_view(["C"], [[0, 0, 0]], style=style)
+    view.host.init_manager.settings = settings
+    drawn = _atom_world_radius(view, mol, 0)
+    assert highlight_radius(view, mol, 0) >= 1.25 * drawn
+    view.host.init_manager.settings = {}
+    view.current_3d_style = "ball_and_stick"
+    default = highlight_radius(view, mol, 0)
+    view.current_3d_style = "stick"
+    assert highlight_radius(view, mol, 0) == default

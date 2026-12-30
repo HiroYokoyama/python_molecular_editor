@@ -26,6 +26,7 @@ from .template_preview_item import TemplatePreviewItem
 
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
+from ..core.dative_bond import is_dative, points_to_acceptor
 from ..core.mol_geometry import is_problematic_valence
 from ..core.molecular_data import RS_LABELS
 from ..core.stereo_check import align_wedges_to_label, drawn_chirality
@@ -189,7 +190,7 @@ class TemplateMixin:
         Overwrite existing single bonds only if they can participate in the template's aromatic system
         without violating valence (no other double bonds on the atoms).
         """
-        if exist_b.order != 1:
+        if exist_b.order != 1 or exist_b.dative:
             return False
 
         atom1, atom2 = exist_b.atom1, exist_b.atom2
@@ -209,7 +210,7 @@ class TemplateMixin:
         """Total bond order already attached to *atom*."""
         if atom is None:
             return 0.0
-        return sum(b.order for b in atom.bonds)
+        return sum(b.order for b in atom.bonds if not b.dative)
 
     def _plan_template_bonds(
         self,
@@ -769,6 +770,7 @@ class TemplateMixin:
                 atom2_idx = bond_info[1]
                 order = bond_info[2] if len(bond_info) > 2 else 1
                 stereo = bond_info[3] if len(bond_info) > 3 else 0
+                dative = bool(bond_info[4]) if len(bond_info) > 4 else False
 
                 # Index-to-id conversion (leave as-is if already id)
                 if isinstance(atom1_idx, int) and atom1_idx < len(index_to_id):
@@ -801,6 +803,7 @@ class TemplateMixin:
                                 atom2_item,
                                 bond_order=order,
                                 bond_stereo=stereo,
+                                bond_dative=dative,
                             )
 
         # Update atom visuals
@@ -875,7 +878,9 @@ class TemplateMixin:
             if atom1_idx is not None and atom2_idx is not None:
                 order = bond.get("order", 1)
                 stereo = bond.get("stereo", 0)
-                bonds_info.append((atom1_idx, atom2_idx, order, stereo))
+                bonds_info.append(
+                    (atom1_idx, atom2_idx, order, stereo, is_dative(bond))
+                )
         # Preview: draw lines from points and bonds_info
         # Save placement context
         self.template_context = {
@@ -1338,7 +1343,8 @@ class KeyboardMixin:
                         continue
 
                     # 2. Save previous state
-                    old_order, old_stereo = bond.order, bond.stereo
+                    old_type = (bond.order, bond.stereo, bond.dative)
+                    reversed_arrow = False
 
                     # 3. Update BondItem properties based on key
                     if key == Qt.Key.Key_W:
@@ -1354,6 +1360,7 @@ class KeyboardMixin:
                         else:
                             bond.order = 1
                             bond.stereo = 1
+                            bond.dative = False
 
                     elif key == Qt.Key.Key_D:
                         if bond.stereo == 2:
@@ -1367,32 +1374,60 @@ class KeyboardMixin:
                         else:
                             bond.order = 1
                             bond.stereo = 2
+                            bond.dative = False
 
-                    elif key == Qt.Key.Key_1 and (bond.order != 1 or bond.stereo != 0):
+                    elif (
+                        key == Qt.Key.Key_A
+                        and modifiers == Qt.KeyboardModifier.NoModifier
+                    ):
+                        # A second press reverses the arrow, as W and D do.
+                        if bond.dative or not points_to_acceptor(
+                            bond.atom1.symbol, bond.atom2.symbol
+                        ):
+                            bond.atom1, bond.atom2 = bond.atom2, bond.atom1
+                            bond.update_position()
+                            reversed_arrow = True
                         bond.order = 1
                         bond.stereo = 0
+                        bond.dative = True
+
+                    elif key == Qt.Key.Key_1 and (
+                        bond.order != 1 or bond.stereo != 0 or bond.dative
+                    ):
+                        bond.order = 1
+                        bond.stereo = 0
+                        bond.dative = False
                     elif key == Qt.Key.Key_2 and (bond.order != 2 or bond.stereo != 0):
                         bond.order = 2
                         bond.stereo = 0
+                        bond.dative = False
                     elif key == Qt.Key.Key_3 and bond.order != 3:
                         bond.order = 3
                         bond.stereo = 0
+                        bond.dative = False
 
                     # 4. Update data model if changed
-                    if old_order != bond.order or old_stereo != bond.stereo:
+                    if reversed_arrow or old_type != (
+                        bond.order,
+                        bond.stereo,
+                        bond.dative,
+                    ):
                         any_bond_changed = True
 
                         # 5. Remove data with old key
                         bond_data = self.data.bonds.pop(current_key)
                         bond_data["order"] = bond.order
                         bond_data["stereo"] = bond.stereo
+                        bond_data.pop("dative", None)
+                        if bond.dative:
+                            bond_data["dative"] = True
 
                         # 6. Determine new key and re-register
                         new_key_id1, new_key_id2 = (
                             bond.atom1.atom_id,
                             bond.atom2.atom_id,
                         )
-                        if bond.stereo == 0:
+                        if bond.stereo == 0 and not bond.dative:
                             if new_key_id1 > new_key_id2:
                                 new_key_id1, new_key_id2 = new_key_id2, new_key_id1
 
@@ -1412,6 +1447,7 @@ class KeyboardMixin:
                     Qt.Key.Key_3,
                     Qt.Key.Key_W,
                     Qt.Key.Key_D,
+                    Qt.Key.Key_A,
                 ]:
                     event.accept()
                     return
@@ -1567,6 +1603,9 @@ class KeyboardMixin:
                 bond_data = self.key_to_bond_mode_map[key]
                 mode_to_set = f"bond_{bond_data[0]}_{bond_data[1]}"
 
+            elif modifiers == Qt.KeyboardModifier.NoModifier and key == Qt.Key.Key_A:
+                mode_to_set = "bond_dative"
+
             # Execute mode change
             if mode_to_set is not None:
                 self.window.ui_manager.set_mode_and_update_toolbar(mode_to_set)
@@ -1629,8 +1668,13 @@ class SceneQueryMixin:
         end_atom: Any,
         bond_order: Optional[Any] = None,
         bond_stereo: Optional[Any] = None,
+        bond_dative: bool = False,
     ) -> Any:
-        """Add a bond between two atom items in both data model and scene."""
+        """Add a bond between two atom items in both data model and scene.
+
+        *bond_dative* makes a plain single bond a dative one, drawn as an
+        arrow from *start_atom* (donor) to *end_atom* (acceptor).
+        """
         if start_atom is None or end_atom is None:
             logging.warning("Error: Cannot create bond with None atoms")
             return
@@ -1649,12 +1693,29 @@ class SceneQueryMixin:
             # Use the order specified in the argument if provided, otherwise use current defaults
             order_to_use = self.bond_order if bond_order is None else bond_order
             stereo_to_use = self.bond_stereo if bond_stereo is None else bond_stereo
+            dative_to_use = is_dative(
+                {
+                    "order": order_to_use,
+                    "stereo": stereo_to_use,
+                    "dative": bond_dative,
+                }
+            )
 
             key, status = self.data.add_bond(
-                start_atom.atom_id, end_atom.atom_id, order_to_use, stereo_to_use
+                start_atom.atom_id,
+                end_atom.atom_id,
+                order_to_use,
+                stereo_to_use,
+                dative_to_use,
             )
             if status == "created":
-                bond_item = BondItem(start_atom, end_atom, order_to_use, stereo_to_use)
+                bond_item = BondItem(
+                    start_atom,
+                    end_atom,
+                    order_to_use,
+                    stereo_to_use,
+                    dative_to_use,
+                )
                 self.bond_items[key] = bond_item
                 start_atom.bonds.append(bond_item)
                 end_atom.bonds.append(bond_item)
@@ -1841,7 +1902,7 @@ class SceneQueryMixin:
         anything heavier — and
         for equal atomic numbers the atom drawn first survives. The
         removed atom's bonds are re-attached to the survivor, keeping
-        their order, stereo and direction; a bond that would duplicate
+        their order, stereo, dative mark and direction; a bond that would duplicate
         an existing one or join the survivor to itself is dropped with
         the removed atom.
         """
@@ -1877,11 +1938,19 @@ class SceneQueryMixin:
                 continue
             if removed_first:
                 self.create_bond(
-                    survivor, other, bond_order=bond.order, bond_stereo=bond.stereo
+                    survivor,
+                    other,
+                    bond_order=bond.order,
+                    bond_stereo=bond.stereo,
+                    bond_dative=bond.dative,
                 )
             else:
                 self.create_bond(
-                    other, survivor, bond_order=bond.order, bond_stereo=bond.stereo
+                    other,
+                    survivor,
+                    bond_order=bond.order,
+                    bond_stereo=bond.stereo,
+                    bond_dative=bond.dative,
                 )
         self.delete_items({removed})
         self.update_all_items()

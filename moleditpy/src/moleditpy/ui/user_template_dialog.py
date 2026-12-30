@@ -36,6 +36,7 @@ from .preview_molecule import (
 from .template_preview_view import TemplatePreviewView
 
 from ..utils.constants import VERSION
+from ..core.dative_bond import dative_entry, is_dative
 from ..core.molecular_data import rs_entry
 import json
 import logging
@@ -456,7 +457,13 @@ class UserTemplateDialog(QDialog):
             if atom1_idx is None or atom2_idx is None:
                 continue
             preview_bonds.append(
-                (atom1_idx, atom2_idx, bond.get("order", 1), bond.get("stereo", 0))
+                (
+                    atom1_idx,
+                    atom2_idx,
+                    bond.get("order", 1),
+                    bond.get("stereo", 0),
+                    is_dative(bond),
+                )
             )
 
         atom_items, bond_items, _ = build_preview_items(preview_atoms, preview_bonds)
@@ -605,6 +612,7 @@ class UserTemplateDialog(QDialog):
                     "atom2": atom2_id,
                     "order": bond_info["order"],
                     "stereo": bond_info.get("stereo", 0),
+                    **dative_entry(bond_info),
                 }
             )
 

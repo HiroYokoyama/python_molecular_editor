@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Dict, Set
 
 from rdkit import Chem, rdBase
 
+from .dative_bond import is_dative, separate_dative_charges
+
 if TYPE_CHECKING:
     from .molecular_data import MolecularData
 
@@ -43,7 +45,10 @@ def infer_charge_adjustments(data: MolecularData) -> Dict[int, int]:
             if first not in indices or second not in indices or bond_type is None:
                 excluded.update((first, second))
                 continue
+            if is_dative(record):
+                bond_type = Chem.BondType.DATIVE
             mol.AddBond(indices[first], indices[second], bond_type)
+        separate_dative_charges(mol)
 
         changes = {}
         for atom_id, idx in indices.items():
@@ -62,14 +67,16 @@ def infer_charge_adjustments(data: MolecularData) -> Dict[int, int]:
                 pass
 
             candidates = []
+            drawn = data.atoms[atom_id].get("charge", 0)
+            from_dative = atom.GetFormalCharge() - drawn
             for charge in (-1, 0, 1):
-                atom.SetFormalCharge(charge)
+                atom.SetFormalCharge(charge + from_dative)
                 try:
                     atom.UpdatePropertyCache(strict=True)
                     candidates.append(charge)
                 except (RuntimeError, ValueError):
                     pass
-            atom.SetFormalCharge(data.atoms[atom_id].get("charge", 0))
+            atom.SetFormalCharge(drawn + from_dative)
             if len(candidates) == 1:
                 changes[atom_id] = candidates[0]
     return changes
