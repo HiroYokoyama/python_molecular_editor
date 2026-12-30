@@ -364,36 +364,17 @@ def _perform_direct_conversion(
                 p = oconf.GetAtomPosition(i)
                 parsed_coords.append((float(p.x), float(p.y), 0.0))
 
-    # Manual parse of bond stereo flags from MOL block text.
-    # Suppress IndexError/ValueError if the block format is unexpected or lines are truncated.
-    with suppress_log(IndexError, ValueError, AttributeError):
-        lines = mol_block.splitlines()
-        counts_idx = next(
-            (i for i, ln in enumerate(lines[:40]) if re.match(r"^\s*\d+\s+\d+", ln)),
-            None,
-        )
-        if counts_idx is not None:
-            parts = lines[counts_idx].split()
-            natoms, nbonds = int(parts[0]), int(parts[1])
-            atom_map = {i + 1: i for i in range(natoms)}
-            bond_start = counts_idx + 1 + natoms
-            for j in range(min(nbonds, max(0, len(lines) - bond_start))):
-                bond_line = lines[bond_start + j]
-                m = re.match(r"^\s*(\d+)\s+(\d+)\s+(\d+)(?:\s+(-?\d+))?", bond_line)
-                if m:
-                    a1, a2 = int(m.group(1)), int(m.group(2))
-                    stereo_raw = int(m.group(4)) if m.group(4) else 0
-                else:
-                    f = bond_line.split()
-                    if len(f) < 4:
-                        continue
-                    a1, a2, stereo_raw = int(f[0]), int(f[1]), int(f[3])
-
-                stereo_flag = (
-                    1 if stereo_raw == 1 else (6 if stereo_raw == 2 else stereo_raw)
-                )
-                if a1 in atom_map and a2 in atom_map and stereo_flag in (1, 6):
-                    stereo_dirs.append((atom_map[a1], atom_map[a2], stereo_flag))
+            # The parser turned the wedges into chiral tags; ask for them back.
+            Chem.ReapplyMolBlockWedging(base2d_all)
+            for bond in base2d_all.GetBonds():
+                sign = {
+                    Chem.BondDir.BEGINWEDGE: 1.0,
+                    Chem.BondDir.BEGINDASH: -1.0,
+                }.get(bond.GetBondDir())
+                if sign is not None:
+                    stereo_dirs.append(
+                        (bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), sign)
+                    )
 
     if not parsed_coords:
         # Fallback manual parse of atom coordinates from MOL block text.
@@ -478,6 +459,9 @@ def _perform_direct_conversion(
                         dz = bond_len * math.sin(_DIRECT_H_TILT)
                         if n_placed % 2:
                             dz = -dz
+                        # The first H leans away from the wedges of its center.
+                        if sum(s for c, _, s in stereo_dirs if c == parent_idx) > 0:
+                            dz = -dz
                         conf.SetAtomPosition(
                             i,
                             rdGeometry.Point3D(
@@ -504,7 +488,7 @@ def _perform_direct_conversion(
 
     # Best-effort application of stereo directions to Z-coordinates for direct conversion.
     with suppress_log(AttributeError, RuntimeError, TypeError, IndexError):
-        for b, e, flag in stereo_dirs:
+        for b, e, sign in stereo_dirs:
             if b < num_existing and e < num_existing:
                 start, pos = conf.GetAtomPosition(b), conf.GetAtomPosition(e)
                 vx, vy = float(pos.x) - float(start.x), float(pos.y) - float(start.y)
@@ -513,7 +497,6 @@ def _perform_direct_conversion(
                     continue
                 # Rotate the bond out of plane so it keeps its length; adding a
                 # flat +/-1.5 A of z stretched every wedge bond instead.
-                sign = 1.0 if flag == 1 else -1.0
                 scale = math.cos(_DIRECT_WEDGE_TILT)
                 conf.SetAtomPosition(
                     e,
@@ -807,8 +790,12 @@ class CalculationWorker(QObject):
                 bm = rdDistGeom.GetMoleculeBoundsMatrix(mol)
                 for _b_idx, s, satoms in orig_stereo:
                     if len(satoms) == 2:
+                        i, j = sorted(satoms)
+                        # Inside the range the matrix allows (upper bound at
+                        # [i][j], lower at [j][i]): an E pair cannot reach 5 A.
                         t = 3.0 if s == Chem.BondStereo.STEREOZ else 5.0
-                        bm[satoms[0]][satoms[1]] = bm[satoms[1]][satoms[0]] = t
+                        t = max(min(t, bm[i][j]), bm[j][i])
+                        bm[i][j] = bm[j][i] = t
                 DoTriangleSmoothing(bm)
                 params.SetBoundsMat(bm)
                 conf_id = rdDistGeom.EmbedMolecule(mol, params)
