@@ -17,9 +17,11 @@ import math
 import os
 import json
 import pickle
+import re
 import stat
 import tempfile
 import unicodedata
+from itertools import takewhile
 from ..utils.suppress_log import suppress_log
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -56,7 +58,11 @@ from ..core.project_validation import (
     validate_project_data,
     validate_raw_project_data,
 )
-from ..core.spin_state import recorded_charge_and_multiplicity
+from ..core.spin_state import (
+    estimate_charge_and_multiplicity,
+    record_charge_and_multiplicity,
+    recorded_charge_and_multiplicity,
+)
 from .sdf_record_dialog import SdfRecordDialog
 from .string_importers import (
     IMPORT_GAP,
@@ -72,6 +78,11 @@ from ..utils.constants import (
 )
 
 
+# Bond orders RDKit may try for one XYZ file (1 to 3 s for a large molecule). An
+# ion takes millions at a wrong charge; HMX, with four nitro groups, needs 30,000.
+MAX_BOND_ORDER_TRIES = 50000
+
+
 class SdfSelectionCancelled(Exception):
     """The user closed the SDF record selector without choosing a molecule."""
 
@@ -82,6 +93,9 @@ class XyzLoadCancelled(Exception):
 
 class IOManager:
     """Independent manager for IO actions (Load/Save), ported from Mixins."""
+
+    # Why the last load_xyz_file returned None.
+    _xyz_error = ""
 
     def __init__(self, host: Any = None) -> None:
         """Initialize IOManager handling molecular file loading and saving."""
@@ -291,6 +305,54 @@ class IOManager:
             return "*", True
         return symbol, False
 
+    def _is_xyz_atom_row(self, line: str) -> bool:
+        """Whether *line* is an element symbol followed by three numbers."""
+        parts = line.split()
+        return (
+            len(parts) >= 4
+            and not self._normalize_xyz_symbol(parts[0])[1]
+            and all(self._is_numeric_token(token) for token in parts[1:4])
+        )
+
+    def _xyz_rest_note(self, rest: List[str], num_atoms: int) -> str:
+        """Describe further frames or atoms after the first structure, if any."""
+        frames = 1
+        pos = 0
+        while pos + 2 < len(rest) and (not rest[pos] or rest[pos].isdecimal()):
+            if rest[pos]:
+                frames += 1
+                pos += int(rest[pos]) + 1
+            pos += 1
+        if frames > 1:
+            return f"frame 1 of {frames}"
+        extra = len(list(takewhile(self._is_xyz_atom_row, rest)))
+        if extra:
+            return (
+                f"file declares {num_atoms} atoms but lists {num_atoms + extra}; "
+                f"{num_atoms} read"
+            )
+        return ""
+
+    @staticmethod
+    def _stated_charge(
+        title: str, atomic_numbers: List[int]
+    ) -> Tuple[Optional[int], Optional[int]]:
+        """Charge and multiplicity in a comment line written by save_as_xyz."""
+        found = re.search(
+            r"\bchrg = ([+-]?\d{1,3})\b(?:\s+mult = ([1-9]\d?)\b)?", title
+        )
+        if found is None:
+            return None, None
+        charge = int(found[1])
+        if found[2] is None:
+            return charge, None
+        multiplicity = int(found[2])
+        if (sum(atomic_numbers) - charge + multiplicity) % 2:
+            return charge, multiplicity
+        # Impossible for this number of electrons. Before 5.5.0 "chrg = 0
+        # mult = 1" was also written when neither was known.
+        return charge or None, None
+
     def _mol_from_xyz_lines(self, raw_lines: list[str]) -> Any:
         """Create an RDKit molecule from XYZ text lines.
 
@@ -302,6 +364,9 @@ class IOManager:
         # would shift the atom rows up one and silently drop the first atom.
         while lines and (not lines[0] or lines[0].startswith("#")):
             lines.pop(0)
+        skipped_lines = len(raw_lines) - len(lines)
+        while lines and not lines[-1]:
+            lines.pop()
 
         if not lines:
             raise ValueError("XYZ file format error: too few lines")
@@ -322,11 +387,17 @@ class IOManager:
             num_atoms = len(lines)
             atom_start = 0
 
+        title = lines[1] if atom_start else ""
+        if len(lines) == num_atoms + 1 and self._is_xyz_atom_row(title):
+            # The title line is missing, so what stands there is the first atom.
+            atom_start = 1
+
         atoms_data = []
         has_dummy_atoms = False
         nonstandard_rows = 0
         atom_end = atom_start + num_atoms
         atom_lines = lines[atom_start:atom_end]
+        row_note = self._xyz_rest_note(lines[atom_end:], num_atoms)
         if len(atom_lines) < num_atoms:
             # Header count exceeds the rows present (truncated / miscounted file).
             # Load the atoms that are actually there rather than refusing the
@@ -337,17 +408,22 @@ class IOManager:
                 len(atom_lines),
                 len(atom_lines),
             )
+            row_note = f"file declares {num_atoms} atoms, {len(atom_lines)} read"
 
         for i, line in enumerate(atom_lines):
             parts = line.split()
             if len(parts) < 4:
-                raise ValueError(f"Invalid atom data at line {atom_start + i + 1}")
+                raise ValueError(
+                    f"Invalid atom data at line {skipped_lines + atom_start + i + 1}"
+                )
             raw_symbol = parts[0]
             symbol, is_dummy = self._normalize_xyz_symbol(raw_symbol)
             has_dummy_atoms = has_dummy_atoms or is_dummy
             coords = self._extract_xyz_coords(parts[1:])
             if coords is None:
-                raise ValueError(f"Invalid atom data at line {atom_start + i + 1}")
+                raise ValueError(
+                    f"Invalid atom data at line {skipped_lines + atom_start + i + 1}"
+                )
             # Standard rows put coordinates in the first three columns after the
             # symbol; a non-numeric first column means an extra separator/label
             # (e.g. the ':' in "XX : x y z") was skipped — flag it for the user.
@@ -385,13 +461,15 @@ class IOManager:
                 # Safe defensive fallback catching RuntimeError, TypeError, ValueError
                 logging.debug("Suppressed non-critical error", exc_info=True)
 
-        def _process(charge_val: int, use_rd_determine: bool = True) -> Any:
-            """Process and parse molecular input data."""
+        def _process(charge_val: Optional[int], use_rd_determine: bool = True) -> Any:
+            """Assign the bonds; a charge of None is unknown and not stored."""
             if use_rd_determine:
                 from rdkit.Chem import rdDetermineBonds
 
                 mol_copy = Chem.RWMol(mol)
-                rdDetermineBonds.DetermineBonds(mol_copy, charge=charge_val)
+                rdDetermineBonds.DetermineBonds(
+                    mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
+                )
                 candidate = mol_copy.GetMol()
                 _set_prop(candidate, "_xyz_charge", charge_val)
                 return candidate
@@ -422,24 +500,29 @@ class IOManager:
             }
         )
 
+        charge, multiplicity = self._stated_charge(
+            title, [atom.GetAtomicNum() for atom in mol.GetAtoms()]
+        )
+
         if skip_checks or has_dummy_atoms:
-            final_mol = _process(0, use_rd_determine=False)
+            final_mol = _process(charge, use_rd_determine=False)
             _set_prop(final_mol, "_xyz_skip_checks", 1)
         elif no_valence_symbols:
             # A charge would not change distance-based bonds, so only confirm.
             elements = ", ".join(no_valence_symbols)
             if not self.confirm_distance_bonds(elements):
                 raise XyzLoadCancelled()
-            final_mol = _process(0, use_rd_determine=False)
+            final_mol = _process(charge, use_rd_determine=False)
             _set_prop(final_mol, "_xyz_skip_checks", 1)
             final_mol.SetProp("_xyz_no_valence_elements", elements)
         else:
             final_mol = None
-            # First try with charge 0 (per user's 'first try with 0 then ask' requirement)
-            # but only if "Always ask" is not explicitly enabled in settings.
+            # First try with the charge the file states, or else 0 (per user's
+            # 'first try with 0 then ask' requirement), but only if "Always ask"
+            # is not explicitly enabled in settings.
             if not settings.get("always_ask_charge", False):
                 try:
-                    final_mol = _process(0, use_rd_determine=True)
+                    final_mol = _process(charge or 0, use_rd_determine=True)
                 except (RuntimeError, ValueError, TypeError):
                     final_mol = None
 
@@ -459,7 +542,10 @@ class IOManager:
                     if not ok:
                         raise XyzLoadCancelled()
                     if skip_flag:
-                        final_mol = _process(0, use_rd_determine=False)
+                        final_mol = _process(
+                            charge if charge_val is None else charge_val,
+                            use_rd_determine=False,
+                        )
                         _set_prop(final_mol, "_xyz_skip_checks", 1)
                         break
                     try:
@@ -477,6 +563,15 @@ class IOManager:
             final_mol.xyz_atom_data = atoms_data
             if nonstandard_rows:
                 _set_prop(final_mol, "_xyz_nonstandard_rows", nonstandard_rows)
+            if row_note:
+                final_mol.SetProp("_xyz_row_note", row_note)
+            if (
+                charge is not None
+                and multiplicity is not None
+                and final_mol.HasProp("_xyz_charge")
+                and final_mol.GetIntProp("_xyz_charge") == charge
+            ):
+                record_charge_and_multiplicity(final_mol, charge, multiplicity)
         return final_mol
 
     def _report_load_error(self, title: str, message: str) -> None:
@@ -490,12 +585,15 @@ class IOManager:
 
     @staticmethod
     def _xyz_load_note(mol: Chem.Mol) -> str:
-        """Status-bar suffix saying why chemistry was skipped automatically."""
+        """Status-bar suffix: rows not read, chemistry skipped automatically."""
+        note = ""
+        if mol.HasProp("_xyz_row_note"):
+            note = f" ({mol.GetProp('_xyz_row_note')})"
         if not mol.HasProp("_xyz_no_valence_elements"):
-            return ""
+            return note
         elements = mol.GetProp("_xyz_no_valence_elements")
         return (
-            f" (chemistry skipped: RDKit has no bond orders for {elements}; "
+            f"{note} (chemistry skipped: RDKit has no bond orders for {elements}; "
             "bonds estimated from distances)"
         )
 
@@ -505,9 +603,11 @@ class IOManager:
         Returns None if the file cannot be parsed; raises XyzLoadCancelled if
         the user cancels a dialog.
         """
+        self._xyz_error = ""
         try:
             return self._mol_from_xyz_lines(self._read_text_lines_flexible(file_path))
         except (RuntimeError, TypeError, ValueError, UnicodeDecodeError) as e:
+            self._xyz_error = str(e)
             self.host.statusBar().showMessage(f"Error parsing XYZ file: {e}")
             return None
 
@@ -584,7 +684,11 @@ class IOManager:
         return answer == QMessageBox.StandardButton.Ok
 
     def prompt_for_charge(self) -> Tuple[Optional[int], bool, bool]:
-        """Show dialog to prompt user for molecular charge when loading XYZ files."""
+        """Show dialog to prompt user for molecular charge when loading XYZ files.
+
+        Returns (charge, ok, skip). With skip the charge is what the user typed
+        before, or None.
+        """
         dialog = QDialog(self.host)
         dialog.setWindowTitle("Import XYZ Charge")
         layout = QVBoxLayout(dialog)
@@ -633,7 +737,11 @@ class IOManager:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None, False, False
         if result["skip"]:
-            return 0, True, True
+            typed = None
+            if line_edit.isModified():
+                with suppress_log(ValueError):
+                    typed = _charge_value()
+            return typed, True, True
         try:
             val = _charge_value()
             return val, True, False
@@ -1161,7 +1269,9 @@ class IOManager:
         try:
             mol = self.load_xyz_file(file_path)
             if mol is None:
-                raise ValueError("Failed to create molecule from XYZ file.")
+                raise ValueError(
+                    self._xyz_error or "Failed to create molecule from XYZ file."
+                )
 
             self.host.edit_actions_manager.clear_all(skip_check=True)
             self.host.set_current_molecule(mol)
@@ -1288,6 +1398,32 @@ class IOManager:
             except (OSError, IOError, ValueError, RuntimeError, AttributeError) as e:
                 self.host.statusBar().showMessage(f"Error saving 3D MOL: {e}")
 
+    def _xyz_comment_line(self, mol: Chem.Mol) -> str:
+        """Comment line of an XYZ export: charge and multiplicity where known.
+
+        Without assigned bond orders the charge is known only if the file or the
+        user stated it. A multiplicity is left out if the number of electrons
+        rules out what the structure shows, as for most drawn metal complexes.
+        """
+        generated = f"Generated by MoleditPy Ver. {VERSION}"
+        recorded = recorded_charge_and_multiplicity(mol)
+        if recorded is not None:
+            return f"chrg = {recorded[0]}  mult = {recorded[1]} | {generated}"
+        charge_stated = bool(mol.HasProp("_xyz_charge"))
+        bonds_guessed = mol.HasProp("_xyz_skip_checks") or (
+            self.host.is_xyz_derived is True and not charge_stated
+        )
+        charge, multiplicity = estimate_charge_and_multiplicity(
+            mol, bonds_known=not bonds_guessed
+        )
+        if bonds_guessed:
+            if charge or charge_stated:
+                return f"chrg = {charge} | {generated}"
+            return generated
+        if multiplicity != Descriptors.NumRadicalElectrons(mol) + 1:
+            return f"chrg = {charge} | {generated}"
+        return f"chrg = {charge}  mult = {multiplicity} | {generated}"
+
     def save_as_xyz(self) -> None:
         """Save current 3D structure as XYZ file."""
         if not self.host.view_3d_manager.current_mol:
@@ -1310,39 +1446,8 @@ class IOManager:
                 conf = self.host.view_3d_manager.current_mol.GetConformer()
                 num_atoms = self.host.view_3d_manager.current_mol.GetNumAtoms()
                 xyz_lines = [str(num_atoms)]
-
-                charge = 0
-                if self.host.view_3d_manager.current_mol.HasProp("_xyz_charge"):
-                    charge = self.host.view_3d_manager.current_mol.GetIntProp(
-                        "_xyz_charge"
-                    )
-                else:
-                    try:
-                        charge = Chem.GetFormalCharge(
-                            self.host.view_3d_manager.current_mol
-                        )
-                    except (RuntimeError, ValueError, AttributeError) as e:
-                        logging.warning("Could not compute formal charge: %s", e)
-
-                multiplicity = 1
-                try:
-                    multiplicity = (
-                        Descriptors.NumRadicalElectrons(
-                            self.host.view_3d_manager.current_mol
-                        )
-                        + 1
-                    )
-                except (RuntimeError, ValueError, AttributeError) as e:
-                    logging.warning("Could not compute multiplicity: %s", e)
-
-                recorded = recorded_charge_and_multiplicity(
-                    self.host.view_3d_manager.current_mol
-                )
-                if recorded is not None:
-                    charge, multiplicity = recorded
-
                 xyz_lines.append(
-                    f"chrg = {charge}  mult = {multiplicity} | Generated by MoleditPy Ver. {VERSION}"
+                    self._xyz_comment_line(self.host.view_3d_manager.current_mol)
                 )
                 for i in range(num_atoms):
                     pos = conf.GetAtomPosition(i)

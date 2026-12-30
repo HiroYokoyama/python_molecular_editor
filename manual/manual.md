@@ -391,7 +391,9 @@ Perform various file operations from the `File` menu in the menu bar.
   * **Import \> SMILES...:** Opens a dialog to input a SMILES string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label.
   * **Import \> InChI...:** Opens a dialog to input an InChI string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label.
   * **Import \> 3D MOL/SDF (3D View Only)...:** Loads a MOL/SDF file with 3D coordinates and displays it **in the 3D view only** (the 2D editor is cleared). This enters 3D viewer mode. A multi-molecule SDF asks which molecule to open, as above.
-  * **Import \> 3D XYZ (3D View Only)...:** Loads an XYZ file and displays it **in the 3D view only** (the 2D editor is cleared). Bonds are estimated based on interatomic distances. This enters 3D viewer mode.
+  * **Import \> 3D XYZ (3D View Only)...:** Loads an XYZ file and displays it **in the 3D view only** (the 2D editor is cleared). Bonds are estimated based on interatomic distances. This enters 3D viewer mode. A charge in the comment line as MoleditPy writes it (`chrg = -2`) is used; without one, 0 is tried. If that charge does not fit, you are asked for it. The status bar says if the file holds another number of atoms than it declares, or several frames, of which the first is shown.
+
+After a MOL/SDF, SMILES or InChI import, the status bar names the atoms where the 2D editor cannot keep the original: isotopes are dropped, the number of hydrogens can change on metals and the atoms bound to them, and bonds other than single, double and triple are drawn as single bonds.
 
 ### 6.3. Export
 
@@ -400,7 +402,7 @@ Perform various file operations from the `File` menu in the menu bar.
   * **Export \> 2D Formats \> PNG Image...:** Saves the current 2D Edit View content as a PNG image file. You can choose whether to make the background transparent.
   * **Export \> 2D Formats \> SVG Image...:** Saves the current 2D Edit View content as an SVG vector image file. You can choose whether to make the background transparent.
   * **Export \> 3D Formats \> MOL File...:** Saves the currently displayed 3D structure as a MOL file with 3D coordinates.
-  * **Export \> 3D Formats \> XYZ File...:** Saves the currently displayed 3D structure as an XYZ file.
+  * **Export \> 3D Formats \> XYZ File...:** Saves the currently displayed 3D structure as an XYZ file. The comment line gives the charge and the multiplicity as far as they are known; after **Skip chemistry**, for example, the charge is written only if you or the file stated it.
   * **Export \> 3D Formats \> PNG Image...:** Saves the current 3D View content as a PNG image file. You can choose whether to make the background transparent.
   * **Export \> 3D Formats \> STL File...:** Saves the current 3D model as an STL file (no color, e.g., for 3D printing).
   * **Export \> 3D Formats \> OBJ/MTL (with colors)...:** Saves the current 3D model as an OBJ file and an MTL file (with color information).

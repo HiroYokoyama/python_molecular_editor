@@ -39,7 +39,7 @@ The application maintains a strict separation between the persistent chemical da
 The structure in the 3D view is a separate RDKit molecule, `View3DManager.current_mol`. A conversion builds it from `MolecularData`; files and plugins can set it directly. Its molecule, atom and bond properties are part of undo snapshots and project files. The host uses these:
 
 - **`_original_atom_id`** (atom): The `atom_id` in `MolecularData` that the atom came from.
-- **`_xyz_charge`** (molecule): The charge an XYZ file was loaded with.
+- **`_xyz_charge`** (molecule): The charge an XYZ file was loaded with. Missing if nobody stated one and the bonds are only estimated from distances.
 - **`_xyz_skip_checks`** (molecule): The bonds are estimated from distances, without bond orders.
 - **`_charge_multiplicity`** (molecule): Charge and spin multiplicity recorded through the plugin API, with a checksum of the atoms. Read and write it with `core/spin_state.py`.
 
