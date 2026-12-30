@@ -684,6 +684,16 @@ class ExportManager:
             logging.exception("Error in export_from_3d_view_with_colors")
             return []
 
+    def _set_selected(self, items: List[Any], selected: bool) -> None:
+        """Select or deselect scene items without telling the scene's listeners."""
+        scene = self.host.init_manager.scene
+        was_blocked = scene.blockSignals(True)
+        try:
+            for item in items:
+                item.setSelected(selected)
+        finally:
+            scene.blockSignals(was_blocked)
+
     def export_2d_png(self) -> None:
         """Export the current 2D structure as a PNG image."""
         if not self.host.state_manager.data.atoms:
@@ -717,6 +727,7 @@ class ExportManager:
         is_transparent = reply == QMessageBox.StandardButton.Yes
 
         items_to_restore = {}
+        selected_items = list(self.host.init_manager.scene.selectedItems())
         original_background = None
         try:
             original_background = self.host.init_manager.scene.backgroundBrush()
@@ -726,6 +737,7 @@ class ExportManager:
             logging.debug("Suppressed non-critical error", exc_info=True)
 
         try:
+            self._set_selected(selected_items, False)
             all_items = list(self.host.init_manager.scene.items())
             for item in all_items:
                 is_mol_part = isinstance(item, (AtomItem, BondItem))
@@ -797,6 +809,7 @@ class ExportManager:
         finally:
             for item, was_visible in items_to_restore.items():
                 item.setVisible(was_visible)
+            self._set_selected(selected_items, True)
             if original_background is not None:
                 self.host.init_manager.scene.setBackgroundBrush(original_background)
             if self.host.init_manager.view_2d:
@@ -835,8 +848,10 @@ class ExportManager:
 
         is_transparent = reply == QMessageBox.StandardButton.Yes
 
+        selected_items = list(self.host.init_manager.scene.selectedItems())
         original_background = None
         try:
+            self._set_selected(selected_items, False)
             # 1. Hide non-molecular items
             items_to_restore = {}
             original_background = self.host.init_manager.scene.backgroundBrush()
@@ -914,6 +929,7 @@ class ExportManager:
             # Restore
             for item, was_visible in items_to_restore.items():
                 item.setVisible(was_visible)
+            self._set_selected(selected_items, True)
             if original_background is not None:
                 self.host.init_manager.scene.setBackgroundBrush(original_background)
             if self.host.init_manager.view_2d:

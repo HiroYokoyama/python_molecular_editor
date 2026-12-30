@@ -541,17 +541,17 @@ class BondItem(QGraphicsItem):
                         font = QFont(font_family, font_size, FONT_WEIGHT_BOLD)
                         font.setItalic(True)
                         text_color = QColor("gray")
-                        # Match outline color to background (safe fallback if scene() is None)
-                        outline_color = None
+                        # Match the outline to the background (white without a scene);
+                        # NoBrush (a transparent export) draws no outline.
+                        outline = QBrush(QColor(255, 255, 255))
                         try:
                             sc = self.scene()
                             if sc is not None:
-                                outline_color = sc.backgroundBrush().color()
+                                outline = QBrush(sc.backgroundBrush())
                         except (AttributeError, RuntimeError, TypeError):
-                            outline_color = None
-                        if outline_color is None:
-                            # Default to white background outline for visibility
-                            outline_color = QColor(255, 255, 255)
+                            logging.debug(
+                                "E/Z label outline color fallback", exc_info=True
+                            )
 
                         # --- Create Drawing Paths ---
                         text = "Z" if self.stereo == 3 else "E"
@@ -568,7 +568,7 @@ class BondItem(QGraphicsItem):
                         stroker.setWidth(EZ_LABEL_TEXT_OUTLINE)  # Outline width
                         outline_path = stroker.createStroke(path)
 
-                        painter.setBrush(outline_color)
+                        painter.setBrush(outline)
                         painter.setPen(Qt.PenStyle.NoPen)
                         painter.drawPath(outline_path)
 

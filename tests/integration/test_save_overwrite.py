@@ -159,3 +159,42 @@ def test_mol_import_stands_clear_and_names_changes(window, dialogs, tmp_path):
         "Imported wide.mol with changes: drawn as single bond: N13-Fe14"
     )
     assert {bond["order"] for bond in data.bonds.values()} == {1}
+
+
+@pytest.mark.parametrize(
+    "method,ending", [("export_2d_png", "png"), ("export_2d_svg", "svg")]
+)
+def test_the_selection_is_not_in_the_picture_and_stays(
+    window, dialogs, tmp_path, method, ending
+):
+    """Selected or not, the file is the same; the scene keeps its selection."""
+    scene = window.init_manager.scene
+    scene.create_atom("N", QPointF(300, 0))
+    pictures = []
+    for name in ("plain", "selected"):
+        dialogs["path"] = str(tmp_path / f"{name}.{ending}")
+        getattr(window.export_manager, method)()
+        pictures.append((tmp_path / f"{name}.{ending}").read_bytes())
+        window.edit_actions_manager.select_all()
+    selected = scene.selectedItems()
+    assert selected
+    changes = []
+    scene.selectionChanged.connect(lambda: changes.append(1))
+    getattr(window.export_manager, method)()
+    assert set(scene.selectedItems()) == set(selected)
+    assert changes == []
+    assert pictures[0] == pictures[1]
+
+
+@pytest.mark.parametrize("smiles", ["C/C=C/C", "C[C@H](N)O"])
+def test_stereo_labels_have_no_black_outline_on_a_transparent_picture(
+    window, dialogs, tmp_path, smiles
+):
+    """Without a background there is no outline; its color would be black."""
+    window.edit_actions_manager.clear_all(skip_check=True)
+    window.string_importer_manager.load_from_smiles(smiles)
+    dialogs["path"] = str(tmp_path / "labels.svg")
+    window.export_manager.export_2d_svg()
+    drawing = (tmp_path / "labels.svg").read_text(encoding="utf-8")
+    assert 'fill="#808080"' in drawing
+    assert 'fill="#000000"' not in drawing
