@@ -192,6 +192,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
     1.  Select the 'Toggle E/Z' button (Z⇌E icon) from the toolbar.
     2.  Click an existing double bond to toggle its stereo configuration in the order Z -\> E -\> (unspecified).
     3.  Alternatively, hover the mouse cursor over the bond and press the 'Z' or 'E' key.
+    4.  A double bond that cannot be E or Z, such as that of ethylene or a C=C of benzene, gets no label; the status bar says so.
 
 ### 4.3. Using Templates
 
@@ -221,7 +222,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
 ### 4.6. Other Edit/View Functions
 
   * **Clean Up 2D:** To tidy up the 2D structure, click the `Clean Up 2D` button at the bottom left or press `Ctrl+J`. Wedges and hashes are redrawn for the new layout, so that every stereocenter keeps its configuration.
-  * **Rotate 2D...:** Select `Edit` \> `Rotate 2D...` (Ctrl+R) from the menu to open a dialog for rotating the 2D molecule by a specified angle.
+  * **Rotate 2D...:** Select `Edit` \> `Rotate 2D...` (Ctrl+R) from the menu to open a dialog for rotating the 2D molecule by a specified angle. The angle can have up to three decimals and can be larger than 360°; the slider covers -360° to 360°.
   * **Add Hydrogens:** Select `Edit` \> `Add Hydrogens` from the menu to explicitly add hydrogen atoms based on the current bonding. Stereocenters keep their configuration; a wedge becomes a hash, or the other way round, where the new C–H bond requires it.
   * **Remove Hydrogens:** Select `Edit` \> `Remove Hydrogens` from the menu to remove all hydrogen atoms. A wedge or hash drawn to a hydrogen moves to another bond of its stereocenter.
   * **Adjust Charge:** Select `Edit` \> `Adjust Charge` (Ctrl+E), below Remove Hydrogens, to repair invalid formal charges on B/C/N/O atoms when exactly one of -1, 0, or +1 passes RDKit's valence check (for example, four-bonded nitrogen becomes +1). Valid existing charges, radicals, unsupported elements, and ambiguous cases are preserved. Bonds and hydrogens are unchanged. Supports Undo/Redo; this does not predict protonation states or partial charges.
