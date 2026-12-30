@@ -581,7 +581,7 @@ def test_key_press_change_atom(window, qtbot, monkeypatch):
 
     # 1. Place a Carbon atom
     window.ui_manager.set_mode("atom_C")
-    click_pos = QPointF(0, 0)
+    click_pos = QPointF(-1000, -1000)
     scene.create_atom("C", click_pos)
     window.edit_actions_manager.push_undo_state()
     assert window.state_manager.data.atoms[0]["symbol"] == "C"
@@ -589,14 +589,14 @@ def test_key_press_change_atom(window, qtbot, monkeypatch):
     # 2. Move cursor over the atom
     atom_item = window.init_manager.scene.atom_items[0]
     view = scene.views()[0]
-    # A key acts only on what is visible under the cursor
+    # Scroll there: a key acts only on what is visible under the cursor
     view.centerOn(atom_item.pos())
     viewport_pos = view.mapFromScene(atom_item.pos())
     # Ensure the global cursor position maps to the atom in the test environment
     from PySide6.QtGui import QCursor
 
     global_pos = view.mapToGlobal(viewport_pos)
-    QCursor.setPos(global_pos)
+    monkeypatch.setattr(QCursor, "pos", lambda *a: global_pos)
     qtbot.wait(10)
     # Ensure the viewport has keyboard focus so the key event is delivered
     view.viewport().setFocus()
@@ -618,22 +618,22 @@ def test_key_press_change_bond(window, qtbot, monkeypatch):
 
     # 1. Create a single bond
     window.ui_manager.set_mode("atom_C")
-    id0 = scene.create_atom("C", QPointF(0, 0))
-    id1 = scene.create_atom("C", QPointF(50, 0))
+    id0 = scene.create_atom("C", QPointF(-1000, -1000))
+    id1 = scene.create_atom("C", QPointF(-950, -1000))
     scene.create_bond(scene.atom_items[id0], scene.atom_items[id1])
     assert window.state_manager.data.bonds[(0, 1)]["order"] == 1
 
     # 2. Move cursor over the bond
     bond_item = window.init_manager.scene.bond_items[(0, 1)]
     view = scene.views()[0]
-    # A key acts only on what is visible under the cursor
+    # Scroll there: a key acts only on what is visible under the cursor
     view.centerOn(bond_item.sceneBoundingRect().center())
     viewport_pos = view.mapFromScene(bond_item.sceneBoundingRect().center())
     # Ensure the global cursor position maps to the bond in the test environment
     from PySide6.QtGui import QCursor
 
     global_pos = view.mapToGlobal(viewport_pos)
-    QCursor.setPos(global_pos)
+    monkeypatch.setattr(QCursor, "pos", lambda *a: global_pos)
     qtbot.wait(10)
     # Ensure the viewport has keyboard focus so the key event is delivered
     view.viewport().setFocus()
