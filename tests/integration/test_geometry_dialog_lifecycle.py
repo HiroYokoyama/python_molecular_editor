@@ -339,6 +339,8 @@ def test_slow_optimization_close_keeps_gui_responsive_and_worker_alive(
         return 0
 
     ff.Minimize.side_effect = slow_minimization
+    # A fake force field only runs where RDKit lacks OptimizeMolecule.
+    monkeypatch.delattr(rdForceFieldHelpers, "OptimizeMolecule")
     monkeypatch.setattr(
         rdForceFieldHelpers, "UFFGetMoleculeForceField", lambda *a, **k: ff
     )
