@@ -15,6 +15,7 @@ import logging
 
 from typing import Any, TYPE_CHECKING, Optional, Sequence
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -457,7 +458,12 @@ class AngleDialog(GeometryBaseDialog):
             # Turn each arm half way from the start positions: a normal taken
             # after the first arm has moved can point the other way.
             arm1 = positions.copy()
-            adjust_bond_angle(arm1, idx_c, idx_b, idx_a, half_angle, group1)
+            # Arms on top of each other have no normal of their own, so both
+            # would turn the same way round.
+            normal = np.cross(p_a - p_b, p_c - p_b)
+            on_top = baseline_angle < 90 and np.linalg.norm(normal) < 1e-12
+            half_angle1 = -half_angle if on_top else half_angle
+            adjust_bond_angle(arm1, idx_c, idx_b, idx_a, half_angle1, group1)
             adjust_bond_angle(positions, idx_a, idx_b, idx_c, half_angle, group3)
             positions[list(group1)] = arm1[list(group1)]
         elif self.rotate_atom_radio.isChecked():

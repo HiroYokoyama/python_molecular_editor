@@ -750,6 +750,24 @@ def test_load_xyz_limits_the_search_for_bond_orders(mock_parser_host):
     assert all(0 < c["maxIterations"] <= 100000 for c in calls)
 
 
+def test_load_xyz_works_with_an_rdkit_without_the_limit(mock_parser_host):
+    """Older RDKit versions refuse the maxIterations argument."""
+    parser = DummyParserExt(mock_parser_host)
+    parser.settings["skip_chemistry_checks"] = False
+    parser.settings["always_ask_charge"] = False
+    parser.prompt_for_charge = MagicMock()
+
+    def determine_bonds(mol, charge=0):
+        pass
+
+    mock_rd_mod.DetermineBonds.side_effect = determine_bonds
+    try:
+        assert parser.load_xyz_block("1\nC\nC 0 0 0\n") is not None
+    finally:
+        mock_rd_mod.DetermineBonds.side_effect = None
+    parser.prompt_for_charge.assert_not_called()
+
+
 _WATER_ROWS = "O 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n"
 
 

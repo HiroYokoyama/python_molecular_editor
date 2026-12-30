@@ -478,9 +478,13 @@ class IOManager:
                 from rdkit.Chem import rdDetermineBonds
 
                 mol_copy = Chem.RWMol(mol)
-                rdDetermineBonds.DetermineBonds(
-                    mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
-                )
+                try:
+                    rdDetermineBonds.DetermineBonds(
+                        mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
+                    )
+                except TypeError:
+                    # An older RDKit has no limit to set
+                    rdDetermineBonds.DetermineBonds(mol_copy, charge=charge_val)
                 candidate = mol_copy.GetMol()
                 _set_prop(candidate, "_xyz_charge", charge_val)
                 return candidate

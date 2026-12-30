@@ -2124,8 +2124,11 @@ class SceneQueryMixin:
             return
         if new_key != key:
             self.rekey_bond_item(bond_item, new_key)
-            bond_item.atom1, bond_item.atom2 = bond_item.atom2, bond_item.atom1
-            bond_item.update_position()
+        # A plain bond's item may run against its sorted key, a wedge's may not
+        if new_key != key or stereo in (1, 2):
+            if bond_item.atom1.atom_id != new_key[0]:
+                bond_item.atom1, bond_item.atom2 = bond_item.atom2, bond_item.atom1
+                bond_item.update_position()
         bond_item.set_stereo(stereo)
 
     def apply_renewed_labels(self, labels: Dict[Any, Optional[str]]) -> None:
@@ -2150,8 +2153,6 @@ class SceneQueryMixin:
                 bond_item = self.bond_items.get((end, begin))
                 if bond_item is not None:
                     self.rekey_bond_item(bond_item, (begin, end))
-                    bond_item.atom1, bond_item.atom2 = bond_item.atom2, bond_item.atom1
-                    bond_item.update_position()
             self._set_bond_stereo_by_key((begin, end), stereo)
 
 

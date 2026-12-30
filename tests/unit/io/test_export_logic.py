@@ -1182,6 +1182,19 @@ def test_stl_over_a_protected_file_is_an_error(
     assert "Permission denied" in _status_messages(mock_parser_host)[-1]
 
 
+def test_locked_mtl_leaves_the_old_obj(mock_parser_host, monkeypatch, tmp_path):
+    """An .mtl that may not be changed is noticed before the .obj is replaced."""
+    exporter = DummyExport(mock_parser_host)
+    obj, mtl = tmp_path / "model.obj", tmp_path / "model.mtl"
+    obj.write_text("OLD")
+    mtl.write_text("OLD")
+    refuse = MagicMock(side_effect=PermissionError(13, "Permission denied"))
+    monkeypatch.setattr("moleditpy.ui.save_path.open", refuse, raising=False)
+    with pytest.raises(ValueError, match="Permission denied"):
+        exporter.create_multi_material_obj([], str(obj), str(mtl))
+    assert obj.read_text() == mtl.read_text() == "OLD"
+
+
 def test_failed_obj_leaves_the_old_mtl(mock_parser_host, tmp_path):
     """The .mtl is written last, so it never belongs to another .obj."""
     exporter = DummyExport(mock_parser_host)

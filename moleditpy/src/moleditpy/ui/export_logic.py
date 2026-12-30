@@ -152,6 +152,8 @@ class ExportManager:
         meshes_with_colors: list of dicts with 'mesh', 'color', 'name'
         """
         try:
+            # Both or neither: the OBJ must not be replaced beside an old MTL
+            check_writable(mtl_path)
             # Create OBJ file
             with open(obj_path, "w", encoding="utf-8") as obj_file:
                 obj_file.write("# OBJ file with multiple materials\n")
