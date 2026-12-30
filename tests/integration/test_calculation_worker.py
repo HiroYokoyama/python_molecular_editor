@@ -849,6 +849,33 @@ def test_unconverged_result_is_named(app):
     assert notes == ["not converged"]
 
 
+def test_crowded_drawing_is_not_torn_apart(qtbot, app):
+    """Direct mode left morphine with broken bonds and called it completed."""
+    mol = Chem.MolFromSmiles("CN1CC[C@]23c4c5ccc(O)c4O[C@H]2[C@@H](O)C=C[C@H]3[C@H]1C5")
+    rdDepictor.Compute2DCoords(mol)
+    worker = CalculationWorker()
+    with qtbot.waitSignal(worker.finished, timeout=30000) as done:
+        worker.run_calculation(
+            Chem.MolToMolBlock(mol),
+            {"conversion_mode": "direct", "optimization_method": "UFF_RDKIT"},
+        )
+    built = done.args[0][1]
+    points = built.GetConformer().GetPositions()
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in built.GetBonds()]
+    lengths = [np.linalg.norm(points[i] - points[j]) for i, j in bonds]
+    assert 0.9 < min(lengths) and max(lengths) < 1.7
+
+
+def test_a_stuck_minimization_is_named(app, monkeypatch):
+    """RDKit answers 0 for converged also where it only finds no way on."""
+    monkeypatch.setattr(rdForceFieldHelpers, "OptimizeMolecule", lambda ff, maxIters: 0)
+    mol = _embedded("CCCCCC")
+    mol.GetConformer().SetAtomPosition(0, [9.0, 0.0, 0.0])
+    notes = []
+    assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
+    assert notes == ["not converged"]
+
+
 def test_halt_does_not_wait_for_the_minimizer(app, monkeypatch):
     """RDKit cannot be interrupted, so the worker leaves the run behind."""
     release = threading.Event()

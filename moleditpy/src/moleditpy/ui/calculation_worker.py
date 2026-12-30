@@ -52,6 +52,12 @@ from ..core.molecular_data import align_ez_to_cip
 # Steps of one minimizer run. A stiff constraint can stall a run for good, and
 # only then a restart helps.
 _RUN_ITERS = 4000
+# Atoms on top of each other, as in a crowded drawing: one long run then tears
+# the molecule apart and stops. Single steps first lead out of it.
+_HUGE_FORCE = 1.0e3
+_FIRST_STEPS = 100
+# A minimum has next to none; a run that got stuck has hundreds or more.
+_FORCE_AT_MINIMUM = 10.0
 # How often to embed a metal complex from random coordinates.
 _RANDOM_COORD_TRIES = 10
 # Conformers to choose from if the first has cis and trans mixed up.
@@ -126,6 +132,11 @@ def _run_minimizer(
     return int(outcome[0])
 
 
+def _largest_force(ff: Any) -> float:
+    """The largest component of the forces on the atoms, in kcal/mol/A."""
+    return float(max(map(abs, ff.CalcGrad()), default=0.0))
+
+
 def minimize_force_field(
     ff: Any,
     mol: Any,
@@ -143,8 +154,13 @@ def minimize_force_field(
     optimize = getattr(rdForceFieldHelpers, "OptimizeMolecule", None)
     if optimize is not None:
         chunk_size = _RUN_ITERS
-        if not any(ff.CalcGrad()):
+        force = _largest_force(ff)
+        if not force:
             return True  # nothing left to do, which RDKit answers with an error
+        if force > _HUGE_FORCE:
+            for _ in range(min(_FIRST_STEPS, max_iters)):
+                if _run_minimizer(optimize, ff, mol, 1, is_halted) is None:
+                    return None
     for done in range(0, max_iters, chunk_size):
         iters = min(chunk_size, max_iters - done)
         result: Optional[int]
@@ -434,7 +450,8 @@ def _iterative_optimize(
         if notes is not None:
             if untyped_note:
                 notes.append(untyped_note)
-            if not converged:
+            # RDKit also calls it converged where a torn structure got stuck.
+            if not converged or not _largest_force(ff) < _FORCE_AT_MINIMUM:
                 notes.append("not converged")
         return True
     except WorkerHaltError:
