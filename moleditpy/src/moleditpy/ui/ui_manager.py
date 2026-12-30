@@ -97,6 +97,14 @@ class UIManager(QObject):
             self.host.init_manager.view_2d.setDragMode(QGraphicsView.DragMode.NoDrag)
             self.host.init_manager.view_2d.setMouseTracking(True)
             self.host.set_scene_bond_properties(1, 0)
+        elif mode_str == "bond_dative":
+            self.host.set_scene_atom_symbol("C")
+            self.host.set_scene_bond_properties(1, 0, dative=True)
+            self.host.update_status_message(
+                "Mode: Draw Dative Bond (Drag from donor to acceptor)"
+            )
+            self.host.init_manager.view_2d.setDragMode(QGraphicsView.DragMode.NoDrag)
+            self.host.init_manager.view_2d.setMouseTracking(True)
         elif mode_str.startswith("bond"):
             self.host.set_scene_atom_symbol("C")
             parts = mode_str.split("_")

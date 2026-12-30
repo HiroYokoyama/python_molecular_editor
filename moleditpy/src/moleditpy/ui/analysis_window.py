@@ -31,6 +31,8 @@ from rdkit import Chem
 from rdkit.Chem import Descriptors, rdMolDescriptors
 from rdkit.Chem import inchi as rd_inchi
 
+from ..core.dative_bond import without_dative_bonds
+
 
 class AnalysisWindow(QDialog):
     """Dialog displaying molecular formula, weight, and other computed properties."""
@@ -154,8 +156,9 @@ class AnalysisWindow(QDialog):
                 num_h_acceptors = rdMolDescriptors.CalcNumHBA(self.mol)
 
                 # Generate InChI
+                inchi_mol = without_dative_bonds(self.mol)
                 try:
-                    inchi = Chem.MolToInchi(self.mol)
+                    inchi = Chem.MolToInchi(inchi_mol)
                 except (AttributeError, RuntimeError, ValueError, TypeError):
                     inchi = "N/A"
 
@@ -164,11 +167,11 @@ class AnalysisWindow(QDialog):
                     # Prefer Chem.MolToInchiKey when available
                     inchi_key = None
                     try:
-                        inchi_key = Chem.MolToInchiKey(self.mol)
+                        inchi_key = Chem.MolToInchiKey(inchi_mol)
                     except (AttributeError, RuntimeError, ValueError, TypeError):
                         # Fallback to rdkit.Chem.inchi if present
                         try:
-                            inchi_key = rd_inchi.MolToInchiKey(self.mol)
+                            inchi_key = rd_inchi.MolToInchiKey(inchi_mol)
                         except (AttributeError, RuntimeError, ValueError, TypeError):
                             inchi_key = None
 
