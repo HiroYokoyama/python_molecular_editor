@@ -218,11 +218,13 @@ def mock_parser_host(app):
         host.init_manager.scene.atom_items[aid] = item
         return aid
 
-    def default_create_bond(a1_item, a2_item, bond_order=1, bond_stereo=0):
+    def default_create_bond(
+        a1_item, a2_item, bond_order=1, bond_stereo=0, bond_dative=False
+    ):
         id1 = a1_item.atom_id if hasattr(a1_item, "atom_id") else a1_item
         id2 = a2_item.atom_id if hasattr(a2_item, "atom_id") else a2_item
         return host.state_manager.data.add_bond(
-            id1, id2, order=bond_order, stereo=bond_stereo
+            id1, id2, order=bond_order, stereo=bond_stereo, dative=bond_dative
         )
 
     # 5. Mediator methods

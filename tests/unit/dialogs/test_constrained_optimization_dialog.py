@@ -733,6 +733,15 @@ class TestCancelAndUndoIntegrity:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def without_optimize_molecule(monkeypatch):
+    """An RDKit without OptimizeMolecule, where a fake ``ff.Minimize`` runs."""
+    from rdkit.Chem import rdForceFieldHelpers
+
+    monkeypatch.delattr(rdForceFieldHelpers, "OptimizeMolecule")
+
+
+@pytest.mark.usefixtures("without_optimize_molecule")
 class TestOptimizationThread:
     def test_run_success_emits_finished(self, qapp):
         from moleditpy.ui.constrained_optimization_dialog import (
@@ -1129,6 +1138,7 @@ class TestKeyPressEvent:
         assert dlg.constraints == []
 
 
+@pytest.mark.usefixtures("without_optimize_molecule")
 def test_worker_interruption_stops_before_next_minimization_chunk(qapp, qtbot):
     """Cancellation between chunks prevents both further work and result delivery."""
     from moleditpy.ui.constrained_optimization_dialog import (
@@ -1152,6 +1162,7 @@ def test_worker_interruption_stops_before_next_minimization_chunk(qapp, qtbot):
     finished.assert_not_called()
 
 
+@pytest.mark.usefixtures("without_optimize_molecule")
 def test_running_optimization_cannot_start_duplicate_worker(make_dialog, qtbot):
     """A second request cannot replace a worker while its minimization is active."""
     from threading import Event
@@ -1186,6 +1197,7 @@ def test_running_optimization_cannot_start_duplicate_worker(make_dialog, qtbot):
     assert thread.wait(1000)
 
 
+@pytest.mark.usefixtures("without_optimize_molecule")
 def test_cancellation_before_scheduled_minimization_skips_force_field(qapp, qtbot):
     """A real pending interruption prevents minimization from starting at all."""
     from threading import Event
@@ -1217,3 +1229,135 @@ def test_cancellation_before_scheduled_minimization_skips_force_field(qapp, qtbo
     finally:
         release.set()
         assert worker.wait(1000)
+
+
+# ---------------------------------------------------------------------------
+# Impossible values, missing parameters, constraints that cannot be reached
+# ---------------------------------------------------------------------------
+
+
+def _embedded(smiles):
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    return mol
+
+
+def _run(dlg):
+    """Run an optimization on this thread and return the final status."""
+    with patch(
+        "moleditpy.ui.constrained_optimization_dialog.ConstrainedOptimizationThread.start"
+    ):
+        dlg.apply_optimization()
+    if dlg._opt_thread is None:
+        return None
+    dlg._opt_thread.run()
+    return dlg.main_window.statusBar.return_value.showMessage.call_args[0][0]
+
+
+@pytest.mark.parametrize(
+    "atoms, column, text, reason",
+    [
+        ([0, 1], 2, "-2", "distance"),
+        ([0, 1], 2, "0", "distance"),
+        ([0, 1, 2], 2, "200", "180 degrees"),
+        ([0, 1, 2], 2, "0", "180 degrees"),
+        ([0, 1], 3, "-1", "force constant"),
+    ],
+)
+def test_impossible_value_is_refused_with_the_reason(
+    make_dialog, atoms, column, text, reason
+):
+    dlg = make_dialog()
+    for atom in atoms:
+        dlg.on_atom_picked(atom)
+    dlg.add_constraint()
+    before = dlg.constraints[0]
+    shown = dlg.constraint_table.item(0, column).text()
+    with patch(
+        "moleditpy.ui.constrained_optimization_dialog.QMessageBox.warning"
+    ) as warning:
+        dlg.constraint_table.item(0, column).setText(text)
+    assert dlg.constraints[0] == before
+    assert dlg.constraint_table.item(0, column).text() == shown
+    assert reason in warning.call_args[0][2]
+
+
+def test_dihedral_takes_any_angle(make_dialog):
+    dlg = make_dialog()
+    for atom in (2, 0, 1, 5):
+        dlg.on_atom_picked(atom)
+    dlg.add_constraint()
+    dlg.constraint_table.item(0, 2).setText("-170")
+    assert dlg.constraints[0][2] == -170
+
+
+def test_impossible_constraint_of_an_old_project_stops_the_run(make_dialog):
+    dlg = make_dialog(constraints=[["Angle", [0, 1, 5], 200.0]])
+    with patch(
+        "moleditpy.ui.constrained_optimization_dialog.QMessageBox.warning"
+    ) as warning:
+        assert _run(dlg) is None
+    assert "180 degrees" in warning.call_args[0][2]
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_uff_is_offered_when_mmff_has_no_parameters(make_dialog, accepted):
+    from PySide6.QtWidgets import QMessageBox
+
+    button = QMessageBox.StandardButton
+    dlg = make_dialog(mol=_embedded("OB(O)C"))
+    with patch(
+        "moleditpy.ui.constrained_optimization_dialog.QMessageBox.question",
+        return_value=button.Yes if accepted else button.No,
+    ) as question:
+        message = _run(dlg)
+    assert "no parameters" in question.call_args[0][2]
+    if accepted:
+        assert message == "Constrained optimization finished."
+        assert dlg.ff_combo.currentText() == "UFF"
+        assert dlg._optimization_method == "UFF"
+    else:
+        assert message is None
+        assert dlg.ff_combo.currentText() == "MMFF94s"
+
+
+def test_unreachable_constraint_is_named(make_dialog):
+    dlg = make_dialog(
+        mol=_embedded("CCCC"), constraints=[["Distance", [0, 3], 12.0, 1.0e5]]
+    )
+    message = _run(dlg)
+    assert "constraints not reached: distance (0, 3) is 11." in message
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    [
+        ["Distance", [0, 3], 3.0, 1.0e5],
+        ["Angle", [0, 1, 2], 120.0, 1.0e5],
+        ["Dihedral", [0, 1, 2, 3], -180.0, 1.0e5],
+    ],
+)
+def test_reached_constraint_is_not_mentioned(make_dialog, constraint):
+    dlg = make_dialog(mol=_embedded("CCCC"), constraints=[constraint])
+    assert _run(dlg) == "Constrained optimization finished."
+
+
+def test_constraint_on_an_untyped_metal_bond_wins_over_its_hold(make_dialog):
+    """UFF does not know Zn; the other Zn-C bond stays, this one follows."""
+    mol = _embedded("C[Zn]C")
+    dlg = make_dialog(
+        mol=mol, opt_method="UFF_RDKIT", constraints=[["Distance", [0, 1], 2.4, 1.0e5]]
+    )
+    other = mol.GetConformer().GetPositions()
+    other = float(((other[1] - other[2]) ** 2).sum() ** 0.5)
+    message = _run(dlg)
+    after = mol.GetConformer().GetPositions()
+    assert ((after[0] - after[1]) ** 2).sum() ** 0.5 == pytest.approx(2.4, abs=0.02)
+    assert ((after[1] - after[2]) ** 2).sum() ** 0.5 == pytest.approx(other, abs=0.02)
+    assert message == (
+        "Constrained optimization finished "
+        "(no UFF parameters for Zn: bond lengths kept)."
+    )

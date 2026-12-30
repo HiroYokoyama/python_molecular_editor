@@ -7,6 +7,7 @@ import pytest
 from rdkit import Chem
 
 from moleditpy.core.project_validation import (
+    repair_bond_orders,
     validate_project_data,
     validate_raw_project_data,
 )
@@ -96,3 +97,30 @@ def test_rejects_nonfinite_binary_conformer():
     mol.GetConformer().SetAtomPosition(0, (float("nan"), 0, 0))
     with pytest.raises(ValueError, match="finite"):
         validate_raw_project_data({"mol_3d": mol.ToBinary()})
+
+
+@pytest.mark.parametrize(
+    "order,repaired",
+    [(0, 1), (4, 1), (6, 1), (1, 0), (1.5, 0), (2, 0), (3, 0), (7, 0), (True, 0)],
+)
+def test_orders_written_by_old_imports_become_single(order, repaired):
+    """Only the values that int(GetBondTypeAsDouble()) could give are repaired."""
+    project = {"2d_structure": _structure()}
+    project["2d_structure"]["bonds"][0]["order"] = order
+    raw = {"bonds": {(0, 1): {"order": order}}}
+    assert repair_bond_orders(project) == repaired
+    assert repair_bond_orders(raw) == repaired
+    expected = 1 if repaired else order
+    assert project["2d_structure"]["bonds"][0]["order"] == expected
+    assert raw["bonds"][(0, 1)]["order"] == expected
+    if repaired:
+        validate_project_data(project)
+
+
+@pytest.mark.parametrize(
+    "data", [None, [], {"bonds": None}, {"2d_structure": []}, {"bonds": [None, {}]}]
+)
+def test_repair_leaves_malformed_data_to_the_validator(data):
+    before = copy.deepcopy(data)
+    assert repair_bond_orders(data) == 0
+    assert data == before

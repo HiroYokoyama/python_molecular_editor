@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import pickle
 from unittest.mock import MagicMock
 
@@ -91,3 +92,59 @@ def _assert_failed_load_keeps_document(
     assert next(iter(scene.atom_items.values())).symbol == "N"
     reset.assert_not_called()
     report.assert_called_once()
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_project_with_an_undrawable_bond_order_opens_again(
+    window, monkeypatch, tmp_path, raw
+):
+    """Before 5.5.0 the import wrote order 0 for a bond of type "any"."""
+    scene = window.init_manager.scene
+    iron = scene.create_atom("Fe", QPointF(0, 0))
+    nitrogen = scene.create_atom("N", QPointF(75, 0))
+    scene.create_bond(
+        scene.atom_items[iron], scene.atom_items[nitrogen], bond_order=0, bond_stereo=0
+    )
+    path = tmp_path / ("old.pmeraw" if raw else "old.pmeprj")
+    monkeypatch.setattr(
+        "moleditpy.ui.io_logic.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(path), ""),
+    )
+    monkeypatch.setattr(window.io_manager, "_confirm_pickle_load", lambda _: True)
+    if raw:
+        window.io_manager.save_raw_data()
+    else:
+        window.io_manager.save_project_as()
+    assert window.edit_actions_manager.clear_all(skip_check=True)
+
+    window.io_manager.open_project_file(str(path))
+    bonds = window.state_manager.data.bonds
+    assert [bond["order"] for bond in bonds.values()] == [1]
+    assert "1 bond(s) of unsupported type" in window.statusBar().currentMessage()
+
+
+def test_write_protected_project_is_kept(window, monkeypatch, tmp_path):
+    """os.replace needs only a writable folder, so the file is checked first."""
+    path = tmp_path / "locked.pmeprj"
+    path.write_text("original", encoding="utf-8")
+    path.chmod(0o444)
+
+    def _open(file, mode="r", *args, **kwargs):
+        # As the system does for anyone but root, who may run the tests.
+        if "+" in mode and not os.stat(file).st_mode & 0o200:
+            raise PermissionError(13, "Permission denied", file)
+        return open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr("moleditpy.ui.save_path.open", _open, raising=False)
+    window.init_manager.scene.create_atom("C", QPointF(0, 0))
+    window.set_current_file_path(str(path))
+    window.set_has_unsaved_changes(True)
+    window.io_manager.save_project()
+    assert path.read_text(encoding="utf-8") == "original"
+    assert "Permission denied" in window.statusBar().currentMessage()
+    assert window.state_manager.has_unsaved_changes
+
+    path.chmod(0o644)
+    window.io_manager.save_project()
+    assert json.loads(path.read_text(encoding="utf-8"))["format"] == "PME Project"
+    assert not window.state_manager.has_unsaved_changes

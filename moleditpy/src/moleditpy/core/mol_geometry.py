@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
 import numpy as np
 
+from .dative_bond import is_dative, separate_dative_charges
+
 # ------------------------------------------------------------------
 # Primitive geometry helpers
 # ------------------------------------------------------------------
@@ -457,6 +459,9 @@ def inject_ez_stereo_to_mol_block(
         The modified MOL block string.
     """
     mol_lines = mol_block.split("\n")
+    if len(mol_lines) > 3 and "V3000" in mol_lines[3]:
+        # The line has no place in a V3000 table; RDKit rejects such a block.
+        return mol_block
     ez_bond_info = {}
 
     # Map atom_id -> rdkit_idx once
@@ -530,6 +535,8 @@ def identify_valence_problems(
     # Pre-calculate bond orders per atom
     bond_orders: Dict[int, float] = {}
     for (id1, id2), bond in bonds_data.items():
+        if is_dative(bond):
+            continue
         order = bond.get("order", 1)
         bond_orders[id1] = bond_orders.get(id1, 0) + order
         bond_orders[id2] = bond_orders.get(id2, 0) + order
@@ -577,7 +584,11 @@ def _identify_problems_rdkit(
             order = bond_type_map.get(
                 float(bond.get("order", 1)), _Chem.BondType.SINGLE
             )
+            if is_dative(bond):
+                order = _Chem.BondType.DATIVE
             mol.AddBond(id_to_idx[id1], id_to_idx[id2], order)
+
+        separate_dative_charges(mol)
 
         idx_to_id = {v: k for k, v in id_to_idx.items()}
         problem_ids = set()

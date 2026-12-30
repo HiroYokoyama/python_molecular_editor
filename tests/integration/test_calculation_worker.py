@@ -1,10 +1,12 @@
 """Integration tests for CalculationWorker with real RDKit computation."""
 
 import math
+import threading
+import time
 import pytest
 from rdkit import Chem
 import numpy as np
-from rdkit.Chem import AllChem, rdDepictor, rdMolTransforms
+from rdkit.Chem import AllChem, rdDepictor, rdForceFieldHelpers, rdMolTransforms
 from moleditpy.ui.calculation_worker import CalculationWorker
 from moleditpy.core.mol_geometry import calculate_dihedral
 from moleditpy.core.molecular_data import MolecularData
@@ -704,6 +706,187 @@ def test_iterative_optimize_halt_during_optimization(app):
         )
 
 
+def _embedded(smiles):
+    """The conformer a conversion hands to the force field."""
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    params = AllChem.ETKDGv2()
+    params.randomSeed = 42
+    assert AllChem.EmbedMolecule(mol, params) == 0
+    return mol
+
+
+def _distances(mol):
+    positions = mol.GetConformer().GetPositions()
+    return np.linalg.norm(positions[:, None] - positions[None], axis=2)
+
+
+@pytest.mark.parametrize(
+    "metal, smiles",
+    [
+        ("Pt", "[NH3+][Pt-2]([NH3+])(Cl)Cl"),
+        ("Pd", "CC(=O)O[Pd]OC(C)=O"),
+        (
+            "Pd",
+            "Cl[Pd-2](Cl)([P+](c1ccccc1)(c1ccccc1)c1ccccc1)"
+            "[P+](c1ccccc1)(c1ccccc1)c1ccccc1",
+        ),
+        ("Cu", "CC1=CC(C)=[O+][Cu-2]2(O1)OC(C)=CC(C)=[O+]2"),
+        ("Zn", "CC[Zn]CC"),
+        ("Fe", "Cl[Fe](Cl)Cl"),
+    ],
+)
+def test_uff_keeps_the_ligands_of_untyped_metals(app, metal, smiles):
+    """UFF has no terms for them, so their ligands collapsed or flew off."""
+    mol = _embedded(smiles)
+    before = _distances(mol)
+    notes = []
+    assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
+    after = _distances(mol)
+    centre = next(a for a in mol.GetAtoms() if a.GetSymbol() == metal)
+    ligands = [n.GetIdx() for n in centre.GetNeighbors()]
+    for ligand in ligands:
+        assert after[centre.GetIdx(), ligand] == pytest.approx(
+            before[centre.GetIdx(), ligand], abs=0.02
+        )
+    for i in ligands:
+        for j in ligands:
+            assert after[i, j] >= before[i, j] - 0.02
+    np.fill_diagonal(after, 9.0)
+    assert after.min() > 0.9
+    assert notes == [f"no UFF parameters for {metal}: bond lengths kept"]
+
+
+def test_uff_keeps_a_square_planar_metal(app):
+    """RDKit's UFF knows square-planar Pt, but bends it to 71 and 109 degrees."""
+    mol = Chem.MolFromSmiles("Cl[Pt-2](Cl)(Cl)Cl")
+    conf = Chem.Conformer(5)
+    corners = {0: (1, 0), 2: (0, 1), 3: (-1, 0), 4: (0, -1)}
+    for atom, (x, y) in corners.items():
+        conf.SetAtomPosition(atom, (2.33 * x, 2.33 * y, 0.05 * x))
+    mol.AddConformer(conf)
+    mol = Chem.MolFromMolBlock(Chem.MolToMolBlock(mol))
+    before = _distances(mol)
+    notes = []
+    assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
+    np.testing.assert_allclose(_distances(mol), before, atol=0.02)
+    assert notes == ["UFF cannot treat square-planar Pt: bond lengths kept"]
+
+
+def test_uff_moves_typed_metals_freely(app):
+    """A metal UFF has parameters for is optimized as before."""
+    mol = _embedded("Cl[Ti](Cl)(Cl)Cl")
+    notes = []
+    assert _iterative_optimize(mol, "UFF", lambda: False, lambda m: None, notes=notes)
+    chlorines = [2, 3, 4]
+    np.testing.assert_allclose(_distances(mol)[0, chlorines], 3.82, atol=0.02)
+    assert notes == []
+
+
+def test_conversion_names_the_missing_uff_parameters(app):
+    """The status says it, while the stored method name stays."""
+    worker = CalculationWorker()
+    messages, results = [], []
+    worker.status_update.connect(messages.append)
+    worker.finished.connect(results.append)
+    mol = Chem.MolFromSmiles("CC[Zn]CC")
+    AllChem.Compute2DCoords(mol)
+    worker.run_calculation(Chem.MolToMolBlock(mol), {"worker_id": 1})
+    assert "UFF (RDKit); no UFF parameters for Zn" in messages[-1]
+    assert results[0][1].GetProp("_pme_optimization_method") == "UFF_RDKIT"
+
+
+def test_minimizer_gets_all_steps_in_one_run(app, monkeypatch):
+    """Every restart loses what it learned, so large molecules never converged."""
+    calls = []
+    optimize = rdForceFieldHelpers.OptimizeMolecule
+
+    def recorded(ff, maxIters):
+        calls.append(maxIters)
+        return optimize(ff, maxIters=maxIters)
+
+    monkeypatch.setattr(rdForceFieldHelpers, "OptimizeMolecule", recorded)
+    mol = _embedded("C" * 16)
+    notes = []
+    assert _iterative_optimize(
+        mol, "MMFF94s", lambda: False, lambda m: None, notes=notes
+    )
+    assert calls == [4000]
+    assert notes == []
+
+
+def test_unconverged_result_is_named(app):
+    """Ending at the step limit is no failure, but not the minimum either."""
+    notes = []
+    assert _iterative_optimize(
+        _embedded("CCCCCC"),
+        "MMFF94s",
+        lambda: False,
+        lambda m: None,
+        max_iters=3,
+        notes=notes,
+    )
+    assert notes == ["not converged"]
+
+
+def test_halt_does_not_wait_for_the_minimizer(app, monkeypatch):
+    """RDKit cannot be interrupted, so the worker leaves the run behind."""
+    release = threading.Event()
+    started = threading.Event()
+
+    def endless(ff, maxIters):
+        started.set()
+        release.wait(20)
+        return 0
+
+    monkeypatch.setattr(rdForceFieldHelpers, "OptimizeMolecule", endless)
+    begin = time.monotonic()
+    try:
+        with pytest.raises(WorkerHaltError):
+            _iterative_optimize(
+                _embedded("CC"), "MMFF94s", started.is_set, lambda m: None
+            )
+        assert time.monotonic() - begin < 1.0
+    finally:
+        release.set()
+
+
+def test_error_of_the_minimizer_reaches_the_worker(app, monkeypatch):
+    """It ran on a thread of its own, where nobody would see it."""
+
+    def broken(ff, maxIters):
+        raise RuntimeError("bad direction")
+
+    monkeypatch.setattr(rdForceFieldHelpers, "OptimizeMolecule", broken)
+    messages = []
+    assert not _iterative_optimize(
+        _embedded("CC"), "MMFF94s", lambda: False, messages.append
+    )
+    assert "bad direction" in messages[-1]
+
+
+def test_rdkit_without_optimize_molecule_minimizes_in_chunks(app, monkeypatch):
+    """The older call blocks the window, so it only gets short runs."""
+    monkeypatch.delattr(rdForceFieldHelpers, "OptimizeMolecule")
+    mol = _embedded("CCO")
+    reference = Chem.Mol(mol)
+    assert _iterative_optimize(mol, "MMFF94s", lambda: False, lambda m: None)
+    AllChem.MMFFOptimizeMolecule(reference, mmffVariant="MMFF94s", maxIters=4000)
+    np.testing.assert_allclose(
+        mol.GetConformer().GetPositions(),
+        reference.GetConformer().GetPositions(),
+        atol=1e-4,
+    )
+    checks = iter([False, True])
+    with pytest.raises(WorkerHaltError):
+        _iterative_optimize(
+            _embedded("C" * 12),
+            "MMFF94s",
+            lambda: next(checks),
+            lambda m: None,
+            chunk_size=2,
+        )
+
+
 def test_iterative_optimize_props_none(app):
     """_iterative_optimize: returns False when MMFF properties cannot be computed."""
     mol = Chem.MolFromSmiles("CC")
@@ -1096,3 +1279,33 @@ def test_calculation_worker_fallback_to_direct_with_optimize(qtbot, app):
     mol_3d = blocker.args[0][1]
     assert mol_3d is not None
     assert mol_3d.GetNumConformers() >= 1
+
+
+def test_direct_mode_reads_wedges_of_a_v3000_block(qtbot, app):
+    """A dative bond makes the block V3000; its wedge must still lift the atom."""
+    data = MolecularData()
+    for symbol, x, y in (
+        ("P", 0, 0),
+        ("C", 75, 0),
+        ("F", 0, 75),
+        ("Cl", -75, 0),
+        ("Pd", 0, -75),
+    ):
+        data.add_atom(symbol, (x, y))
+    data.add_bond(0, 1, 1, 1)
+    data.add_bond(0, 2, 1, 2)
+    data.add_bond(0, 3)
+    data.add_bond(0, 4, dative=True)
+    block = data.to_mol_block()
+    assert "V3000" in block
+
+    worker = CalculationWorker()
+    results = []
+    worker.finished.connect(results.append)
+    worker.run_calculation(block, {"conversion_mode": "direct", "do_optimize": False})
+
+    assert results
+    mol = results[0][1] if isinstance(results[0], tuple) else results[0]
+    z = [mol.GetConformer().GetAtomPosition(i).z for i in range(5)]
+    assert z[1] - z[0] > 0.5
+    assert z[2] - z[0] < -0.5

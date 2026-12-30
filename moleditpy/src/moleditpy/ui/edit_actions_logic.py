@@ -45,6 +45,7 @@ from rdkit import Chem
 from .atom_item import AtomItem
 from .bond_item import BondItem
 from ..utils.constants import CLIPBOARD_MIME_TYPE, UNDO_STACK_MAX_DEPTH
+from ..core.dative_bond import dative_entry, is_dative
 from ..core.molecular_data import RS_LABELS, MolecularData, rs_entry
 from ..core.stereo_edit import drawn_handedness, renewed_labels
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
@@ -168,7 +169,7 @@ class EditActionsManager:
                 for k, v in self.host.state_manager.data.atoms.items()
             },
             "bonds": {
-                k: (v["order"], v.get("stereo", 0))
+                k: (v["order"], v.get("stereo", 0), is_dative(v))
                 for k, v in self.host.state_manager.data.bonds.items()
             },
             "_next_atom_id": self.host.state_manager.data.next_atom_id,
@@ -210,7 +211,8 @@ class EditActionsManager:
                     for k, v in last_atoms.items()
                 },
                 "bonds": {
-                    k: (v["order"], v.get("stereo", 0)) for k, v in last_bonds.items()
+                    k: (v["order"], v.get("stereo", 0), is_dative(v))
+                    for k, v in last_bonds.items()
                 },
                 "_next_atom_id": last_state.get("_next_atom_id"),
                 "mol_3d": last_state.get("mol_3d", None),
@@ -254,9 +256,15 @@ class EditActionsManager:
         if labels:
             self.host.init_manager.scene.apply_renewed_labels(labels)
 
+    def _halt_running_calculation(self) -> None:
+        """Stop a calculation whose result would replace the restored state."""
+        if self.host.compute_manager.active_worker_ids:
+            self.host.compute_manager.halt_conversion(restore=False)
+
     def undo(self) -> None:
         """Revert to the previous molecular state."""
         if len(self.undo_stack) > 1:
+            self._halt_running_calculation()
             self.redo_stack.append(self.undo_stack.pop())
             state = self.undo_stack[-1]
             self.host.is_restoring_state = True
@@ -285,6 +293,7 @@ class EditActionsManager:
     def redo(self) -> None:
         """Restore the previously undone molecular state."""
         if self.redo_stack:
+            self._halt_running_calculation()
             state = self.redo_stack.pop()
             self.undo_stack.append(state)
             self.host.is_restoring_state = True
@@ -317,8 +326,8 @@ class EditActionsManager:
         if self.host.init_manager.redo_action:
             self.host.init_manager.redo_action.setEnabled(len(self.redo_stack) > 0)
 
-    def copy_selection(self) -> None:
-        """Copy selected atoms and bonds to clipboard"""
+    def copy_selection(self) -> bool:
+        """Copy selected atoms and bonds to clipboard; False if nothing was copied."""
         try:
             selected_atoms = [
                 item
@@ -326,7 +335,7 @@ class EditActionsManager:
                 if isinstance(item, AtomItem)
             ]
             if not selected_atoms:
-                return
+                return False
 
             # Create set of selected atom IDs
             selected_atom_ids = {atom.atom_id for atom in selected_atoms}
@@ -365,6 +374,7 @@ class EditActionsManager:
                             "stereo": bond_data.get(
                                 "stereo", 0
                             ),  # Also save E/Z stereochemistry info
+                            **dative_entry(bond_data),
                         }
                     )
 
@@ -417,10 +427,12 @@ class EditActionsManager:
             self.host.statusBar().showMessage(  # type: ignore[union-attr]
                 f"Copied {len(fragment_atoms)} atoms and {len(fragment_bonds)} bonds."
             )
+            return True
 
         except (AttributeError, RuntimeError, ValueError, TypeError):
             logging.exception("Error during copy operation")
             self.host.statusBar().showMessage("Error during copy operation.")  # type: ignore[union-attr]
+            return False
 
     def cut_selection(self) -> None:
         """Cut selected items (copy then delete)"""
@@ -429,8 +441,12 @@ class EditActionsManager:
             if not selected_items:
                 return
 
-            # Execute copy process first
-            self.copy_selection()
+            # A bond alone is not copied, and must not be lost then.
+            if not self.copy_selection():
+                self.host.statusBar().showMessage(  # type: ignore[union-attr]
+                    "Nothing cut: select at least one atom.", 2000
+                )
+                return
 
             if self.host.init_manager.scene.delete_items(set(selected_items)):
                 self.host.edit_actions_manager.push_undo_state()
@@ -442,6 +458,11 @@ class EditActionsManager:
 
     def paste_from_clipboard(self) -> None:
         """Paste molecular fragment from clipboard"""
+        if not self.host.ui_manager.is_2d_editable:
+            self.host.statusBar().showMessage(  # type: ignore[union-attr]
+                "Cannot paste in 3D viewer mode.", 2000
+            )
+            return
         try:
             clipboard = QApplication.clipboard()
             if clipboard is None:
@@ -530,10 +551,17 @@ class EditActionsManager:
                     or not isinstance(stereo, int)
                     or isinstance(stereo, bool)
                     or stereo not in (0, 1, 2, 3, 4)
+                    or not isinstance(bond_data.get("dative", False), bool)
                 ):
                     raise ValueError("Clipboard bond properties are invalid")
                 validated_bonds.append(
-                    {"idx1": idx1, "idx2": idx2, "order": order, "stereo": stereo}
+                    {
+                        "idx1": idx1,
+                        "idx2": idx2,
+                        "order": order,
+                        "stereo": stereo,
+                        **dative_entry(bond_data),
+                    }
                 )
 
             paste_center_pos = self.host.init_manager.view_2d.mapToScene(
@@ -570,6 +598,7 @@ class EditActionsManager:
                     bond_stereo=bond_data.get(
                         "stereo", 0
                     ),  # Restore E/Z stereochemistry information as well
+                    bond_dative=is_dative(bond_data),
                 )
 
             self.host.edit_actions_manager.push_undo_state()
@@ -1071,7 +1100,7 @@ class EditActionsManager:
                 return False
 
         # Invalidate outstanding results before replacing the document.
-        self.host.compute_manager.halt_conversion()
+        self.host.compute_manager.halt_conversion(restore=False)
         self.host.ui_manager.restore_ui_for_editing()
 
         # Reset 3D mode
@@ -1094,6 +1123,9 @@ class EditActionsManager:
         # Clear 3D model
         self.host.clear_3d_view()
         self.host.set_constraints_3d([])
+
+        # Entries of plugins that are not loaded belong to the old document
+        self.host.state_manager.reset_plugin_data()
 
         # Disable 3D features
         self.host.ui_manager.enable_3d_features(False)

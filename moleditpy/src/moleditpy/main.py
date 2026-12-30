@@ -255,18 +255,44 @@ def setup_logging(command_line: bool = False) -> None:
 # Qt options argparse would read as "-r" plus an attached value.
 _QT_OPTIONS_STARTING_WITH_R = ("-reverse",)
 
+# Qt options whose value is the next argument, not the file to open.
+_QT_OPTIONS_WITH_VALUE = (
+    "-platform",
+    "-platformpluginpath",
+    "-platformtheme",
+    "-plugin",
+    "-qwindowgeometry",
+    "-qwindowicon",
+    "-qwindowtitle",
+    "-session",
+    "-style",
+    "-stylesheet",
+    "-display",
+    "-geometry",
+)
+
 
 def _split_qt_options(argv: List[str]) -> Tuple[List[str], List[str]]:
-    """Set aside Qt options that collide with ``-r``, up to ``-r`` itself.
+    """Set aside Qt options that collide with ``-r`` or take a value.
 
     After ``-r NAME`` every argument belongs to the plugin, ``-reverse`` too.
     """
     ours: List[str] = []
     qt: List[str] = []
+    is_value = False
     for index, arg in enumerate(argv):
+        if is_value:
+            qt.append(arg)
+            is_value = False
+            continue
         if arg in ("-r", "--run-plugin"):
             ours.extend(argv[index:])
             break
+        # Qt takes its options with one dash or two
+        if arg.startswith("-") and arg.replace("--", "-", 1) in _QT_OPTIONS_WITH_VALUE:
+            qt.append(arg)
+            is_value = True
+            continue
         (qt if arg in _QT_OPTIONS_STARTING_WITH_R else ours).append(arg)
     return ours, qt
 
@@ -351,6 +377,9 @@ def main() -> None:
         if not os.path.exists(plugin_path):
             print(f"Error: Plugin path not found: {plugin_path}")
             sys.exit(1)
+        if os.path.basename(plugin_path) == "__init__.py":
+            # The package is its folder, as in PluginManager.install_plugin
+            plugin_path = os.path.dirname(plugin_path)
 
         # Relative: an absolute "moleditpy" import would pick up the other
         # package when both the main and Linux builds are installed.

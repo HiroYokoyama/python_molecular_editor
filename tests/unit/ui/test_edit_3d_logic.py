@@ -7,6 +7,8 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtWidgets import QGraphicsTextItem
 from unittest.mock import MagicMock, patch
 
+from rdkit import Chem
+
 
 class DummyEdit3d(Edit3DManager):
     def __init__(self, host):
@@ -622,3 +624,36 @@ def test_calculate_and_display_1_atom_does_nothing(app):
         mgr.calculate_and_display_measurements()
 
     mock_disp.assert_not_called()
+
+
+@pytest.mark.parametrize("left", [[], [0]])
+def test_measurement_text_goes_with_the_second_atom(app, left):
+    """Deselecting down to one atom removes the distance from the view."""
+    mgr, host = _make_mgr()
+    host.view_3d_manager.atom_positions_3d = _positions_4()
+    mgr.selected_atoms_for_measurement = [0, 1]
+    mgr.calculate_and_display_measurements()
+    text = mgr.measurement_text_actor
+    assert text is not None
+    host.view_3d_manager.plotter.reset_mock()
+
+    mgr.selected_atoms_for_measurement = left
+    mgr.calculate_and_display_measurements()
+
+    host.view_3d_manager.plotter.remove_actor.assert_called_once_with(text)
+    host.view_3d_manager.plotter.render.assert_called_once()
+    assert mgr.measurement_text_actor is None
+
+
+def test_selection_highlight_is_larger_than_a_cpk_atom(app):
+    """At the ball-and-stick size it would be hidden inside the CPK sphere."""
+    mgr, host = _make_mgr()
+    host.view_3d_manager.current_mol = Chem.MolFromSmiles("C")
+    host.view_3d_manager.atom_positions_3d = np.zeros((1, 3))
+    host.view_3d_manager.current_3d_style = "cpk"
+    host.view_3d_manager.host.init_manager.settings = {}
+    mgr.selected_atoms_3d = {0}
+    with patch("moleditpy.ui.edit_3d_logic.pv") as pv:
+        mgr.update_3d_selection_display()
+    radii = pv.PolyData.return_value.__setitem__.call_args.args[1]
+    assert radii[0] > 1.7

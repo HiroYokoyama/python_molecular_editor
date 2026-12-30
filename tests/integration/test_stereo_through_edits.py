@@ -15,6 +15,8 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdDepictor
 from rdkit.Geometry import Point3D
 
+from moleditpy.core.dative_bond import is_dative
+from moleditpy.core.stereo_edit import drawn_handedness
 from moleditpy.utils.constants import CLIPBOARD_MIME_TYPE
 
 SCALE = 50.0
@@ -597,3 +599,41 @@ def test_export_keeps_the_layout_when_the_ez_label_agrees(window, tmp_path):
         x, y = window.state_manager.data.atoms[atom_id]["pos"]
         p = conf.GetAtomPosition(i)
         assert (p.x * SCALE, -p.y * SCALE) == pytest.approx((x, y), abs=0.1)
+
+
+ARROW_LIGANDS = [
+    "CC[P@](C)(F)->[Pt](Cl)Cl",
+    "CC[C@@H](C)N->[Pt](Cl)Cl",
+    "CC[C@@H](C)N->B(F)(F)F",
+    "CC[P@](C)(F)->B(C)C",
+]
+
+
+@pytest.mark.parametrize("smiles", ARROW_LIGANDS)
+@pytest.mark.parametrize("mirror", [False, True])
+def test_edits_beside_an_arrow_keep_it_and_the_stereocenter(window, smiles, mirror):
+    """No wedge is put on a dative bond, which would turn it into a single one."""
+    _import_smiles(window, smiles)
+    data = window.state_manager.data
+    for atom in data.atoms.values():
+        atom["rs"] = None
+    arrow = [key for key, bond in data.bonds.items() if is_dative(bond)]
+    if mirror:
+        for atom_id, item in window.init_manager.scene.atom_items.items():
+            item.setPos(-item.pos().x(), item.pos().y())
+            data.set_atom_pos(atom_id, (item.pos().x(), item.pos().y()))
+    before = drawn_handedness(data)
+    assert len(arrow) == 1 and len(before) == 1
+
+    edit = window.edit_actions_manager
+    for step in (
+        edit.clean_up_2d_structure,
+        edit.add_hydrogen_atoms,
+        edit.clean_up_2d_structure,
+        edit.remove_hydrogen_atoms,
+        edit.clean_up_2d_structure,
+    ):
+        step()
+        assert [k for k, b in data.bonds.items() if is_dative(b)] == arrow
+        assert drawn_handedness(data) == before
+        _items_match_data(window)

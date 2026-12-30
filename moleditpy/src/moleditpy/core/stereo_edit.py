@@ -18,6 +18,7 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from rdkit import Chem
 from rdkit.Chem import rdCIPLabeler
 
+from .dative_bond import is_arrow, is_dative, wedge_beside_arrows
 from .mol_geometry import identify_valence_problems
 from .molecular_data import (
     RS_LABELS,
@@ -209,7 +210,9 @@ def _rewedged(
     # Only a bond that begins at the center can be wedged there.
     oriented: Bonds = {}
     for (id1, id2), bond in bonds.items():
-        plain_single = not bond.get("stereo") and bond.get("order") == 1
+        plain_single = (
+            not bond.get("stereo") and bond.get("order") == 1 and not is_dative(bond)
+        )
         turn = plain_single and id2 in centers and id1 not in centers
         oriented[(id2, id1) if turn else (id1, id2)] = bond
     mol = _with_bonds(data, oriented).to_rdkit_mol(use_rs_labels=False)
@@ -250,14 +253,14 @@ def _rewedged(
 def _graph(
     atoms: Atoms, bonds: Bonds, with_h: bool
 ) -> Tuple[Dict[int, Any], Dict[Any, Any]]:
-    """Elements, charges, radicals and bond orders; the H atoms are optional."""
+    """Elements, charges, radicals and bonds; the H atoms are optional."""
     kept = {
         atom_id: (atom["symbol"], atom.get("charge", 0), atom.get("radical", 0))
         for atom_id, atom in atoms.items()
         if with_h or atom["symbol"] != "H"
     }
     return kept, {
-        frozenset(key): bond["order"]
+        frozenset(key): key if is_dative(bond) else bond["order"]
         for key, bond in bonds.items()
         if key[0] in kept and key[1] in kept
     }
@@ -329,17 +332,21 @@ def ez_labels_match_drawing(data: MolecularData) -> bool:
 def wedge_for_import(mol: Chem.Mol) -> Chem.Mol:
     """*mol* with wedges for its stereocenters, on the layout it has.
 
-    RDKit chooses the bonds. On a crowded layout the wedges it chooses can
-    read as nothing at a center; there the wedges of the MOL file are kept,
-    if those do read right.
+    RDKit chooses the bonds, but no dative one. On a crowded layout the wedges
+    it chooses can read as nothing at a center; there the wedges of the MOL
+    file are kept, if those do read right.
     """
     tags = [atom.GetChiralTag() for atom in mol.GetAtoms()]
     wedged = Chem.Mol(mol)
-    Chem.WedgeMolBonds(wedged, wedged.GetConformer())
+    wedge_beside_arrows(wedged)
     if _rdkit_tags(wedged) != tags:
         as_in_file = Chem.Mol(mol)
         Chem.ReapplyMolBlockWedging(as_in_file)
-        if _rdkit_tags(as_in_file) == tags:
+        on_arrow = any(
+            is_arrow(bond) and bond.GetBondDir() != Chem.BondDir.NONE
+            for bond in as_in_file.GetBonds()
+        )
+        if not on_arrow and _rdkit_tags(as_in_file) == tags:
             return as_in_file
     return wedged
 

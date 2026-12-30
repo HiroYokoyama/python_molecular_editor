@@ -485,7 +485,7 @@ def test_save_project_default_filename(mock_parser_host, tmp_path):
 
         args, _ = mock_save.call_args
         suggested_path = args[2]
-        expected = str(tmp_path / "subdir" / "my_molecule")
+        expected = str(tmp_path / "subdir" / "my_molecule.pmeprj")
         assert suggested_path == expected
 
     io.host.init_manager.current_file_path = None
@@ -494,7 +494,7 @@ def test_save_project_default_filename(mock_parser_host, tmp_path):
     ) as mock_save:
         io.save_project_as()
         args, _ = mock_save.call_args
-        assert args[2] == "untitled"
+        assert args[2] == "untitled.pmeprj"
 
 
 def test_save_project_extension_enforcement(mock_parser_host, tmp_path):
@@ -663,8 +663,9 @@ def test_save_raw_data_success(io, tmp_path):
             data = pickle.load(f)
             assert data == {"atoms": "mock"}
 
-        assert io.host.init_manager.current_file_path == save_path
-        assert io.host.state_manager.has_unsaved_changes is False
+        # An export: the open document stays what it was, unsaved changes included.
+        io.host.set_current_file_path.assert_not_called()
+        io.host.set_has_unsaved_changes.assert_not_called()
         io.statusBar().showMessage.assert_called_with(f"Project saved to {save_path}")
 
 
@@ -1288,3 +1289,33 @@ def test_load_raw_project_refuses_a_global_other_than_point_tuple():
     payload = pickle.dumps({"atoms": {}, "hook": os.path.join})
     with pytest.raises(pickle.UnpicklingError, match="may not reference"):
         load_raw_project(io.BytesIO(payload))
+
+
+@pytest.mark.parametrize(
+    "module", ["moleditpy.core.molecular_data", "moleditpy_linux.core.molecular_data"]
+)
+def test_load_raw_project_accepts_point_tuple_of_both_packages(module):
+    """Files of the former moleditpy-linux package name the class there."""
+    import io
+
+    from moleditpy.core.molecular_data import PointTuple
+    from moleditpy.core.project_validation import load_raw_project
+
+    payload = (
+        pickle.PROTO
+        + b"\x02"
+        + pickle.GLOBAL
+        + f"{module}\nPointTuple\n".encode()
+        + pickle.MARK
+        + pickle.BININT1
+        + b"\x01"
+        + pickle.BININT1
+        + b"\x02"
+        + pickle.TUPLE
+        + pickle.TUPLE1
+        + pickle.NEWOBJ
+        + pickle.STOP
+    )
+    point = load_raw_project(io.BytesIO(payload))
+    assert type(point) is PointTuple
+    assert point == (1, 2)

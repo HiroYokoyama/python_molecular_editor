@@ -138,10 +138,15 @@ class MainWindow(QMainWindow):
         described the previous structure; callers that set the molecule as the
         result of an optimization record the method afterwards.
         """
-        if mol is not self.view_3d_manager.current_mol:
+        replaced = mol is not self.view_3d_manager.current_mol
+        if replaced:
             self.edit_3d_manager.invalidate_molecule_dialogs()
             self.compute_manager.last_successful_optimization_method = None
         self.view_3d_manager.current_mol = mol
+        if replaced:
+            self.compute_manager.close_chirality_warning()
+        if mol is None:
+            self.view_3d_manager.atom_positions_3d = None
 
     def set_3d_atom_positions(self, positions: Any) -> None:
         """Update 3D atom positions."""
@@ -224,11 +229,14 @@ class MainWindow(QMainWindow):
         if self.init_manager.scene:
             self.init_manager.scene.current_atom_symbol = symbol
 
-    def set_scene_bond_properties(self, order: int, stereo: int = 0) -> None:
-        """Set active bond order and stereochemistry on 2D editor scene."""
+    def set_scene_bond_properties(
+        self, order: int, stereo: int = 0, dative: bool = False
+    ) -> None:
+        """Set active bond order, stereochemistry and dative mark on 2D editor scene."""
         if self.init_manager.scene:
             self.init_manager.scene.bond_order = order
             self.init_manager.scene.bond_stereo = stereo
+            self.init_manager.scene.bond_dative = dative
 
     def set_scene_user_template_data(self, data: Any) -> None:
         """Set template data on 2D editor scene."""

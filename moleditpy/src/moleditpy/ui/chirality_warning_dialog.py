@@ -61,6 +61,7 @@ class ChiralityWarningDialog(QDialog):
         self.setModal(False)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._checked_mol = getattr(self._view_3d(), "current_mol", None)
         self._build_ui(total_centers + total_double_bonds)
         self.finished.connect(self._restore_chiral_labels)
         self._force_chiral_labels()
@@ -114,7 +115,8 @@ class ChiralityWarningDialog(QDialog):
         ambiguous = sum(1 for m in self.mismatches if m.drawn == "ambiguous")
         labels = (
             "While this window is open, the 3D view shows chiral and E/Z labels: "
-            "listed ones in red, the others in the usual color."
+            "listed ones in red until they match the drawing, the others in the "
+            "usual color."
         )
         if row_count == ambiguous:
             return labels
@@ -183,6 +185,14 @@ class ChiralityWarningDialog(QDialog):
             for b in self.ez_mismatches
             if b.rdkit_bond_index is not None
         }
+        view_3d.chirality_drawn = {
+            m.rdkit_index: m.drawn for m in self.mismatches if m.rdkit_index is not None
+        }
+        view_3d.ez_drawn = {
+            b.rdkit_bond_index: b.drawn
+            for b in self.ez_mismatches
+            if b.rdkit_bond_index is not None
+        }
         view_3d.show_chiral_labels = True
         self._redraw(view_3d)
 
@@ -198,8 +208,12 @@ class ChiralityWarningDialog(QDialog):
         )
         view_3d.chirality_mismatches = {}
         view_3d.ez_mismatches = {}
+        view_3d.chirality_drawn = {}
+        view_3d.ez_drawn = {}
         view_3d.show_chiral_labels = (
             bool(action.isChecked()) if action is not None else False
         )
-        # Always redraw: even with labels left on, the red marks must go.
-        self._redraw(view_3d)
+        # Even with labels left on, the red marks must go. A molecule that
+        # replaced the checked one is drawn by whoever set it.
+        if getattr(view_3d, "current_mol", None) is self._checked_mol:
+            self._redraw(view_3d)

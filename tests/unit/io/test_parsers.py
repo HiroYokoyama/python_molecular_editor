@@ -553,7 +553,7 @@ def test_load_xyz_transition_metal_uses_distance_bonds(
     parser.prompt_for_charge.assert_not_called()
     mock_rd_mod.DetermineBonds.assert_not_called()
     assert mol.GetIntProp("_xyz_skip_checks") == 1
-    assert mol.GetIntProp("_xyz_charge") == 0
+    assert not mol.HasProp("_xyz_charge")  # nobody stated one
     assert sorted(
         b.GetOtherAtom(mol.GetAtomWithIdx(0)).GetSymbol()
         for b in mol.GetAtomWithIdx(0).GetBonds()
@@ -731,3 +731,60 @@ def test_report_load_error_dialog_gating(mock_parser_host, monkeypatch):
         monkeypatch.delenv("MOLEDITPY_HEADLESS")
         parser._report_load_error("Load Error", "broken file")
         mb.warning.assert_called_once()
+
+
+def test_load_xyz_limits_the_search_for_bond_orders(mock_parser_host):
+    """RDKit may try only so many bond orders, whoever chose the charge."""
+    parser = DummyParserExt(mock_parser_host)
+    parser.settings["skip_chemistry_checks"] = False
+    parser.settings["always_ask_charge"] = False
+    parser.prompt_for_charge = MagicMock(return_value=(1, True, False))
+    mock_rd_mod.DetermineBonds.reset_mock()
+    mock_rd_mod.DetermineBonds.side_effect = [RuntimeError("Max Iterations"), None]
+    try:
+        assert parser.load_xyz_block("1\nC\nC 0 0 0\n") is not None
+    finally:
+        mock_rd_mod.DetermineBonds.side_effect = None
+    calls = [c.kwargs for c in mock_rd_mod.DetermineBonds.call_args_list]
+    assert [c["charge"] for c in calls] == [0, 1]
+    assert all(0 < c["maxIterations"] <= 100000 for c in calls)
+
+
+_WATER_ROWS = "O 0 0 0.117\nH 0 0.757 -0.469\nH 0 -0.757 -0.469\n"
+
+
+@pytest.mark.parametrize(
+    "text,atoms,note",
+    [
+        ("3\nwater\n" + _WATER_ROWS, 3, ""),
+        ("3\n" + _WATER_ROWS, 3, ""),
+        ("3\n" + _WATER_ROWS + "\n\n", 3, ""),
+        ("8\nwater\n" + _WATER_ROWS, 3, " (file declares 8 atoms, 3 read)"),
+        (
+            "2\nwater\n" + _WATER_ROWS,
+            2,
+            " (file declares 2 atoms but lists 3; 2 read)",
+        ),
+        (("3\nstep\n" + _WATER_ROWS) * 3, 3, " (frame 1 of 3)"),
+        (("3\nstep\n" + _WATER_ROWS + "\n") * 2, 3, " (frame 1 of 2)"),
+    ],
+)
+def test_load_xyz_says_which_rows_it_read(mock_parser_host, text, atoms, note):
+    """A missing title line loses no atom; other rows not read are named."""
+    parser = DummyParserExt(mock_parser_host)
+    parser.settings["skip_chemistry_checks"] = True
+    mol = parser.load_xyz_block(text)
+    assert mol.GetNumAtoms() == atoms
+    assert mol.GetAtomWithIdx(0).GetSymbol() == "O"
+    assert parser._xyz_load_note(mol) == note
+
+
+def test_load_xyz_failure_dialog_gives_the_reason(mock_parser_host, tmp_path):
+    """The line that cannot be read is named in the final message."""
+    parser = DummyParserExt(mock_parser_host)
+    path = tmp_path / "bad.xyz"
+    path.write_text("# note\n3\nwater\nO 0 0 0\nH 0 abc 1\nH 0 0 1\n")
+    parser._report_load_error = MagicMock()
+    parser.load_xyz_for_3d_viewing(str(path))
+    message = parser._report_load_error.call_args[0][1]
+    assert message == "XYZ Load failed: Invalid atom data at line 5"

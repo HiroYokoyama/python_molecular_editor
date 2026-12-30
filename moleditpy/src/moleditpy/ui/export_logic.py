@@ -28,6 +28,24 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from .atom_item import AtomItem
 from .bond_item import BondItem
+from .move_dialog_mixin import MoveDialogMixin
+from .move_selected_atoms_dialog import MoveSelectedAtomsDialog
+from .save_path import check_writable, complete_save_path, confirm_overwrite
+
+# Spheres that mark a selection; an aid on the screen, not part of the model.
+_HIGHLIGHT_ACTORS = (
+    "selection_highlight",
+    MoveDialogMixin.HIGHLIGHT_ACTOR,
+    MoveSelectedAtomsDialog.HIGHLIGHT_ACTOR,
+)
+
+
+def _belongs_to_model(actor_name: str, actor: Any) -> bool:
+    """Return False for selection highlights and hidden actors."""
+    if actor_name in _HIGHLIGHT_ACTORS:
+        return False
+    visibility = getattr(actor, "GetVisibility", None)
+    return visibility is None or bool(visibility())
 
 
 # --- Class Definition ---
@@ -65,12 +83,12 @@ class ExportManager:
 
     def export_stl(self) -> None:
         """Export the current 3D model to an STL file chosen by the user."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".stl")
 
         file_path, _ = QFileDialog.getSaveFileName(
             self.host, "Export as STL", default_path, "STL Files (*.stl);;All Files (*)"
         )
-
+        file_path = complete_save_path(self.host, file_path, ".stl")
         if not file_path:
             return
 
@@ -82,9 +100,8 @@ class ExportManager:
                 self.host.statusBar().showMessage("No 3D geometry to export.")
                 return
 
-            if not file_path.lower().endswith(".stl"):
-                file_path += ".stl"
-
+            # VTK's STL writer does not report a file it cannot replace.
+            check_writable(file_path)
             combined_mesh.save(file_path, binary=True)
             self.host.statusBar().showMessage(f"STL exported to {file_path}")
 
@@ -93,7 +110,7 @@ class ExportManager:
 
     def export_obj_mtl(self) -> None:
         """Export as OBJ/MTL (with colors)."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".obj")
 
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
@@ -101,8 +118,14 @@ class ExportManager:
             default_path,
             "OBJ Files (*.obj);;All Files (*)",
         )
-
+        file_path = complete_save_path(self.host, file_path, ".obj")
         if not file_path:
+            return
+
+        # splitext, not str.replace: ".OBJ" must not make mtl_path collide with file_path
+        mtl_path = os.path.splitext(file_path)[0] + ".mtl"
+        # An .obj the user agreed to replace includes its .mtl.
+        if not os.path.exists(file_path) and not confirm_overwrite(self.host, mtl_path):
             return
 
         try:
@@ -112,13 +135,6 @@ class ExportManager:
             if not meshes_with_colors:
                 self.host.statusBar().showMessage("No 3D geometry to export.")
                 return
-
-            # Ensure file extension
-            if not file_path.lower().endswith(".obj"):
-                file_path += ".obj"
-
-            # splitext, not str.replace: ".OBJ" must not make mtl_path collide with file_path
-            mtl_path = os.path.splitext(file_path)[0] + ".mtl"
 
             self.create_multi_material_obj(meshes_with_colors, file_path, mtl_path)
 
@@ -136,27 +152,6 @@ class ExportManager:
         meshes_with_colors: list of dicts with 'mesh', 'color', 'name'
         """
         try:
-            # Create MTL file
-            with open(mtl_path, "w", encoding="utf-8") as mtl_file:
-                mtl_file.write(f"# Material file for {os.path.basename(obj_path)}\n")
-                mtl_file.write("# Generated with individual object colors\n\n")
-
-                for i, mesh_data in enumerate(meshes_with_colors):
-                    color = mesh_data["color"]
-                    material_name = (
-                        f"material_{i}_{mesh_data['name'].replace(' ', '_')}"
-                    )
-
-                    mtl_file.write(f"newmtl {material_name}\n")
-                    mtl_file.write("Ka 0.2 0.2 0.2\n")  # Ambient
-                    mtl_file.write(
-                        f"Kd {color[0] / 255.0:.3f} {color[1] / 255.0:.3f} {color[2] / 255.0:.3f}\n"
-                    )  # Diffuse
-                    mtl_file.write("Ks 0.5 0.5 0.5\n")  # Specular
-                    mtl_file.write("Ns 32.0\n")  # Specular exponent
-                    mtl_file.write("illum 2\n")  # Illumination model
-                    mtl_file.write("\n")
-
             # Create OBJ file
             with open(obj_path, "w", encoding="utf-8") as obj_file:
                 obj_file.write("# OBJ file with multiple materials\n")
@@ -226,6 +221,27 @@ class ExportManager:
                     vertex_offset += mesh.n_points
                     obj_file.write("\n")
 
+            # Create MTL file, last: a failed OBJ must not leave a new MTL beside an old OBJ
+            with open(mtl_path, "w", encoding="utf-8") as mtl_file:
+                mtl_file.write(f"# Material file for {os.path.basename(obj_path)}\n")
+                mtl_file.write("# Generated with individual object colors\n\n")
+
+                for i, mesh_data in enumerate(meshes_with_colors):
+                    color = mesh_data["color"]
+                    material_name = (
+                        f"material_{i}_{mesh_data['name'].replace(' ', '_')}"
+                    )
+
+                    mtl_file.write(f"newmtl {material_name}\n")
+                    mtl_file.write("Ka 0.2 0.2 0.2\n")  # Ambient
+                    mtl_file.write(
+                        f"Kd {color[0] / 255.0:.3f} {color[1] / 255.0:.3f} {color[2] / 255.0:.3f}\n"
+                    )  # Diffuse
+                    mtl_file.write("Ks 0.5 0.5 0.5\n")  # Specular
+                    mtl_file.write("Ns 32.0\n")  # Specular exponent
+                    mtl_file.write("illum 2\n")  # Illumination model
+                    mtl_file.write("\n")
+
         except (AttributeError, OSError, RuntimeError, ValueError) as e:
             # ValueError, not Exception: export_obj_mtl catches this to report
             # the failure in the status bar.
@@ -233,7 +249,7 @@ class ExportManager:
 
     def export_color_stl(self) -> None:
         """Export as Color STL."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".stl")
 
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
@@ -241,7 +257,7 @@ class ExportManager:
             default_path,
             "STL Files (*.stl);;All Files (*)",
         )
-
+        file_path = complete_save_path(self.host, file_path, ".stl")
         if not file_path:
             return
 
@@ -254,8 +270,8 @@ class ExportManager:
                 return
 
             # Save as STL
-            if not file_path.lower().endswith(".stl"):
-                file_path += ".stl"
+            # VTK's STL writer does not report a file it cannot replace.
+            check_writable(file_path)
             combined_mesh.save(file_path, binary=True)
             self.host.statusBar().showMessage(f"STL exported to {file_path}")
 
@@ -272,7 +288,9 @@ class ExportManager:
             renderer = self.host.view_3d_manager.plotter.renderer
             actors = renderer.actors
 
-            for _actor_name, actor in actors.items():
+            for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Attempt to get polydata from VTK actor
                     mesh = None
@@ -381,7 +399,9 @@ class ExportManager:
             renderer = self.host.view_3d_manager.plotter.renderer
             actors = renderer.actors
 
-            for _actor_name, actor in actors.items():
+            for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Attempt to get polydata from VTK actor
                     mesh = None
@@ -456,6 +476,8 @@ class ExportManager:
             actor_count = 0
 
             for actor_name, actor in actors.items():
+                if not _belongs_to_model(actor_name, actor):
+                    continue
                 try:
                     # Reset mesh for each actor
                     mesh = None
@@ -685,6 +707,16 @@ class ExportManager:
             logging.exception("Error in export_from_3d_view_with_colors")
             return []
 
+    def _set_selected(self, items: List[Any], selected: bool) -> None:
+        """Select or deselect scene items without telling the scene's listeners."""
+        scene = self.host.init_manager.scene
+        was_blocked = scene.blockSignals(True)
+        try:
+            for item in items:
+                item.setSelected(selected)
+        finally:
+            scene.blockSignals(was_blocked)
+
     def export_2d_png(self) -> None:
         """Export the current 2D structure as a PNG image."""
         if not self.host.state_manager.data.atoms:
@@ -692,16 +724,14 @@ class ExportManager:
             return
 
         # default filename: based on current file, append -2d for 2D exports
-        default_path = self._get_default_path(suffix="-2d")
+        default_path = self._get_default_path(suffix="-2d.png")
 
         filePath, _ = QFileDialog.getSaveFileName(
             self.host, "Export 2D as PNG", default_path, "PNG Files (*.png)"
         )
+        filePath = complete_save_path(self.host, filePath, ".png")
         if not filePath:
             return
-
-        if not (filePath.lower().endswith(".png")):
-            filePath += ".png"
 
         reply = QMessageBox.question(
             self.host,
@@ -720,6 +750,7 @@ class ExportManager:
         is_transparent = reply == QMessageBox.StandardButton.Yes
 
         items_to_restore = {}
+        selected_items = list(self.host.init_manager.scene.selectedItems())
         original_background = None
         try:
             original_background = self.host.init_manager.scene.backgroundBrush()
@@ -729,6 +760,7 @@ class ExportManager:
             logging.debug("Suppressed non-critical error", exc_info=True)
 
         try:
+            self._set_selected(selected_items, False)
             all_items = list(self.host.init_manager.scene.items())
             for item in all_items:
                 is_mol_part = isinstance(item, (AtomItem, BondItem))
@@ -800,6 +832,7 @@ class ExportManager:
         finally:
             for item, was_visible in items_to_restore.items():
                 item.setVisible(was_visible)
+            self._set_selected(selected_items, True)
             if original_background is not None:
                 self.host.init_manager.scene.setBackgroundBrush(original_background)
             if self.host.init_manager.view_2d:
@@ -812,16 +845,14 @@ class ExportManager:
             return
 
         # prefer same directory
-        default_path = self._get_default_path(suffix="-2d")
+        default_path = self._get_default_path(suffix="-2d.svg")
 
         filePath, _ = QFileDialog.getSaveFileName(
             self.host, "Export 2D as SVG", default_path, "SVG Files (*.svg)"
         )
+        filePath = complete_save_path(self.host, filePath, ".svg")
         if not filePath:
             return
-
-        if not (filePath.lower().endswith(".svg")):
-            filePath += ".svg"
 
         # Ask about transparency
         reply = QMessageBox.question(
@@ -840,8 +871,10 @@ class ExportManager:
 
         is_transparent = reply == QMessageBox.StandardButton.Yes
 
+        selected_items = list(self.host.init_manager.scene.selectedItems())
         original_background = None
         try:
+            self._set_selected(selected_items, False)
             # 1. Hide non-molecular items
             items_to_restore = {}
             original_background = self.host.init_manager.scene.backgroundBrush()
@@ -919,6 +952,7 @@ class ExportManager:
             # Restore
             for item, was_visible in items_to_restore.items():
                 item.setVisible(was_visible)
+            self._set_selected(selected_items, True)
             if original_background is not None:
                 self.host.init_manager.scene.setBackgroundBrush(original_background)
             if self.host.init_manager.view_2d:
@@ -927,16 +961,14 @@ class ExportManager:
     def export_3d_png(self) -> None:
         """Export 3D view as PNG."""
         # Default filename: {name}.png
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".png")
 
         filePath, _ = QFileDialog.getSaveFileName(
             self.host, "Export 3D as PNG", default_path, "PNG Files (*.png)"
         )
+        filePath = complete_save_path(self.host, filePath, ".png")
         if not filePath:
             return
-
-        if not (filePath.lower().endswith(".png")):
-            filePath += ".png"
 
         reply = QMessageBox.question(
             self.host,

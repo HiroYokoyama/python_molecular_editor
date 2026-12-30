@@ -17,9 +17,11 @@ import math
 import os
 import json
 import pickle
+import re
 import stat
 import tempfile
 import unicodedata
+from itertools import takewhile
 from ..utils.suppress_log import suppress_log
 from typing import Any, Callable, List, Optional, Tuple
 
@@ -53,18 +55,40 @@ from ..utils.finite_float import finite_float
 from ..core.molecular_data import cip_ez_stereo
 from ..core.project_validation import (
     load_raw_project,
+    repair_bond_orders,
     validate_project_data,
     validate_raw_project_data,
 )
-from ..core.spin_state import recorded_charge_and_multiplicity
+from ..core.dative_bond import (
+    drawn_charge,
+    is_arrow,
+    parse_with_dative,
+)
+from ..core.spin_state import (
+    estimate_charge_and_multiplicity,
+    record_charge_and_multiplicity,
+    recorded_charge_and_multiplicity,
+)
 from ..core.stereo_edit import ez_labels_match_drawing, wedge_for_import
+from .save_path import check_writable, complete_save_path
 from .sdf_record_dialog import SdfRecordDialog
+from .string_importers import (
+    IMPORT_GAP,
+    StringImporterManager,
+    drawn_bond_order,
+    import_changes,
+)
 from ..utils.constants import (
     COVALENT_RADII,
     DUMMY_XYZ_SYMBOLS,
     VALID_ELEMENT_SYMBOLS,
     VERSION,
 )
+
+
+# Bond orders RDKit may try for one XYZ file (1 to 3 s for a large molecule). An
+# ion takes millions at a wrong charge; HMX, with four nitro groups, needs 30,000.
+MAX_BOND_ORDER_TRIES = 50000
 
 
 class SdfSelectionCancelled(Exception):
@@ -77,6 +101,9 @@ class XyzLoadCancelled(Exception):
 
 class IOManager:
     """Independent manager for IO actions (Load/Save), ported from Mixins."""
+
+    # Why the last load_xyz_file returned None.
+    _xyz_error = ""
 
     def __init__(self, host: Any = None) -> None:
         """Initialize IOManager handling molecular file loading and saving."""
@@ -189,8 +216,11 @@ class IOManager:
                 return chosen.mol
             if records and records[0].mol is not None:
                 return records[0].mol
-        return Chem.MolFromMolBlock(
-            self._load_mol_block_text(file_path), sanitize=True, removeHs=False
+        mol_block = self._load_mol_block_text(file_path)
+        return parse_with_dative(
+            lambda sanitize: Chem.MolFromMolBlock(
+                mol_block, sanitize=sanitize, removeHs=False
+            )
         )
 
     @staticmethod
@@ -286,6 +316,54 @@ class IOManager:
             return "*", True
         return symbol, False
 
+    def _is_xyz_atom_row(self, line: str) -> bool:
+        """Whether *line* is an element symbol followed by three numbers."""
+        parts = line.split()
+        return (
+            len(parts) >= 4
+            and not self._normalize_xyz_symbol(parts[0])[1]
+            and all(self._is_numeric_token(token) for token in parts[1:4])
+        )
+
+    def _xyz_rest_note(self, rest: List[str], num_atoms: int) -> str:
+        """Describe further frames or atoms after the first structure, if any."""
+        frames = 1
+        pos = 0
+        while pos + 2 < len(rest) and (not rest[pos] or rest[pos].isdecimal()):
+            if rest[pos]:
+                frames += 1
+                pos += int(rest[pos]) + 1
+            pos += 1
+        if frames > 1:
+            return f"frame 1 of {frames}"
+        extra = len(list(takewhile(self._is_xyz_atom_row, rest)))
+        if extra:
+            return (
+                f"file declares {num_atoms} atoms but lists {num_atoms + extra}; "
+                f"{num_atoms} read"
+            )
+        return ""
+
+    @staticmethod
+    def _stated_charge(
+        title: str, atomic_numbers: List[int]
+    ) -> Tuple[Optional[int], Optional[int]]:
+        """Charge and multiplicity in a comment line written by save_as_xyz."""
+        found = re.search(
+            r"\bchrg = ([+-]?\d{1,3})\b(?:\s+mult = ([1-9]\d?)\b)?", title
+        )
+        if found is None:
+            return None, None
+        charge = int(found[1])
+        if found[2] is None:
+            return charge, None
+        multiplicity = int(found[2])
+        if (sum(atomic_numbers) - charge + multiplicity) % 2:
+            return charge, multiplicity
+        # Impossible for this number of electrons. Before 5.5.0 "chrg = 0
+        # mult = 1" was also written when neither was known.
+        return charge or None, None
+
     def _mol_from_xyz_lines(self, raw_lines: list[str]) -> Any:
         """Create an RDKit molecule from XYZ text lines.
 
@@ -297,6 +375,9 @@ class IOManager:
         # would shift the atom rows up one and silently drop the first atom.
         while lines and (not lines[0] or lines[0].startswith("#")):
             lines.pop(0)
+        skipped_lines = len(raw_lines) - len(lines)
+        while lines and not lines[-1]:
+            lines.pop()
 
         if not lines:
             raise ValueError("XYZ file format error: too few lines")
@@ -317,11 +398,17 @@ class IOManager:
             num_atoms = len(lines)
             atom_start = 0
 
+        title = lines[1] if atom_start else ""
+        if len(lines) == num_atoms + 1 and self._is_xyz_atom_row(title):
+            # The title line is missing, so what stands there is the first atom.
+            atom_start = 1
+
         atoms_data = []
         has_dummy_atoms = False
         nonstandard_rows = 0
         atom_end = atom_start + num_atoms
         atom_lines = lines[atom_start:atom_end]
+        row_note = self._xyz_rest_note(lines[atom_end:], num_atoms)
         if len(atom_lines) < num_atoms:
             # Header count exceeds the rows present (truncated / miscounted file).
             # Load the atoms that are actually there rather than refusing the
@@ -332,17 +419,22 @@ class IOManager:
                 len(atom_lines),
                 len(atom_lines),
             )
+            row_note = f"file declares {num_atoms} atoms, {len(atom_lines)} read"
 
         for i, line in enumerate(atom_lines):
             parts = line.split()
             if len(parts) < 4:
-                raise ValueError(f"Invalid atom data at line {atom_start + i + 1}")
+                raise ValueError(
+                    f"Invalid atom data at line {skipped_lines + atom_start + i + 1}"
+                )
             raw_symbol = parts[0]
             symbol, is_dummy = self._normalize_xyz_symbol(raw_symbol)
             has_dummy_atoms = has_dummy_atoms or is_dummy
             coords = self._extract_xyz_coords(parts[1:])
             if coords is None:
-                raise ValueError(f"Invalid atom data at line {atom_start + i + 1}")
+                raise ValueError(
+                    f"Invalid atom data at line {skipped_lines + atom_start + i + 1}"
+                )
             # Standard rows put coordinates in the first three columns after the
             # symbol; a non-numeric first column means an extra separator/label
             # (e.g. the ':' in "XX : x y z") was skipped — flag it for the user.
@@ -380,13 +472,15 @@ class IOManager:
                 # Safe defensive fallback catching RuntimeError, TypeError, ValueError
                 logging.debug("Suppressed non-critical error", exc_info=True)
 
-        def _process(charge_val: int, use_rd_determine: bool = True) -> Any:
-            """Process and parse molecular input data."""
+        def _process(charge_val: Optional[int], use_rd_determine: bool = True) -> Any:
+            """Assign the bonds; a charge of None is unknown and not stored."""
             if use_rd_determine:
                 from rdkit.Chem import rdDetermineBonds
 
                 mol_copy = Chem.RWMol(mol)
-                rdDetermineBonds.DetermineBonds(mol_copy, charge=charge_val)
+                rdDetermineBonds.DetermineBonds(
+                    mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
+                )
                 candidate = mol_copy.GetMol()
                 _set_prop(candidate, "_xyz_charge", charge_val)
                 return candidate
@@ -417,24 +511,29 @@ class IOManager:
             }
         )
 
+        charge, multiplicity = self._stated_charge(
+            title, [atom.GetAtomicNum() for atom in mol.GetAtoms()]
+        )
+
         if skip_checks or has_dummy_atoms:
-            final_mol = _process(0, use_rd_determine=False)
+            final_mol = _process(charge, use_rd_determine=False)
             _set_prop(final_mol, "_xyz_skip_checks", 1)
         elif no_valence_symbols:
             # A charge would not change distance-based bonds, so only confirm.
             elements = ", ".join(no_valence_symbols)
             if not self.confirm_distance_bonds(elements):
                 raise XyzLoadCancelled()
-            final_mol = _process(0, use_rd_determine=False)
+            final_mol = _process(charge, use_rd_determine=False)
             _set_prop(final_mol, "_xyz_skip_checks", 1)
             final_mol.SetProp("_xyz_no_valence_elements", elements)
         else:
             final_mol = None
-            # First try with charge 0 (per user's 'first try with 0 then ask' requirement)
-            # but only if "Always ask" is not explicitly enabled in settings.
+            # First try with the charge the file states, or else 0 (per user's
+            # 'first try with 0 then ask' requirement), but only if "Always ask"
+            # is not explicitly enabled in settings.
             if not settings.get("always_ask_charge", False):
                 try:
-                    final_mol = _process(0, use_rd_determine=True)
+                    final_mol = _process(charge or 0, use_rd_determine=True)
                 except (RuntimeError, ValueError, TypeError):
                     final_mol = None
 
@@ -454,7 +553,10 @@ class IOManager:
                     if not ok:
                         raise XyzLoadCancelled()
                     if skip_flag:
-                        final_mol = _process(0, use_rd_determine=False)
+                        final_mol = _process(
+                            charge if charge_val is None else charge_val,
+                            use_rd_determine=False,
+                        )
                         _set_prop(final_mol, "_xyz_skip_checks", 1)
                         break
                     try:
@@ -472,6 +574,15 @@ class IOManager:
             final_mol.xyz_atom_data = atoms_data
             if nonstandard_rows:
                 _set_prop(final_mol, "_xyz_nonstandard_rows", nonstandard_rows)
+            if row_note:
+                final_mol.SetProp("_xyz_row_note", row_note)
+            if (
+                charge is not None
+                and multiplicity is not None
+                and final_mol.HasProp("_xyz_charge")
+                and final_mol.GetIntProp("_xyz_charge") == charge
+            ):
+                record_charge_and_multiplicity(final_mol, charge, multiplicity)
         return final_mol
 
     def _report_load_error(self, title: str, message: str) -> None:
@@ -485,12 +596,15 @@ class IOManager:
 
     @staticmethod
     def _xyz_load_note(mol: Chem.Mol) -> str:
-        """Status-bar suffix saying why chemistry was skipped automatically."""
+        """Status-bar suffix: rows not read, chemistry skipped automatically."""
+        note = ""
+        if mol.HasProp("_xyz_row_note"):
+            note = f" ({mol.GetProp('_xyz_row_note')})"
         if not mol.HasProp("_xyz_no_valence_elements"):
-            return ""
+            return note
         elements = mol.GetProp("_xyz_no_valence_elements")
         return (
-            f" (chemistry skipped: RDKit has no bond orders for {elements}; "
+            f"{note} (chemistry skipped: RDKit has no bond orders for {elements}; "
             "bonds estimated from distances)"
         )
 
@@ -500,9 +614,11 @@ class IOManager:
         Returns None if the file cannot be parsed; raises XyzLoadCancelled if
         the user cancels a dialog.
         """
+        self._xyz_error = ""
         try:
             return self._mol_from_xyz_lines(self._read_text_lines_flexible(file_path))
         except (RuntimeError, TypeError, ValueError, UnicodeDecodeError) as e:
+            self._xyz_error = str(e)
             self.host.statusBar().showMessage(f"Error parsing XYZ file: {e}")
             return None
 
@@ -579,7 +695,11 @@ class IOManager:
         return answer == QMessageBox.StandardButton.Ok
 
     def prompt_for_charge(self) -> Tuple[Optional[int], bool, bool]:
-        """Show dialog to prompt user for molecular charge when loading XYZ files."""
+        """Show dialog to prompt user for molecular charge when loading XYZ files.
+
+        Returns (charge, ok, skip). With skip the charge is what the user typed
+        before, or None.
+        """
         dialog = QDialog(self.host)
         dialog.setWindowTitle("Import XYZ Charge")
         layout = QVBoxLayout(dialog)
@@ -628,7 +748,11 @@ class IOManager:
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None, False, False
         if result["skip"]:
-            return 0, True, True
+            typed = None
+            if line_edit.isModified():
+                with suppress_log(ValueError):
+                    typed = _charge_value()
+            return typed, True, True
         try:
             val = _charge_value()
             return val, True, False
@@ -704,6 +828,8 @@ class IOManager:
             existing_mode = stat.S_IMODE(os.stat(destination).st_mode)
         except FileNotFoundError:
             existing_mode = None
+        # os.replace needs only a writable folder and ignores a protected file.
+        check_writable(destination)
         temporary_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -761,7 +887,7 @@ class IOManager:
 
     def save_project_as(self) -> None:
         """Save As (Ctrl+Shift+S) — always saves in PMEPRJ format."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeprj")
 
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
@@ -769,11 +895,9 @@ class IOManager:
             default_path,
             "PME Project Files (*.pmeprj);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".pmeprj")
         if not file_path:
             return
-
-        if not file_path.lower().endswith(".pmeprj"):
-            file_path += ".pmeprj"
 
         try:
             json_data = self.host.state_manager.create_json_data()
@@ -824,7 +948,7 @@ class IOManager:
 
     def save_as_json(self) -> None:
         """Save as PME Project (JSON) format."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeprj")
 
         try:
             file_path, _ = QFileDialog.getSaveFileName(
@@ -833,11 +957,9 @@ class IOManager:
                 default_path,
                 "PME Project Files (*.pmeprj);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".pmeprj")
             if not file_path:
                 return
-
-            if not file_path.lower().endswith(".pmeprj"):
-                file_path += ".pmeprj"
 
             json_data = self.host.state_manager.create_json_data()
             self._write_project_json(file_path, json_data)
@@ -850,6 +972,13 @@ class IOManager:
             self.host.update_status_message(f"File I/O error: {e}")
         except (json.JSONDecodeError, TypeError, ValueError, RuntimeError) as e:
             self.host.update_status_message(f"Error saving PME Project file: {e}")
+
+    @staticmethod
+    def _repair_note(count: int) -> str:
+        """Status-bar suffix naming bonds that repair_bond_orders made single."""
+        if not count:
+            return ""
+        return f" ({count} bond(s) of unsupported type now drawn as single)"
 
     def load_json_data(self, file_path: Optional[str] = None) -> None:
         """Load PME Project (.pmeprj) file."""
@@ -888,6 +1017,7 @@ class IOManager:
                 )
                 return
 
+            repaired = repair_bond_orders(json_data)
             validate_project_data(json_data)
             if not self.host.edit_actions_manager.clear_all(skip_check=True):
                 return
@@ -907,7 +1037,9 @@ class IOManager:
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)
             self.host.update_window_title()
-            self.host.statusBar().showMessage(f"PME Project loaded from {file_path}")
+            self.host.statusBar().showMessage(
+                f"PME Project loaded from {file_path}" + self._repair_note(repaired)
+            )
 
             # Reset camera/zoom after drawing
             QTimer.singleShot(50, self.host, self._plotter_view_isometric)
@@ -944,7 +1076,7 @@ class IOManager:
             self.host.statusBar().showMessage("Error: Nothing to save.")
             return
 
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeraw")
 
         try:
             file_path, _ = QFileDialog.getSaveFileName(
@@ -953,20 +1085,15 @@ class IOManager:
                 default_path,
                 "Project Files (*.pmeraw);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".pmeraw")
             if not file_path:
                 return
-
-            if not file_path.lower().endswith(".pmeraw"):
-                file_path += ".pmeraw"
 
             save_data = self.host.state_manager.get_current_state()
             with open(file_path, "wb") as f:
                 pickle.dump(save_data, f)
 
-            self.host.set_has_unsaved_changes(False)
-            self.host.set_current_file_path(file_path)
-            self.host.update_window_title()
-            self.host.save_state_snapshot()
+            # An export: the document and its unsaved changes stay as they are.
             self.host.statusBar().showMessage(f"Project saved to {file_path}")
         except (OSError, IOError) as e:
             self.host.update_status_message(f"File I/O error: {e}")
@@ -1013,6 +1140,7 @@ class IOManager:
             conf = mol.GetConformer()
             ez_stereo = cip_ez_stereo(mol)
 
+            self.host.ui_manager.ensure_2d_editable()
             SCALE_FACTOR = 50.0
             existing_atoms = self.host.state_manager.data.atoms
             if existing_atoms:
@@ -1024,7 +1152,8 @@ class IOManager:
                     v["pos"].y() if hasattr(v["pos"], "y") else v["pos"][1]
                     for v in existing_atoms.values()
                 ) / len(existing_atoms)
-                place_center = QPointF(max_x + 80.0, avg_y)
+                left_extent = StringImporterManager._left_extent(mol)
+                place_center = QPointF(max_x + IMPORT_GAP + left_extent, avg_y)
             else:
                 place_center = self.host.init_manager.view_2d.mapToScene(
                     self.host.init_manager.view_2d.viewport().rect().center()
@@ -1038,6 +1167,7 @@ class IOManager:
                 sum(p.y for p in positions) / len(positions) if positions else 0.0
             )
 
+            changes = import_changes(mol)
             rdkit_idx_to_my_id = {}
             for i in range(mol.GetNumAtoms()):
                 atom = mol.GetAtomWithIdx(i)
@@ -1047,7 +1177,7 @@ class IOManager:
                 atom_id = self.host.init_manager.scene.create_atom(
                     atom.GetSymbol(),
                     QPointF(scene_x, scene_y),
-                    charge=atom.GetFormalCharge(),
+                    charge=drawn_charge(atom),
                     radical=atom.GetNumRadicalElectrons(),
                 )
                 rdkit_idx_to_my_id[i] = atom_id
@@ -1067,11 +1197,16 @@ class IOManager:
                     self.host.init_manager.scene.atom_items[
                         rdkit_idx_to_my_id[bond.GetEndAtomIdx()]
                     ],
-                    bond_order=int(bond.GetBondTypeAsDouble()),
+                    bond_order=drawn_bond_order(bond),
                     bond_stereo=stereo,
+                    bond_dative=is_arrow(bond),
                 )
 
-            self.host.statusBar().showMessage(f"Successfully imported {file_path}")
+            self.host.statusBar().showMessage(
+                f"Imported {os.path.basename(file_path)} with changes: {changes}"
+                if changes
+                else f"Successfully imported {file_path}"
+            )
             self.host.init_manager.scene.update_all_items()
             self.host.edit_actions_manager.push_undo_state()
             QTimer.singleShot(100, self.host, self.host.view_3d_manager.fit_to_view)
@@ -1086,6 +1221,17 @@ class IOManager:
             KeyError,
         ) as e:
             self._report_load_error("MOL Import Error", f"Error loading file: {e}")
+
+    @staticmethod
+    def _stamp_mol_header(lines: List[str], dimension: str) -> None:
+        """Name MoleditPy in place of RDKit in the header of a MOL block.
+
+        Readers expect the dimension code in columns 21-22 of the second line,
+        which leaves no room for the version: it goes to the comment line.
+        """
+        if len(lines) > 2 and "RDKit" in lines[1]:
+            lines[1] = f" {'MoleditPy':<19}{dimension}"
+            lines[2] = lines[2] or f"MoleditPy Ver. {VERSION}"
 
     def save_as_mol(self) -> None:
         """Save current 2D structure as MOL file."""
@@ -1102,10 +1248,9 @@ class IOManager:
                 self.host.statusBar().showMessage("Error: No 2D data to save.")
                 return
             lines = mol_block.split("\n")
-            if len(lines) > 1 and "RDKit" in lines[1]:
-                lines[1] = f"  MoleditPy Ver. {VERSION}  2D"
+            self._stamp_mol_header(lines, "2D")
 
-            default_path = self._get_default_path(suffix="-2d")
+            default_path = self._get_default_path(suffix="-2d.mol")
 
             file_path, _ = QFileDialog.getSaveFileName(
                 self.host,
@@ -1113,9 +1258,8 @@ class IOManager:
                 default_path,
                 "MOL Files (*.mol);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".mol")
             if file_path:
-                if not file_path.lower().endswith(".mol"):
-                    file_path += ".mol"
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
                 self.host.statusBar().showMessage(f"2D data saved to {file_path}")
@@ -1144,7 +1288,9 @@ class IOManager:
         try:
             mol = self.load_xyz_file(file_path)
             if mol is None:
-                raise ValueError("Failed to create molecule from XYZ file.")
+                raise ValueError(
+                    self._xyz_error or "Failed to create molecule from XYZ file."
+                )
 
             self.host.edit_actions_manager.clear_all(skip_check=True)
             self.host.set_current_molecule(mol)
@@ -1248,28 +1394,52 @@ class IOManager:
         if not self.host.view_3d_manager.current_mol:
             self.host.statusBar().showMessage("Error: No 3D structure to save.")
             return
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".mol")
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
             "Save 3D MOL File",
             default_path,
             "MOL Files (*.mol);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".mol")
         if file_path:
-            if not file_path.lower().endswith(".mol"):
-                file_path += ".mol"
             try:
                 mol_block = Chem.MolToMolBlock(
                     self.host.view_3d_manager.current_mol, includeStereo=True
                 )
                 lines = mol_block.split("\n")
-                if len(lines) > 1 and "RDKit" in lines[1]:
-                    lines[1] = f"  MoleditPy Ver. {VERSION}  3D"
+                self._stamp_mol_header(lines, "3D")
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
                 self.host.statusBar().showMessage(f"3D data saved to {file_path}")
             except (OSError, IOError, ValueError, RuntimeError, AttributeError) as e:
                 self.host.statusBar().showMessage(f"Error saving 3D MOL: {e}")
+
+    def _xyz_comment_line(self, mol: Chem.Mol) -> str:
+        """Comment line of an XYZ export: charge and multiplicity where known.
+
+        Without assigned bond orders the charge is known only if the file or the
+        user stated it. A multiplicity is left out if the number of electrons
+        rules out what the structure shows, as for most drawn metal complexes.
+        """
+        generated = f"Generated by MoleditPy Ver. {VERSION}"
+        recorded = recorded_charge_and_multiplicity(mol)
+        if recorded is not None:
+            return f"chrg = {recorded[0]}  mult = {recorded[1]} | {generated}"
+        charge_stated = bool(mol.HasProp("_xyz_charge"))
+        bonds_guessed = mol.HasProp("_xyz_skip_checks") or (
+            self.host.is_xyz_derived is True and not charge_stated
+        )
+        charge, multiplicity = estimate_charge_and_multiplicity(
+            mol, bonds_known=not bonds_guessed
+        )
+        if bonds_guessed:
+            if charge or charge_stated:
+                return f"chrg = {charge} | {generated}"
+            return generated
+        if multiplicity != Descriptors.NumRadicalElectrons(mol) + 1:
+            return f"chrg = {charge} | {generated}"
+        return f"chrg = {charge}  mult = {multiplicity} | {generated}"
 
     def save_as_xyz(self) -> None:
         """Save current 3D structure as XYZ file."""
@@ -1279,53 +1449,21 @@ class IOManager:
             )
             return
 
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".xyz")
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
             "Save 3D XYZ File",
             default_path,
             "XYZ Files (*.xyz);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".xyz")
         if file_path:
-            if not file_path.lower().endswith(".xyz"):
-                file_path += ".xyz"
             try:
                 conf = self.host.view_3d_manager.current_mol.GetConformer()
                 num_atoms = self.host.view_3d_manager.current_mol.GetNumAtoms()
                 xyz_lines = [str(num_atoms)]
-
-                charge = 0
-                if self.host.view_3d_manager.current_mol.HasProp("_xyz_charge"):
-                    charge = self.host.view_3d_manager.current_mol.GetIntProp(
-                        "_xyz_charge"
-                    )
-                else:
-                    try:
-                        charge = Chem.GetFormalCharge(
-                            self.host.view_3d_manager.current_mol
-                        )
-                    except (RuntimeError, ValueError, AttributeError) as e:
-                        logging.warning("Could not compute formal charge: %s", e)
-
-                multiplicity = 1
-                try:
-                    multiplicity = (
-                        Descriptors.NumRadicalElectrons(
-                            self.host.view_3d_manager.current_mol
-                        )
-                        + 1
-                    )
-                except (RuntimeError, ValueError, AttributeError) as e:
-                    logging.warning("Could not compute multiplicity: %s", e)
-
-                recorded = recorded_charge_and_multiplicity(
-                    self.host.view_3d_manager.current_mol
-                )
-                if recorded is not None:
-                    charge, multiplicity = recorded
-
                 xyz_lines.append(
-                    f"chrg = {charge}  mult = {multiplicity} | Generated by MoleditPy Ver. {VERSION}"
+                    self._xyz_comment_line(self.host.view_3d_manager.current_mol)
                 )
                 for i in range(num_atoms):
                     pos = conf.GetAtomPosition(i)
@@ -1390,6 +1528,7 @@ class IOManager:
             # Unpickle before clearing, so an unreadable file keeps the document.
             with open(file_path, "rb") as f:
                 loaded_data = load_raw_project(f)
+            repaired = repair_bond_orders(loaded_data)
             validate_raw_project_data(loaded_data)
             if not self.host.edit_actions_manager.clear_all(skip_check=True):
                 return
@@ -1399,7 +1538,9 @@ class IOManager:
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)
             self.host.update_window_title()
-            self.host.statusBar().showMessage(f"Project loaded from {file_path}")
+            self.host.statusBar().showMessage(
+                f"Project loaded from {file_path}" + self._repair_note(repaired)
+            )
 
             # Reset camera/zoom after drawing
             QTimer.singleShot(50, self.host, self._plotter_view_isometric)

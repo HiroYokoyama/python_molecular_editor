@@ -12,6 +12,7 @@ DOI: 10.5281/zenodo.17268532
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import (
     TYPE_CHECKING,
@@ -486,7 +487,12 @@ class PluginContext:
         Args:
             key: Setting key name.
             value: Value to store (must be JSON-serializable).
+
+        Raises:
+            TypeError, ValueError: *value* cannot be written as JSON. Kept, it
+                would stop all settings of the application from being saved.
         """
+        json.dumps(value)
         mw = self.get_main_window()
         if mw and hasattr(mw, "init_manager"):
             namespaced = f"plugin.{self._plugin_name}.{key}"

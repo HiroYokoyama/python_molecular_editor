@@ -78,9 +78,9 @@ def test_calculation_shutdown_resumes_close_after_native_thread_cleanup(
     assert not compute._close_after_calculation
 
 
-def install_molecule(window, monkeypatch):
-    """Install real embedded butane while isolating GPU rendering."""
-    mol = Chem.AddHs(Chem.MolFromSmiles("CCCC"))
+def install_molecule(window, monkeypatch, smiles="CCCC"):
+    """Install a real embedded molecule while isolating GPU rendering."""
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
     AllChem.EmbedMolecule(mol, randomSeed=42)
     monkeypatch.setattr(window.view_3d_manager, "draw_molecule_3d", MagicMock())
     window.set_current_molecule(mol)
@@ -339,6 +339,8 @@ def test_slow_optimization_close_keeps_gui_responsive_and_worker_alive(
         return 0
 
     ff.Minimize.side_effect = slow_minimization
+    # A fake force field only runs where RDKit lacks OptimizeMolecule.
+    monkeypatch.delattr(rdForceFieldHelpers, "OptimizeMolecule")
     monkeypatch.setattr(
         rdForceFieldHelpers, "UFFGetMoleculeForceField", lambda *a, **k: ff
     )
@@ -381,3 +383,239 @@ def test_slow_optimization_close_keeps_gui_responsive_and_worker_alive(
         assert not window.state_manager.has_unsaved_changes
     if action == "application_close":
         qtbot.waitUntil(lambda: retry_close.call_count == 1, timeout=1000)
+
+
+def open_tool(window, name, atoms=()):
+    """Open a 3D edit dialog as the menu does and pick *atoms*."""
+    getattr(window.dialog_manager, f"open_{name}_dialog")()
+    dialog = window.edit_3d_manager.active_3d_dialogs[-1]
+    for idx in atoms:
+        dialog.on_atom_picked(idx)
+    return dialog
+
+
+def drag_slider(slider, *values):
+    """One slider gesture: press, move through *values*, release."""
+    slider.setSliderDown(True)
+    for value in values:
+        slider.setSliderPosition(value)
+    slider.setSliderDown(False)
+
+
+def positions_of(window):
+    return window.current_mol.GetConformer().GetPositions().copy()
+
+
+@pytest.mark.parametrize("typed", ["180", "-120", "200"])
+def test_angle_dialog_applied_angle_is_not_called_unchanged(window, monkeypatch, typed):
+    """The measured angle is always positive; the request may be signed."""
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    window.statusBar().clearMessage()
+    dialog.angle_input.setText(typed)
+    dialog.apply_button.click()
+    assert window.statusBar().currentMessage() == ""
+
+
+@pytest.mark.parametrize("preselected", [False, True])
+def test_angle_dialog_keeps_the_side_of_a_negative_angle(
+    window, monkeypatch, preselected
+):
+    """Apply after the slider, or one more degree, must not mirror the arm."""
+    install_molecule(window, monkeypatch)
+    if preselected:
+        window.edit_3d_manager.selected_atoms_for_measurement = [0, 1, 2]
+        window.edit_3d_manager.measurement_mode = True
+        dialog = open_tool(window, "angle")
+        assert dialog.atom3_idx == 2
+    else:
+        dialog = open_tool(window, "angle", (0, 1, 2))
+    drag_slider(dialog.angle_slider, -100)
+    dialog._refresh_geometry_display()
+    assert dialog.angle_input.text() == "-100.00"
+    before = positions_of(window)
+    dialog.apply_button.click()
+    np.testing.assert_allclose(positions_of(window), before, atol=1e-6)
+    drag_slider(dialog.angle_slider, -101)
+    assert np.linalg.norm(positions_of(window)[2] - before[2]) < 0.1
+    # The side survives a new baseline too.
+    dialog.rotate_atom_radio.setChecked(True)
+    before = positions_of(window)
+    drag_slider(dialog.angle_slider, -102)
+    assert np.linalg.norm(positions_of(window)[2] - before[2]) < 0.1
+
+
+def test_angle_dialog_both_arms_turn_steadily_through_all_angles(window, monkeypatch):
+    """No jump where the first arm passes the start direction of the second."""
+    from moleditpy.core.mol_geometry import calc_angle_deg
+
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    dialog.both_groups_radio.setChecked(True)
+    previous = None
+    for angle in range(110, -141, -10):
+        dialog.apply_geometry_update(float(angle))
+        now = positions_of(window)
+        achieved = calc_angle_deg(now[0], now[1], now[2])
+        assert achieved == pytest.approx(abs(angle), abs=1e-4)
+        if previous is not None:
+            assert np.linalg.norm(now[[0, 2]] - previous[[0, 2]], axis=1).max() < 0.2
+        previous = now
+
+
+@pytest.mark.parametrize(
+    "tool, atoms, box, first, second",
+    [
+        ("angle", (0, 1, 2), "angle_input", "125", "126"),
+        ("dihedral", (0, 1, 2, 3), "dihedral_input", "60", "62"),
+    ],
+)
+def test_changing_the_movement_option_keeps_the_last_edit(
+    window, monkeypatch, tool, atoms, box, first, second
+):
+    """ "Atom only" after "connected group" moves that one atom, nothing back."""
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, tool, atoms)
+    getattr(dialog, box).setText(first)
+    dialog.apply_button.click()
+    before = positions_of(window)
+    getattr(dialog, box).setText(second)
+    dialog.rotate_atom_radio.setChecked(True)
+    assert getattr(dialog, box).text() == second  # the typed value survives
+    dialog.apply_button.click()
+    moved = np.linalg.norm(positions_of(window) - before, axis=1) > 1e-6
+    assert np.flatnonzero(moved).tolist() == [atoms[-1]]
+
+
+@pytest.mark.parametrize(
+    "tool, atoms, slider, values",
+    [
+        ("bond_length", (0, 1), "distance_slider", (170, 180)),
+        ("angle", (0, 1, 2), "angle_slider", (120, 130)),
+        ("dihedral", (0, 1, 2, 3), "dihedral_slider", (90, 100)),
+    ],
+)
+def test_slider_gesture_is_one_undo_step(
+    window, monkeypatch, tool, atoms, slider, values
+):
+    """Known to Undo and to the unsaved-changes question with the dialog open."""
+    install_molecule(window, monkeypatch)
+    start = positions_of(window)
+    dialog = open_tool(window, tool, atoms)
+
+    drag_slider(getattr(dialog, slider), *values)
+
+    assert len(window.edit_actions_manager.undo_stack) == 2
+    assert window.state_manager.has_unsaved_changes
+    first = positions_of(window)
+    getattr(dialog, slider).setValue(values[0])  # a click on the slider rail
+    assert len(window.edit_actions_manager.undo_stack) == 3
+    dialog.close()
+    assert len(window.edit_actions_manager.undo_stack) == 3
+
+    window.edit_actions_manager.undo()
+    np.testing.assert_allclose(positions_of(window), first, atol=1e-6)
+    window.edit_actions_manager.undo()
+    np.testing.assert_allclose(positions_of(window), start, atol=1e-6)
+    window.edit_actions_manager.redo()
+    np.testing.assert_allclose(positions_of(window), first, atol=1e-6)
+
+
+def test_align_to_plane_is_an_undo_step_at_once(window, monkeypatch):
+    install_molecule(window, monkeypatch)
+    window.dialog_manager.open_align_plane_dialog("xy")
+    dialog = window.edit_3d_manager.active_3d_dialogs[-1]
+    for idx in (0, 1, 2):
+        dialog.on_atom_picked(idx)
+    dialog.apply_PlaneAlign()
+    assert len(window.edit_actions_manager.undo_stack) == 2
+    assert window.state_manager.has_unsaved_changes
+
+
+def test_constraint_list_is_written_to_the_document_at_each_change(window, monkeypatch):
+    """Saving, New and Undo see the constraints while the dialog is open."""
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, "constrained_optimization", (0, 1))
+    manager = window.edit_3d_manager
+    history = window.edit_actions_manager.undo_stack
+
+    dialog.add_constraint()
+    assert manager.constraints_3d[0][:2] == ["Distance", [0, 1]]
+    assert window.state_manager.has_unsaved_changes
+    assert len(history) == 2
+    saved = window.state_manager.create_json_data()
+    assert len(saved["3d_structure"]["constraints_3d"]) == 1
+
+    dialog.constraint_table.item(0, 2).setText("1.700")
+    assert manager.constraints_3d[0][2] == pytest.approx(1.7)
+    assert len(history) == 3
+
+    dialog.constraint_table.selectRow(0)
+    dialog.remove_constraint()
+    assert manager.constraints_3d == []
+    for idx in (0, 1, 2):
+        dialog.on_atom_picked(idx)
+    dialog.add_constraint()
+    dialog.remove_all_constraints()
+    assert manager.constraints_3d == []
+    assert len(history) == 6
+    dialog.close()
+    assert len(history) == 6
+
+    window.edit_actions_manager.undo()
+    assert [c[0] for c in manager.constraints_3d] == ["Angle"]
+
+
+def test_only_the_newest_edit_dialog_takes_picks_and_drags(window, monkeypatch):
+    """Clicks and drags in the 3D view never act in a dialog below the newest."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from moleditpy.ui.custom_interactor_style import CustomInteractorStyle
+
+    for module in ("dialog_3d_picking_mixin", "move_group_dialog"):
+        monkeypatch.setattr(
+            f"moleditpy.ui.{module}.pick_atom_index_from_screen", lambda *a, **k: 1
+        )
+    install_molecule(window, monkeypatch)
+    interactor = window.view_3d_manager.plotter.interactor
+    monkeypatch.setattr(interactor, "GetEventPosition", lambda: (5, 5), raising=False)
+    style = CustomInteractorStyle(window)
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(5, 5),
+        QPointF(5, 5),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+
+    bond = open_tool(window, "bond_length")
+    group = open_tool(window, "move_group", (0,))
+    assert bond.eventFilter(interactor, press) is False
+    assert group.eventFilter(interactor, press) is False  # left to the style
+    assert style._find_move_dialog() is group
+
+    atoms = open_tool(window, "move_selected_atoms", (2,))
+    assert style._find_move_dialog() is atoms
+    atoms.close()
+    assert style._find_move_dialog() is group
+
+    angle = open_tool(window, "angle")
+    assert style._find_move_dialog() is None
+    group.clear_selection()
+    assert group.eventFilter(interactor, press) is False
+    assert angle.eventFilter(interactor, press) is True
+    angle.close()
+    group.close()
+    assert bond.eventFilter(interactor, press) is True
+
+
+def test_no_atom_numbers_in_an_empty_3d_view(window, monkeypatch):
+    """The coordinates go with the molecule, so nothing is left to label."""
+    install_molecule(window, monkeypatch)
+    window.edit_actions_manager.clear_all(skip_check=True)
+    assert window.view_3d_manager.atom_positions_3d is None
+    window.view_3d_manager.plotter.add_point_labels.reset_mock()
+    window.view_3d_manager.atom_info_display_mode = "rdkit_index"
+    window.view_3d_manager.show_all_atom_info()
+    window.view_3d_manager.plotter.add_point_labels.assert_not_called()

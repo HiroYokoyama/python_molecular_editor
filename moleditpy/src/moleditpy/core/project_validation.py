@@ -60,6 +60,8 @@ def _validate_2d(structure: Any) -> None:
             raise ValueError("Project bond order is invalid")
         if _integer(bond.get("stereo", 0)) not in (0, 1, 2, 3, 4):
             raise ValueError("Project bond stereochemistry is invalid")
+        if not isinstance(bond.get("dative", False), bool):
+            raise ValueError("Project dative bond mark is invalid")
     minimum = max(ids) + 1 if ids else 0
     _integer(structure.get("next_atom_id", minimum), minimum)
 
@@ -70,6 +72,30 @@ def _validate_molecule(binary: Any) -> Chem.Mol:
         if not np.isfinite(conformer.GetPositions()).all():
             raise ValueError("Project 3D coordinates must be finite")
     return mol
+
+
+def repair_bond_orders(data: Any) -> int:
+    """Make bonds single whose order the editor cannot draw; return their number.
+
+    Before 5.5.0 the 2D import kept the order of "any", hydrogen and quadruple
+    bonds, and the saved project could not be opened. Call it before validating.
+    """
+    structure = data.get("2d_structure", data) if isinstance(data, dict) else None
+    bonds = structure.get("bonds") if isinstance(structure, dict) else None
+    if isinstance(bonds, dict):
+        bonds = list(bonds.values())
+    if not isinstance(bonds, list):
+        return 0
+    repaired = 0
+    for bond in bonds:
+        if (
+            isinstance(bond, dict)
+            and type(bond.get("order")) is int
+            and bond["order"] in (0, 4, 5, 6)
+        ):
+            bond["order"] = 1
+            repaired += 1
+    return repaired
 
 
 def validate_project_data(data: dict[str, Any]) -> None:
@@ -104,6 +130,8 @@ def validate_project_data(data: dict[str, Any]) -> None:
 # PointTuple, a plain tuple subclass whose reconstruction runs no user code.
 _RAW_PROJECT_CLASSES: dict[tuple[str, str], type] = {
     ("moleditpy.core.molecular_data", "PointTuple"): PointTuple,
+    # The same class in the former separate Linux package.
+    ("moleditpy_linux.core.molecular_data", "PointTuple"): PointTuple,
 }
 
 

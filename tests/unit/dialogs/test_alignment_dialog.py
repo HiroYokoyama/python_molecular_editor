@@ -376,3 +376,25 @@ def test_remove_atom_label_renumbers_the_remaining_atoms(make_dialog):
         dlg.remove_atom_label(4)
     clear.assert_called_once()
     assert [c.args for c in add.call_args_list] == [(3, "#1"), (5, "#2")]
+
+
+@pytest.mark.parametrize("axis, index", [("x", 0), ("y", 1), ("z", 2)])
+def test_alignment_turns_a_pair_that_points_the_wrong_way(make_dialog, axis, index):
+    """Exactly opposite to the axis there is no cross product to turn about."""
+    mol = _ethane()
+    dlg, mol, mw = make_dialog(mol=mol, axis=axis)
+    labels, clear = _patch_labels(dlg)
+    with labels, clear, patch("moleditpy.ui.alignment_dialog.QMessageBox"):
+        for pair in ([0, 1], [1, 0]):
+            dlg.selected_atoms = pair
+            before = mol.GetConformer().GetPositions()
+            dlg.apply_alignment()
+            after = mol.GetConformer().GetPositions()
+            vector = after[pair[1]] - after[pair[0]]
+            assert vector[index] == pytest.approx(np.linalg.norm(vector))
+            # A rotation, not a reflection
+            np.testing.assert_allclose(
+                np.linalg.det(np.diff(after[[0, 2, 3, 4]], axis=0)),
+                np.linalg.det(np.diff(before[[0, 2, 3, 4]], axis=0)),
+                atol=1e-6,
+            )
