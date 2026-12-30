@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from unittest.mock import MagicMock, patch
 
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 # ---------------------------------------------------------------------------
@@ -957,3 +958,11 @@ def test_reject_when_box_selection_inactive(make_dialog):
         dlg.reject()
 
     toggle.assert_not_called()
+
+
+def test_typing_replaces_the_shown_zero(make_dialog):
+    """2 typed into the freshly opened dialog became 0.02."""
+    dlg, *_ = make_dialog()
+    dlg.show()
+    QTest.keyClicks(dlg.x_trans_input, "2")
+    assert dlg.x_trans_input.text() == "2"

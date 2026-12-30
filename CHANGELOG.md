@@ -55,6 +55,7 @@ All notable changes to this project are recorded here. The format follows
 - Aromatic circles are no longer drawn in rings that are not aromatic, such as the four-membered ring of biphenylene.
 - Atom numbers of a removed molecule can no longer appear in the empty 3D view.
 - **Convert 2D to 3D** and **Optimize 3D** with UFF destroyed metal complexes and reported success: cisplatin ended with both chlorines on one point, Pd(OAc)₂ with the metal 40 Å away. UFF has no parameters for many metals as they are drawn (Pt, Pd, Ni, Cu, Ru, Au and others). Their bond lengths are now kept, their ligands cannot come closer to each other, and the status bar names the metal. The same holds in **Constrained Optimization** and for square-planar metals, which UFF bent out of shape.
+- **Clean Up 2D** turned drawn cisplatin into transplatin, and **Convert 2D to 3D** did not tell cis from trans. The ligands of a four-coordinate metal now stay in their drawn order around it, also when a 3D MOL file is imported into the 2D editor, and that order decides which ligands stand opposite each other in the 3D structure of a square-planar metal: Pt(II), Pd(II), Ni(II) (except with four halides), Rh(I), Ir(I), Au(III) and Ag(III). If one to three bonds at the metal are wedges or hashes, it is not made square planar. Complexes with chelate rings, such as platinum bis(glycinate), are no longer distorted, and complexes such as NiCl₄²⁻ no longer fail to convert in RDKit mode.
 - The window no longer freezes while a force field runs (up to 10 s at a time with 470 atoms), **Halt** and closing the program react at once, and large molecules reach the minimum instead of stopping early. If a calculation does end before that, the status bar says "not converged".
 - A running calculation could overwrite newer work. Undo and Redo now stop it, a new conversion or optimization replaces it, and an optimization is discarded if the 3D structure changed in the meantime. If the drawing was edited during a conversion, the status bar says so.
 - Halting a conversion, or a conversion that failed or was refused, lost the previous 3D structure, the constraints and the optimization method without an undo step. They now come back. After **Halt optimize**, 3D editing, Analysis and Export 3D are available again, and **3D Drag** no longer stays grey after a failed conversion.
@@ -100,6 +101,14 @@ All notable changes to this project are recorded here. The format follows
 - Direct mode keeps the drawn layout when a double bond has an E/Z label, uses the wedges of molecules with 100 or more atoms and bonds, and builds the drawn enantiomer far more often for a center with an implicit hydrogen.
 - The second embedding attempt no longer fails for every molecule with an E double bond.
 - Add Hydrogens no longer puts a new hydrogen exactly on one that is already drawn.
+- **Molecule Analysis**: LogP and TPSA were wrong for some heteroaromatic molecules once the 3D structure had been optimized with MMFF. Caffeine showed 0.062 and 58.44 instead of −1.029 and 61.82. The number of hydrogen-bond acceptors no longer counts the OH of a carboxylic acid (aspirin 3, not 4).
+- **Rotate 2D** takes angles of any size and up to three decimals. Before, digits were refused as soon as the number passed 360, also while the old angle was still in the field, and decimals were not possible. A typed number now replaces the angle shown, also the 0.0 of **Move Selected Atoms** and **Move Group**, which turned a typed 2 into 0.02.
+- Undoing a conversion left the picture of the molecule in the empty 3D view until it was touched.
+- On Linux desktops that do not report a light or dark theme, a black 3D background made the toolbar icons white on a light toolbar at the next start. The icons now follow the color of the window.
+- The **Toggle E/Z** tool and the `Z` and `E` keys no longer label double bonds that cannot be E or Z, such as those of ethylene and benzene, and the status bar gives the right order (Z, E, none).
+- An atom with too many bonds no longer removes the hydrogens from the labels of all other atoms (H₂O read O).
+- "Ball & Stick" is no longer shown without its "&" in the 3D Style menu and the settings.
+- Closing the periodic table of **Other** without a choice keeps the button of the current tool pressed, and Undo in 3D viewer mode no longer reports that a project was loaded.
 
 ### Documentation
 

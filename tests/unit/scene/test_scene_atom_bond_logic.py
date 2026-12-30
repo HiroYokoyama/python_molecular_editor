@@ -30,6 +30,7 @@ def scene_setup(app):
     data = MagicMock()
     data.atoms = {}
     data.bonds = {}
+    data.to_rdkit_mol.return_value = None
 
     scene = MoleculeScene(data, mock_window)
     mock_view = MagicMock()

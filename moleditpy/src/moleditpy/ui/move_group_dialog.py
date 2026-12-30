@@ -112,6 +112,8 @@ class MoveGroupDialog(MoveDialogMixin, BasePickingDialog):
         self.x_trans_input = QLineEdit("0.0")
         self.y_trans_input = QLineEdit("0.0")
         self.z_trans_input = QLineEdit("0.0")
+        # The field has the focus from the start: typing has to replace the 0.0
+        self.x_trans_input.selectAll()
 
         # Execute apply_translation on Enter key
         self.x_trans_input.returnPressed.connect(self.apply_translation)

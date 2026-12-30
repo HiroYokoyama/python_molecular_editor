@@ -192,6 +192,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
     1.  Select the 'Toggle E/Z' button (Z⇌E icon) from the toolbar.
     2.  Click an existing double bond to toggle its stereo configuration in the order Z -\> E -\> (unspecified).
     3.  Alternatively, hover the mouse cursor over the bond and press the 'Z' or 'E' key.
+    4.  A double bond that cannot be E or Z, such as that of ethylene or a C=C of benzene, gets no label; the status bar says so.
 
 ### 4.3. Using Templates
 
@@ -220,8 +221,8 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
 
 ### 4.6. Other Edit/View Functions
 
-  * **Clean Up 2D:** To tidy up the 2D structure, click the `Clean Up 2D` button at the bottom left or press `Ctrl+J`. Wedges and hashes are redrawn for the new layout, so that every stereocenter keeps its configuration.
-  * **Rotate 2D...:** Select `Edit` \> `Rotate 2D...` (Ctrl+R) from the menu to open a dialog for rotating the 2D molecule by a specified angle.
+  * **Clean Up 2D:** To tidy up the 2D structure, click the `Clean Up 2D` button at the bottom left or press `Ctrl+J`. Wedges and hashes are redrawn for the new layout, so that every stereocenter keeps its configuration. The ligands of a metal with four of them keep their order around it, so cis stays cis.
+  * **Rotate 2D...:** Select `Edit` \> `Rotate 2D...` (Ctrl+R) from the menu to open a dialog for rotating the 2D molecule by a specified angle. The angle can have up to three decimals and can be larger than 360°; the slider covers -360° to 360°.
   * **Add Hydrogens:** Select `Edit` \> `Add Hydrogens` from the menu to explicitly add hydrogen atoms based on the current bonding. Stereocenters keep their configuration; a wedge becomes a hash, or the other way round, where the new C–H bond requires it.
   * **Remove Hydrogens:** Select `Edit` \> `Remove Hydrogens` from the menu to remove all hydrogen atoms. A wedge or hash drawn to a hydrogen moves to another bond of its stereocenter.
   * **Adjust Charge:** Select `Edit` \> `Adjust Charge` (Ctrl+E), below Remove Hydrogens, to repair invalid formal charges on B/C/N/O atoms when exactly one of -1, 0, or +1 passes RDKit's valence check (for example, four-bonded nitrogen becomes +1). Valid existing charges, radicals, unsupported elements, and ambiguous cases are preserved. Bonds and hydrogens are unchanged. Supports Undo/Redo; this does not predict protonation states or partial charges.
@@ -243,6 +244,8 @@ MoleditPy provides functions to generate, display, measure, and edit 3D structur
 4.  Upon success, the generated 3D structure is displayed in the 3D View.
 
 While it runs, the button reads **Halt conversion**. If you halt it, or it fails, the 3D structure you had before comes back. Undo, Redo and a new conversion stop it as well. If you edit the drawing in the meantime, the result shows the drawing as it was, and the status bar says so.
+
+**Square-planar metals:** The drawing decides between cis and trans: ligands drawn opposite each other are opposite in the 3D structure too. This holds for four-coordinate Pt(II), Pd(II), Ni(II) (except with four halides), Rh(I), Ir(I), Au(III) and Ag(III). If the metal should not be flat, as in a tetrahedral Ni(II) complex, draw one bond at the metal as a wedge and one as a hash. If the drawn arrangement cannot be built, the status bar says "not as drawn". For other metals, such as Zn or Cu, and for metals with five or six ligands, only Direct mode follows the drawn arrangement.
 
 **(Settings):** Choose RDKit, Direct, or Fallback from `Settings` > `3D Conversion`. Direct mode preserves the drawn coordinates and adds hydrogens without requiring an embedding engine.
 

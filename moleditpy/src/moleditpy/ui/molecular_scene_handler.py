@@ -29,7 +29,7 @@ from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 from ..core.dative_bond import is_dative, points_to_acceptor
 from ..core.mol_geometry import is_problematic_valence
 from ..core.molecular_data import RS_LABELS
-from ..core.stereo_check import align_wedges_to_label, drawn_chirality
+from ..core.stereo_check import align_wedges_to_label, can_be_ez, drawn_chirality
 from ..core.stereo_edit import (
     handedness_without_hydrogens,
     renewed_labels,
@@ -2035,6 +2035,15 @@ class SceneQueryMixin:
                         f"Warning: Bond {id1}-{id2} not found in model.", 3000
                     )
                     return
+
+            if new_stereo in (3, 4) and not can_be_ez(self.data, id1, id2):
+                self.window.statusBar().showMessage(
+                    f"{a1.symbol}{id1}={a2.symbol}{id2} cannot be E or Z; no label set.",
+                    3000,
+                )
+                if bond_item.stereo not in (3, 4):
+                    return
+                new_stereo = 0  # Such a label, from an older project, goes
 
             # Update data model and visual representation
             self.data.bonds[key_to_update]["stereo"] = new_stereo

@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from .dative_bond import is_dative, separate_dative_charges
+from .metal_arrangement import lay_out_keeping_arrangements
 
 # ------------------------------------------------------------------
 # Primitive geometry helpers
@@ -563,34 +564,7 @@ def _identify_problems_rdkit(
     try:
         from rdkit import Chem as _Chem
 
-        mol = _Chem.RWMol()
-        id_to_idx = {}
-        for atom_id, data in atoms_data.items():
-            atom = _Chem.Atom(data["symbol"])
-            atom.SetFormalCharge(data.get("charge", 0))
-            atom.SetNumRadicalElectrons(data.get("radical", 0))
-            atom.SetNoImplicit(False)
-            id_to_idx[atom_id] = mol.AddAtom(atom)
-
-        bond_type_map = {
-            1.0: _Chem.BondType.SINGLE,
-            1.5: _Chem.BondType.AROMATIC,
-            2.0: _Chem.BondType.DOUBLE,
-            3.0: _Chem.BondType.TRIPLE,
-        }
-        for (id1, id2), bond in bonds_data.items():
-            if id1 not in id_to_idx or id2 not in id_to_idx:
-                continue
-            order = bond_type_map.get(
-                float(bond.get("order", 1)), _Chem.BondType.SINGLE
-            )
-            if is_dative(bond):
-                order = _Chem.BondType.DATIVE
-            mol.AddBond(id_to_idx[id1], id_to_idx[id2], order)
-
-        separate_dative_charges(mol)
-
-        idx_to_id = {v: k for k, v in id_to_idx.items()}
+        mol, idx_to_id = _build_unsanitized_mol(atoms_data, bonds_data)
         problem_ids = set()
         for prob in _Chem.DetectChemistryProblems(mol.GetMol()):
             if hasattr(prob, "GetAtomIdx"):
@@ -600,6 +574,58 @@ def _identify_problems_rdkit(
         return sorted(problem_ids)
     except (RuntimeError, ValueError, TypeError, KeyError):
         return None
+
+
+def _build_unsanitized_mol(
+    atoms_data: Dict[int, Any], bonds_data: Dict[Tuple[int, int], Any]
+) -> Tuple[Chem.RWMol, Dict[int, int]]:
+    """Return the drawing as an RDKit molecule, not sanitized, and index -> atom ID.
+
+    Raises if RDKit cannot construct it at all (unknown symbols etc.).
+    """
+    from rdkit import Chem as _Chem
+
+    mol = _Chem.RWMol()
+    id_to_idx = {}
+    for atom_id, data in atoms_data.items():
+        atom = _Chem.Atom(data["symbol"])
+        atom.SetFormalCharge(data.get("charge", 0))
+        atom.SetNumRadicalElectrons(data.get("radical", 0))
+        atom.SetNoImplicit(False)
+        id_to_idx[atom_id] = mol.AddAtom(atom)
+
+    bond_type_map = {
+        1.0: _Chem.BondType.SINGLE,
+        1.5: _Chem.BondType.AROMATIC,
+        2.0: _Chem.BondType.DOUBLE,
+        3.0: _Chem.BondType.TRIPLE,
+    }
+    for (id1, id2), bond in bonds_data.items():
+        if id1 not in id_to_idx or id2 not in id_to_idx:
+            continue
+        order = bond_type_map.get(float(bond.get("order", 1)), _Chem.BondType.SINGLE)
+        if is_dative(bond):
+            order = _Chem.BondType.DATIVE
+        mol.AddBond(id_to_idx[id1], id_to_idx[id2], order)
+
+    separate_dative_charges(mol)
+    return mol, {idx: atom_id for atom_id, idx in id_to_idx.items()}
+
+
+def hydrogen_counts_of_invalid_drawing(
+    atoms_data: Dict[int, Any], bonds_data: Dict[Tuple[int, int], Any]
+) -> Dict[int, int]:
+    """Hydrogens (atom ID -> number) of a drawing that RDKit refuses to sanitize.
+
+    An atom with too many bonds has none; every other atom keeps its own. Empty
+    if RDKit cannot construct the drawing at all.
+    """
+    try:
+        mol, idx_to_id = _build_unsanitized_mol(atoms_data, bonds_data)
+        mol.UpdatePropertyCache(strict=False)
+        return {idx_to_id[a.GetIdx()]: a.GetTotalNumHs() for a in mol.GetAtoms()}
+    except (RuntimeError, ValueError, TypeError, KeyError):
+        return {}
 
 
 _TARGET_BOND_LENGTH = 1.5  # matches RDKit's default (non-CoordGen) bond length
@@ -641,14 +667,18 @@ def optimize_2d_coords(
         else {}
     )
 
-    rdDepictor.SetPreferCoordGen(prefer_coordgen)
-    try:
+    def _lay_out(target: Chem.Mol) -> None:
+        """New coordinates for *target* with the chosen settings."""
         rdDepictor.Compute2DCoords(
-            mol,
+            target,
             canonOrient=canonical_orientation,
             useRingTemplates=use_ring_templates,
             **sample_kwargs,  # type: ignore[arg-type]  # RDKit's generated overload differs by platform.
         )
+
+    rdDepictor.SetPreferCoordGen(prefer_coordgen)
+    try:
+        lay_out_keeping_arrangements(mol, _lay_out)
         if straighten_bonds:
             rdDepictor.StraightenDepiction(mol)
     finally:

@@ -152,10 +152,15 @@ class AnalysisWindow(QDialog):
                 exact_mw = rdMolDescriptors.CalcExactMolWt(self.mol)
                 num_heavy_atoms = self.mol.GetNumHeavyAtoms()
                 num_rings = rdMolDescriptors.CalcNumRings(self.mol)
-                log_p = rdMolDescriptors.CalcCrippenDescriptors(self.mol)[0]
-                tpsa = rdMolDescriptors.CalcTPSA(self.mol)
-                num_h_donors = rdMolDescriptors.CalcNumHBD(self.mol)
-                num_h_acceptors = rdMolDescriptors.CalcNumHBA(self.mol)
+                # Not from self.mol: an MMFF optimization leaves MMFF's own
+                # aromaticity on it, in which the six-membered ring of caffeine
+                # is not aromatic, and hydrogens that are atoms of their own
+                # make RDKit count the OH of an acid as an acceptor. RemoveHs()
+                # above has set RDKit's aromaticity again.
+                log_p = rdMolDescriptors.CalcCrippenDescriptors(mol_for_smiles)[0]
+                tpsa = rdMolDescriptors.CalcTPSA(mol_for_smiles)
+                num_h_donors = rdMolDescriptors.CalcNumHBD(mol_for_smiles)
+                num_h_acceptors = rdMolDescriptors.CalcNumHBA(mol_for_smiles)
 
                 # Generate InChI
                 inchi_mol = without_dative_bonds(self.mol)

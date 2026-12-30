@@ -86,7 +86,9 @@ class DialogManager:
             self.host.init_manager.tool_group.setExclusive(False)
             checked_action.setChecked(False)
             self.host.init_manager.tool_group.setExclusive(True)
-        dialog.exec()
+        if dialog.exec() == QDialog.DialogCode.Rejected and checked_action:
+            # Closed without an element: the tool from before is still active
+            checked_action.setChecked(True)
 
     def open_analysis_window(self) -> None:
         """Open the analysis window for the current 3D molecule, if available."""

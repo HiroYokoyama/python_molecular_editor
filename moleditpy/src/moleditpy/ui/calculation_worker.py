@@ -37,6 +37,15 @@ from rdkit.Chem import rdDistGeom, rdForceFieldHelpers, rdGeometry
 from rdkit.DistanceGeometry import DoTriangleSmoothing
 
 from ..utils.constants import DEFAULT_BOND_LENGTH_ANGSTROM
+from ..core.dative_bond import accepts_freely
+from ..core.metal_arrangement import (
+    clear_square_planar_tags,
+    has_planar_chelate,
+    is_square_planar,
+    opposite_ligands,
+    read_arrangements,
+    tag_arrangements,
+)
 from ..core.molecular_data import align_ez_to_cip
 
 
@@ -45,7 +54,11 @@ from ..core.molecular_data import align_ez_to_cip
 _RUN_ITERS = 4000
 # Restraints on the ligands of metal atoms that UFF cannot handle.
 _HOLD_FORCE = 1.0e5
+# The same for the angles of a square-planar metal, which start farther off.
+_SHAPE_FORCE = 1.0e4
 _UNLIMITED = 1000.0
+# How close, in degrees, neighboring ligands of a square-planar metal may come.
+_PLANAR_ANGLE_MIN = 88.0
 
 
 class WorkerHaltError(Exception):
@@ -158,9 +171,11 @@ def hold_unsupported_geometry(
     metals), so nothing would hold its ligands or keep them apart. RDKit's UFF
     also bends square-planar atoms to angles of 71 and 109 degrees. The
     distances of the ligands to such an atom stay as they are, and the ligands
-    cannot come closer to each other. *free_pairs* are atom pairs the caller
-    restrains itself.
+    cannot come closer to each other. A metal with a square-planar tag gets its two
+    pairs of opposite ligands on straight lines instead. *free_pairs* are atom
+    pairs the caller restrains itself.
     """
+    points = mol.GetConformer().GetPositions()
     untyped, square_planar, held = set(), set(), False
     for atom in mol.GetAtoms():
         idx = atom.GetIdx()
@@ -172,8 +187,23 @@ def hold_unsupported_geometry(
             continue
         neighbors = [n.GetIdx() for n in atom.GetNeighbors()]
         held = held or bool(neighbors)
+        opposite = {frozenset(pair) for pair in opposite_ligands(atom)}
         for i, j in itertools.combinations([idx, *neighbors], 2):
             if frozenset((i, j)) in free_pairs:
+                continue
+            if opposite and i != idx:
+                a = float(np.linalg.norm(points[i] - points[idx]))
+                b = float(np.linalg.norm(points[j] - points[idx]))
+                shortest = 0.9998 * (a + b)
+                if frozenset((i, j)) not in opposite:
+                    cos = math.cos(math.radians(_PLANAR_ANGLE_MIN))
+                    shortest = min(
+                        math.sqrt(a * a + b * b - 2 * a * b * cos),
+                        float(np.linalg.norm(points[i] - points[j])),
+                    )
+                ff.UFFAddDistanceConstraint(
+                    i, j, False, shortest, _UNLIMITED, _SHAPE_FORCE
+                )
                 continue
             if i == idx:
                 stretch = 0.0
@@ -839,6 +869,14 @@ class CalculationWorker(QObject):
                 return
 
             # 3. Add Hydrogens for full conversion modes
+            tag_arrangements(
+                mol,
+                {
+                    idx: order
+                    for idx, order in read_arrangements(mol).items()
+                    if is_square_planar(mol.GetAtomWithIdx(idx))
+                },
+            )
             mol = Chem.AddHs(mol)
             if _check_halted():
                 raise WorkerHaltError("Halted")
@@ -917,6 +955,11 @@ class CalculationWorker(QObject):
         params.useExpTorsionAnglePrefs = True  # type: ignore[assignment]
         params.useBasicKnowledge = True  # type: ignore[assignment]
         params.enforceChirality = True  # type: ignore[assignment]
+        if has_planar_chelate(mol):
+            # These torsion rules are for organic rings; they crush a chelate
+            # ring (carboxylate O-C-O of 75 degrees) or make it impossible.
+            params.useExpTorsionAnglePrefs = False  # type: ignore[assignment]
+            params.useBasicKnowledge = False  # type: ignore[assignment]
 
         # Track existing/explicit stereo to restore after embedding
         orig_stereo = []
@@ -940,6 +983,20 @@ class CalculationWorker(QObject):
         conf_id = -1
         with suppress_log(RuntimeError, ValueError):
             conf_id = rdDistGeom.EmbedMolecule(mol, params)
+
+        # Many metal complexes embed only from random coordinates.
+        notes: List[str] = []
+        if conf_id == -1 and any(accepts_freely(a.GetSymbol()) for a in mol.GetAtoms()):
+            params.useRandomCoords = True  # type: ignore[assignment]
+            with suppress_log(RuntimeError, ValueError):
+                conf_id = rdDistGeom.EmbedMolecule(mol, params)
+            metals = [] if conf_id != -1 else clear_square_planar_tags(mol)
+            if metals:
+                # A chelate too short to span the metal, although it is drawn so.
+                symbols = sorted({mol.GetAtomWithIdx(i).GetSymbol() for i in metals})
+                notes.append(f"ligands at {', '.join(symbols)} not as drawn")
+                with suppress_log(RuntimeError, ValueError):
+                    conf_id = rdDistGeom.EmbedMolecule(mol, params)
 
         # Fallback embedding strategies
         if conf_id == -1:
@@ -977,7 +1034,6 @@ class CalculationWorker(QObject):
             mol.SetProp("_pme_conversion_backend", "RDKit")
         _safe_status(f"Optimizing ({method_key} / {backend})...")
 
-        notes: List[str] = []
         opt_func = _iterative_optimize
         if not opt_func(
             mol,
@@ -1010,6 +1066,7 @@ class CalculationWorker(QObject):
                     mol.ClearProp("_pme_optimization_method")
 
         # Final stereo restoration check
+        clear_square_planar_tags(mol)
         for b_idx, s, satoms in orig_stereo:
             b = mol.GetBondWithIdx(b_idx)
             if len(satoms) == 2:
@@ -1040,6 +1097,7 @@ class CalculationWorker(QObject):
         mol = _perform_direct_conversion(
             mol_block, mol, options, helpers["check_halted"], helpers["status"], notes
         )
+        clear_square_planar_tags(mol)
         # Final status message before finishing (to ensure it doesn't overwrite error/halt messages)
         _safe_status = helpers["status"]
         if (options or {}).get("do_optimize", True):

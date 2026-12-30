@@ -1,7 +1,8 @@
 """Unit tests for molecular property calculations via AnalysisWindow."""
 
+import pytest
 from rdkit import Chem
-from rdkit.Chem import AllChem, rdMolTransforms
+from rdkit.Chem import AllChem, rdMolDescriptors, rdMolTransforms
 from moleditpy.ui.analysis_window import AnalysisWindow
 from unittest.mock import MagicMock
 from PySide6.QtWidgets import QGridLayout, QWidget
@@ -97,10 +98,6 @@ def _formula_shown(window):
     return ""
 
 
-import pytest  # noqa: E402
-from rdkit.Chem import rdMolDescriptors  # noqa: E402
-
-
 @pytest.mark.parametrize(
     "smiles",
     ["ClCC#N", "OS(=O)(=O)O", "Cl", "N", "C[Si](C)(C)Br", "c1ccncc1"],
@@ -151,3 +148,44 @@ def test_analysis_smiles_of_a_flat_structure_keeps_its_wedges(qtbot):
     qtbot.addWidget(window)
     assert _shown(window, "SMILES") == Chem.MolToSmiles(mol)
     assert "@" in _shown(window, "SMILES")
+
+
+def _values(window):
+    """The rows of the window as {label: value}."""
+    rows = {}
+    for i in range(window.layout().count()):
+        grid = window.layout().itemAt(i).layout()
+        if isinstance(grid, QGridLayout):
+            for r in range(grid.rowCount()):
+                label, value = grid.itemAtPosition(r, 0), grid.itemAtPosition(r, 1)
+                if label and value:
+                    rows[label.widget().text()[3:-4]] = value.widget().text()
+    return rows
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "Cn1c(=O)c2c(ncn2C)n(C)c1=O",  # caffeine: LogP read 0.062, not -1.029
+        "O=c1cc[nH]c(=O)[nH]1",  # uracil
+        "CC(=O)Oc1ccccc1C(=O)O",  # aspirin: 4 acceptors, not 3
+        "c1ccc2cccc2cc1",  # azulene
+        "[H][H]",
+    ],
+)
+def test_descriptors_do_not_depend_on_the_optimization(qtbot, smiles):
+    """MMFF leaves its own aromaticity, and drawn hydrogens count as acceptors' OH."""
+    plain = Chem.MolFromSmiles(smiles)
+    mol = Chem.AddHs(plain)
+    assert AllChem.EmbedMolecule(mol, randomSeed=42) == 0
+    AllChem.MMFFOptimizeMolecule(mol)
+    window = AnalysisWindow(mol)
+    qtbot.addWidget(window)
+    rows = _values(window)
+    assert (
+        rows["LogP (o/w):"]
+        == f"{rdMolDescriptors.CalcCrippenDescriptors(plain)[0]:.3f}"
+    )
+    assert rows["TPSA (Å²):"] == f"{rdMolDescriptors.CalcTPSA(plain):.2f}"
+    assert rows["H-Bond Donors:"] == str(rdMolDescriptors.CalcNumHBD(plain))
+    assert rows["H-Bond Acceptors:"] == str(rdMolDescriptors.CalcNumHBA(plain))

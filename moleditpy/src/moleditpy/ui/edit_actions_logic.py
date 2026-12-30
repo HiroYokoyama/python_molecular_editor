@@ -20,23 +20,26 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING, TypedDict
 
 import numpy as np
 
-from ..core.mol_geometry import identify_valence_problems
+from ..core.mol_geometry import (
+    hydrogen_counts_of_invalid_drawing,
+    identify_valence_problems,
+)
 from ..core.formal_charge import infer_charge_adjustments
 from .app_state import _mol_to_binary, _serialize_constraints
 
 # RDKit imports (explicit to satisfy flake8 and used features)
-from PySide6.QtCore import QByteArray, QMimeData, QPointF, Qt, QTimer
+from PySide6.QtCore import QByteArray, QMimeData, QPointF, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QCursor
 
 # PySide6 Modules
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QSlider,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -72,6 +75,20 @@ if TYPE_CHECKING:
     from .main_window import MainWindow
 
 
+class _AngleSpinBox(QDoubleSpinBox):
+    """Spin box for an angle, shown without trailing zeros.
+
+    With "30.00" in the field every further digit would be refused, because the
+    decimals are used up.
+    """
+
+    def textFromValue(self, value: float) -> str:
+        """Return the value as text, "22.5" instead of "22.500"."""
+        text = super().textFromValue(value)
+        point = self.locale().decimalPoint()
+        return text.rstrip("0").rstrip(point) if point in text else text
+
+
 class Rotate2DDialog(QDialog):
     """Simple dialog with a slider and spinbox for choosing a 2D rotation angle."""
 
@@ -88,9 +105,13 @@ class Rotate2DDialog(QDialog):
         # Angle input
         input_layout = QHBoxLayout()
         input_layout.addWidget(QLabel("Angle (degrees):"))
-        self.angle_spin = QSpinBox()
-        self.angle_spin.setRange(-360, 360)
-        self.angle_spin.setValue(int(initial_angle))
+        # Wider than a full turn, so that a digit typed next to the old value is
+        # accepted and can be corrected instead of being refused
+        self.angle_spin = _AngleSpinBox()
+        self.angle_spin.setDecimals(3)
+        self.angle_spin.setRange(-999999, 999999)
+        self.angle_spin.setValue(initial_angle)
+        self.angle_spin.selectAll()
         input_layout.addWidget(self.angle_spin)
         layout.addLayout(input_layout)
 
@@ -103,7 +124,7 @@ class Rotate2DDialog(QDialog):
         layout.addWidget(self.slider)
 
         # Sync slider and spinbox
-        self.angle_spin.valueChanged.connect(self.slider.setValue)
+        self.angle_spin.valueChanged.connect(self._show_on_slider)
         self.slider.valueChanged.connect(self.angle_spin.setValue)
 
         # Buttons
@@ -115,6 +136,11 @@ class Rotate2DDialog(QDialog):
         btn_layout.addWidget(ok_btn)
         btn_layout.addWidget(cancel_btn)
         layout.addLayout(btn_layout)
+
+    def _show_on_slider(self, angle: float) -> None:
+        """Move the slider without writing its rounded value back to the field."""
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(round(angle))
 
     def get_angle(self) -> float:
         """Return the current rotation angle value from the spin box."""
@@ -1072,7 +1098,7 @@ class EditActionsManager:
 
             self.host.edit_actions_manager.push_undo_state()
             self.host.statusBar().showMessage(  # type: ignore[union-attr]
-                f"Rotated {len(target_atoms)} atoms by {angle_degrees} degrees."
+                f"Rotated {len(target_atoms)} atoms by {angle_degrees:.10g} degrees."
             )
 
         except (AttributeError, RuntimeError, ValueError, TypeError):
@@ -1361,6 +1387,14 @@ class EditActionsManager:
                 mol = None
 
             h_count_map = self._compute_h_counts(mol)
+            if mol is None:
+                # One atom with too many bonds must not take the H off the others
+                h_count_map.update(
+                    hydrogen_counts_of_invalid_drawing(
+                        self.host.state_manager.data.atoms,
+                        self.host.state_manager.data.bonds,
+                    )
+                )
             problem_map = self._detect_chemistry_problems(mol)
 
             def _ui_closure() -> None:

@@ -52,10 +52,14 @@ def test_bond_stereo_toggle_keys(window, qtbot):
     scene = window.init_manager.scene
     data = window.state_manager.data
 
-    # Create two atoms and a double bond
+    # Create 2-butene
     a1_id = scene.create_atom("C", QPointF(0, 0))
     a2_id = scene.create_atom("C", QPointF(50, 0))
+    m1_id = scene.create_atom("C", QPointF(-25, 43))
+    m2_id = scene.create_atom("C", QPointF(75, 43))
     scene.create_bond(scene.atom_items[a1_id], scene.atom_items[a2_id], bond_order=2)
+    scene.create_bond(scene.atom_items[a1_id], scene.atom_items[m1_id])
+    scene.create_bond(scene.atom_items[a2_id], scene.atom_items[m2_id])
 
     bond_key = (min(a1_id, a2_id), max(a1_id, a2_id))
     bond_item = scene.bond_items[bond_key]

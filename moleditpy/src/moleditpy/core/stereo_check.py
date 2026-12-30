@@ -114,6 +114,25 @@ def drawn_chirality(data: MolecularData, use_rs_labels: bool = True) -> Dict[int
     return _cip_labels_by_atom_id(mol)
 
 
+def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
+    """Whether the double bond between two atoms can be E or Z.
+
+    Not so for ethylene, or in benzene and other small rings. True while the
+    drawing is invalid, because RDKit cannot tell then.
+    """
+    mol = data.to_rdkit_mol(use_rs_labels=False)
+    if mol is None:
+        return True
+    for info in Chem.FindPotentialStereo(mol):
+        if info.type != Chem.StereoType.Bond_Double:
+            continue
+        bond = mol.GetBondWithIdx(info.centeredOn)
+        ends = (bond.GetBeginAtom(), bond.GetEndAtom())
+        if {a.GetIntProp("_original_atom_id") for a in ends} == {id1, id2}:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class WedgeForLabel:
     """How to draw a bond so that the stereocenter at its narrow end reads as R/S."""
