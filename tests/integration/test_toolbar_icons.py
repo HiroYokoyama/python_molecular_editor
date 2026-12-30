@@ -1,8 +1,13 @@
-"""Select and the charge tools are icons on the main toolbar of the real window."""
+"""Select, the charge tools and Radical are icons on the main toolbar of the real window."""
+
+import itertools
 
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QToolBar
+
+
+MODES = ["select", "charge_plus", "charge_minus", "radical"]
 
 
 def _button(window, mode):
@@ -15,7 +20,7 @@ def _button(window, mode):
     return action, button
 
 
-@pytest.mark.parametrize("mode", ["select", "charge_plus", "charge_minus"])
+@pytest.mark.parametrize("mode", MODES)
 def test_button_shows_only_an_icon_and_says_its_name(window, mode):
     action, button = _button(window, mode)
 
@@ -27,15 +32,12 @@ def test_button_shows_only_an_icon_and_says_its_name(window, mode):
 
 def test_icons_differ(window):
     actions = window.init_manager.mode_actions
-    images = [
-        actions[mode].icon().pixmap(32).toImage()
-        for mode in ("select", "charge_plus", "charge_minus")
-    ]
-    assert images[0] != images[1] != images[2] != images[0]
+    images = [actions[mode].icon().pixmap(32).toImage() for mode in MODES]
+    assert all(a != b for a, b in itertools.combinations(images, 2))
 
 
 def test_button_still_selects_its_tool(window):
-    for mode in ("charge_plus", "charge_minus", "select"):
+    for mode in reversed(MODES):
         _, button = _button(window, mode)
         button.click()
         assert window.init_manager.scene.mode == mode

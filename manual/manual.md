@@ -135,11 +135,11 @@ In the 2D Edit View, you create and edit molecular structures using the mouse, t
 
 Select a drawing mode by clicking a button on the main toolbar or pressing the corresponding keyboard shortcut.
 
-  * **Select (Space, mouse pointer icon):** Mode for selecting and moving atoms or bonds.
+  * **Select (Space, dashed square icon):** Mode for selecting and moving atoms or bonds.
   * **Atom buttons (C, H, N, O, etc.):** Mode for adding the corresponding element's atom. Click to place an atom; drag to add an atom and a bond.
   * **Bond buttons (Single bond, Double bond, etc.):** Mode for adding or changing the corresponding type of bond. Drag between atoms to create a bond; click an existing bond to change its type.
   * **Charge buttons (⊕/⊖):** Mode for increasing or decreasing the charge on an atom by clicking it. Right-click to reset the charge to 0.
-  * **Radical button (Radical):** Mode for toggling the number of radical electrons on an atom (0 -\> 1 -\> 2 -\> 0) by clicking it. Right-click to reset to 0.
+  * **Radical button (C•):** Mode for toggling the number of radical electrons on an atom (0 -\> 1 -\> 2 -\> 0) by clicking it. Right-click to reset to 0.
   * **Template buttons (Benzene ring, etc.):** Mode for adding a template structure by clicking on the canvas. It can also snap to and merge with existing atoms or bonds.
   * **Alkyl chain button (`-(-)n-` icon, at the end of the template toolbar):** Mode for drawing a zigzag carbon chain of any length by dragging on the canvas.
 

@@ -896,8 +896,7 @@ class MainInitManager:
 
         for text, mode, tooltip in ops:
             action = QAction(text, self.host)
-            if mode != "radical":
-                action.setIcon(self._create_tool_icon(mode))
+            action.setIcon(self._create_tool_icon(mode))
             action.setCheckable(True)
             action.setToolTip(tooltip)
             action.triggered.connect(lambda c, m=mode: self.host.ui_manager.set_mode(m))
@@ -1073,22 +1072,34 @@ class MainInitManager:
         return QIcon(pixmap)
 
     def _create_tool_icon(self, mode: str, size: int = 32) -> QIcon:
-        """Generate a mouse pointer (Select) or a circled plus or minus (charge)."""
+        """Icon of the select, charge_plus, charge_minus or radical tool."""
         fg = self._get_icon_foreground_color()
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.scale(size / 32.0, size / 32.0)
+        pen = QPen(fg, 2)
 
         if mode == "select":
-            outline = [(10, 5), (10, 24.5), (14.6, 20.3), (17.7, 27.4)]
-            outline += [(20.9, 26), (17.8, 19.1), (24, 18.7)]
+            # Three dash periods a side, shifted so that a dash turns each corner.
+            pen.setDashPattern([2, 4 / 3])
+            pen.setDashOffset(1)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            painter.setPen(pen)
+            painter.drawRect(QRectF(6, 6, 20, 20))
+        elif mode == "radical":
+            font = painter.font()
+            font.setPixelSize(20)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(pen)
+            painter.drawText(QRectF(3, 4, 20, 24), Qt.AlignmentFlag.AlignCenter, "C")
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(fg))
-            painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in outline]))
+            painter.drawEllipse(QPointF(25.5, 16), 2.8, 2.8)
         else:
-            painter.setPen(QPen(fg, 2))
+            painter.setPen(pen)
             painter.drawEllipse(QPointF(16, 16), 9.5, 9.5)
             painter.drawLine(QPointF(11, 16), QPointF(21, 16))
             if mode == "charge_plus":
