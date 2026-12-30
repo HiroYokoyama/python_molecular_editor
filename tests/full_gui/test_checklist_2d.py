@@ -5,6 +5,7 @@ import math
 
 import pytest
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QMessageBox
 
 from gui_driver import RIGHT
@@ -276,6 +277,8 @@ def test_undo_and_redo_walk_through_a_drawing(gui):
         gui.tool("charge_plus")
         gui.click_atom(atom(1))
 
+    # Ctrl+Y on Windows, Ctrl+Shift+Z elsewhere
+    redo_keys = QKeySequence.StandardKey.Redo
     states = [state()]
     for step in (
         draw_atom,
@@ -293,7 +296,7 @@ def test_undo_and_redo_walk_through_a_drawing(gui):
         gui.menu("Edit", "Undo", shortcut="Ctrl+Z")
         assert state() == expected
     for expected in states[1:]:
-        gui.menu("Edit", "Redo", shortcut="Ctrl+Y")
+        gui.menu("Edit", "Redo", shortcut=redo_keys)
         assert state() == expected
 
 

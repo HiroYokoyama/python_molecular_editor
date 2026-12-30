@@ -2,7 +2,7 @@
 
 This comprehensive checklist is designed to verify that **MoleditPy** functions as documented, matches the intended design, and maintains scientific integrity.
 
-Items marked **[auto]** are tested in the real window by [`tests/full_gui`](full_gui/README.md) on Linux and Windows. Check them by hand on macOS, or when a change is about how something looks or feels.
+Items marked **[auto]** are tested in the real window by [`tests/full_gui`](full_gui/README.md) in the Linux CI. The Windows runner skips these tests when it has no OpenGL, so run them on a Windows desktop before a release. Check the items by hand on macOS, or when a change is about how something looks or feels.
 
 ## 1. Installation & Launch
 - [ ] **Package Installation**: Does the installation command (e.g., `pip install .`) execute successfully?
