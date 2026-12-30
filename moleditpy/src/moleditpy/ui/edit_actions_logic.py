@@ -45,6 +45,7 @@ from rdkit import Chem
 from .atom_item import AtomItem
 from .bond_item import BondItem
 from ..utils.constants import CLIPBOARD_MIME_TYPE, UNDO_STACK_MAX_DEPTH
+from ..core.dative_bond import dative_entry, is_dative
 from ..core.molecular_data import RS_LABELS, MolecularData, rs_entry
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
@@ -165,7 +166,7 @@ class EditActionsManager:
                 for k, v in self.host.state_manager.data.atoms.items()
             },
             "bonds": {
-                k: (v["order"], v.get("stereo", 0))
+                k: (v["order"], v.get("stereo", 0), is_dative(v))
                 for k, v in self.host.state_manager.data.bonds.items()
             },
             "_next_atom_id": self.host.state_manager.data.next_atom_id,
@@ -207,7 +208,8 @@ class EditActionsManager:
                     for k, v in last_atoms.items()
                 },
                 "bonds": {
-                    k: (v["order"], v.get("stereo", 0)) for k, v in last_bonds.items()
+                    k: (v["order"], v.get("stereo", 0), is_dative(v))
+                    for k, v in last_bonds.items()
                 },
                 "_next_atom_id": last_state.get("_next_atom_id"),
                 "mol_3d": last_state.get("mol_3d", None),
@@ -350,6 +352,7 @@ class EditActionsManager:
                             "stereo": bond_data.get(
                                 "stereo", 0
                             ),  # Also save E/Z stereochemistry info
+                            **dative_entry(bond_data),
                         }
                     )
 
@@ -494,10 +497,17 @@ class EditActionsManager:
                     or not isinstance(stereo, int)
                     or isinstance(stereo, bool)
                     or stereo not in (0, 1, 2, 3, 4)
+                    or not isinstance(bond_data.get("dative", False), bool)
                 ):
                     raise ValueError("Clipboard bond properties are invalid")
                 validated_bonds.append(
-                    {"idx1": idx1, "idx2": idx2, "order": order, "stereo": stereo}
+                    {
+                        "idx1": idx1,
+                        "idx2": idx2,
+                        "order": order,
+                        "stereo": stereo,
+                        **dative_entry(bond_data),
+                    }
                 )
 
             paste_center_pos = self.host.init_manager.view_2d.mapToScene(
@@ -534,6 +544,7 @@ class EditActionsManager:
                     bond_stereo=bond_data.get(
                         "stereo", 0
                     ),  # Restore E/Z stereochemistry information as well
+                    bond_dative=is_dative(bond_data),
                 )
 
             self.host.edit_actions_manager.push_undo_state()
@@ -1061,6 +1072,9 @@ class EditActionsManager:
         # Clear 3D model
         self.host.clear_3d_view()
         self.host.set_constraints_3d([])
+
+        # Entries of plugins that are not loaded belong to the old document
+        self.host.state_manager.reset_plugin_data()
 
         # Disable 3D features
         self.host.ui_manager.enable_3d_features(False)

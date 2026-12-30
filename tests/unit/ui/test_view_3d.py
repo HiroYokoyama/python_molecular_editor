@@ -614,6 +614,29 @@ def test_draw_molecule_3d_broken_plugin_falls_back_to_standard(
     view3d.draw_standard_3d_style.assert_called_once_with(mol)
 
 
+@pytest.mark.parametrize("registered", [True, False])
+def test_failed_or_missing_plugin_style_draws_ball_and_stick(
+    mock_parser_host, registered
+):
+    """The standard drawing knew no bonds for the name of a plugin style."""
+    view3d = _make_view3d(mock_parser_host)
+    view3d.plotter = MagicMock()
+    view3d.current_3d_style = "plugin_style"
+    broken = {"callback": MagicMock(side_effect=RuntimeError("bug"))}
+    mock_parser_host.plugin_manager.custom_3d_styles = (
+        {"plugin_style": broken} if registered else {}
+    )
+    view3d._add_3d_bond_cylinders = MagicMock()
+    view3d._add_3d_aromatic_rings = MagicMock()
+    mol = Chem.MolFromSmiles("CCO")
+    AllChem.EmbedMolecule(mol)
+
+    with patch("moleditpy.ui.view_3d_logic.pv"):
+        view3d.draw_molecule_3d(mol)
+
+    assert view3d._add_3d_bond_cylinders.call_args[0][3] == "ball_and_stick"
+
+
 def test_draw_molecule_3d_standard_when_style_not_custom(mock_parser_host):
     """A built-in style is drawn by draw_standard_3d_style."""
     view3d = _make_view3d(mock_parser_host)

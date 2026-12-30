@@ -27,6 +27,7 @@ This comprehensive checklist is designed to verify that **MoleditPy** functions 
 - [ ] **Charge Adjustment**: Do the +/- buttons adjust the formal charge, and does a right-click reset it?
 - [ ] **Radical State**: Does the Radical button toggle the number of electrons (0 -> 1 -> 2 -> 0)?
 - [ ] **Stereo Bonds**: Can single bonds be changed to Wedge or Dash representations?
+- [ ] **Dative Bonds**: Does dragging from N to Pt with the arrow button draw an arrow to Pt with NH₃ kept, and does a second click reverse it?
 - [ ] **E/Z Configuration**: Can double bonds be toggled between E/Z stereo configurations?
 
 ### Editing Tools

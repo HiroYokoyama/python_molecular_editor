@@ -195,7 +195,8 @@ class View3DManager:
                 try:
                     handler(mw, mol)
                     return True
-                except Exception:  # plugins have full app access; catch everything to keep 3D view functional
+                except (Exception, SystemExit):
+                    # plugins have full app access; catch everything to keep 3D view functional
                     logging.warning(
                         "Error in custom 3D style '%s'",
                         self.current_3d_style,
@@ -239,6 +240,9 @@ class View3DManager:
     ) -> None:
         """Render atoms, bonds, and scene annotations in current 3D style."""
         current_style = style_override if style_override else self.current_3d_style
+        if current_style not in ("ball_and_stick", "cpk", "wireframe", "stick"):
+            # A plugin style that failed or is gone
+            current_style = "ball_and_stick"
 
         # Clear measurement selection (molecule changed)
         self.host.edit_3d_manager.clear_measurement_selection()

@@ -21,9 +21,11 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import tokenize
 import zipfile
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
@@ -31,6 +33,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ..utils.constants import MOVE_DIALOG_TYPES
 from .plugin_interface import PluginContext
+
+
+def _error_text(error: BaseException) -> str:
+    """Return the message of *error*, naming those that say little themselves."""
+    return str(error) if isinstance(error, Exception) else repr(error)
 
 
 class PluginManager:
@@ -92,6 +99,8 @@ class PluginManager:
         self.main_window: Any = main_window
         # Destination of the most recent successful install_plugin call.
         self.last_installed_path: Optional[str] = None
+        # Files that call brought in and discovery will load as plugins.
+        self.last_installed_entries: List[str] = []
 
         # Registries for actions
         self.menu_actions: List[Dict[str, Any]] = []
@@ -112,6 +121,8 @@ class PluginManager:
         self.plugin_windows: Dict[
             str, Dict[str, Any]
         ] = {}  # Map of plugin_name -> {window_id -> window}
+        # Closed windows of plugin versions that a reload replaced
+        self._retired_windows: List[Any] = []
 
     def get_main_window(self) -> Any:
         """Return the current main window reference."""
@@ -202,6 +213,90 @@ class PluginManager:
             raise ValueError(f"Plugin path escapes install directory: {name!r}")
         return destination
 
+    @staticmethod
+    def _entry_points(folder: str) -> List[str]:
+        """Return the plugin files below *folder*, by the rules of discovery."""
+        entries = []
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(("__", ".")))
+            if "__init__.py" in files:
+                dirs[:] = []
+                entries.append(os.path.join(root, "__init__.py"))
+                continue
+            entries.extend(
+                os.path.join(root, name)
+                for name in sorted(files)
+                if name.endswith(".py") and not name.startswith("__")
+            )
+        return entries
+
+    @contextmanager
+    def _staging_path(self) -> Iterator[str]:
+        """Give a path to build the new files at, before anything is replaced."""
+        # Hidden, so discovery skips it, and on the drive of the plugins
+        staging_dir = tempfile.mkdtemp(prefix=".install-", dir=self.plugin_dir)
+        try:
+            yield os.path.join(staging_dir, "new")
+        finally:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+    def _exchange(self, new_path: str, dest_path: str) -> None:
+        """Move *new_path* to *dest_path*; on failure what was there stays."""
+        backup_dir = tempfile.mkdtemp(prefix=".old-", dir=self.plugin_dir)
+        old_path = os.path.join(backup_dir, "old")
+        try:
+            if os.path.lexists(dest_path):
+                os.replace(dest_path, old_path)
+            os.replace(new_path, dest_path)
+        except OSError:
+            if os.path.lexists(old_path):
+                # If this fails too, the old plugin is left in backup_dir
+                os.replace(old_path, dest_path)
+            os.rmdir(backup_dir)
+            raise
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+    def _put_in_place(self, new_path: str, dest_path: str) -> None:
+        """Install the complete copy *new_path* as *dest_path*.
+
+        A package replaces the old one but keeps its ``settings.json``. A
+        category folder is merged, so that the other plugins in it stay.
+        """
+        both_folders = (
+            os.path.isdir(new_path)
+            and os.path.isdir(dest_path)
+            and not os.path.islink(dest_path)
+        )
+        if both_folders and not os.path.exists(os.path.join(dest_path, "__init__.py")):
+            if os.path.exists(os.path.join(new_path, "__init__.py")):
+                if self._entry_points(dest_path):
+                    raise ValueError(
+                        f"The folder '{os.path.basename(dest_path)}' already holds "
+                        "other plugins. Remove them or rename the new package first."
+                    )
+            for name in sorted(os.listdir(new_path)):
+                target = os.path.join(dest_path, name)
+                if name != "settings.json" or not os.path.exists(target):
+                    self._put_in_place(os.path.join(new_path, name), target)
+            return
+
+        old_settings = os.path.join(dest_path, "settings.json")
+        if both_folders and os.path.isfile(old_settings):
+            shutil.copy2(old_settings, os.path.join(new_path, "settings.json"))
+        self._exchange(new_path, dest_path)
+
+    def _install_staged(self, new_path: str, dest_path: str) -> None:
+        """Put the staged copy in place and note the plugins it holds."""
+        if os.path.isdir(new_path):
+            entries = [
+                os.path.join(dest_path, os.path.relpath(entry, new_path))
+                for entry in self._entry_points(new_path)
+            ]
+        else:
+            entries = [dest_path]
+        self._put_in_place(new_path, dest_path)
+        self.last_installed_entries = entries
+
     def _install_zip(self, file_path: str, filename: str) -> Tuple[str, str]:
         """Validate every archive member before removing or writing plugin files.
 
@@ -236,22 +331,21 @@ class PluginManager:
                 if name:
                     self._safe_install_path(destination, name)
 
-            if os.path.exists(destination):
-                if os.path.isdir(destination):
-                    shutil.rmtree(destination)
-                else:
-                    os.remove(destination)
-            os.makedirs(destination)
-            for member, name in relative_members:
-                if not name:
-                    continue
-                target = self._safe_install_path(destination, name)
-                if name.endswith("/"):
-                    os.makedirs(target, exist_ok=True)
-                else:
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    with archive.open(member) as source, open(target, "wb") as output:
-                        shutil.copyfileobj(source, output)
+            # Unpacked aside first: a damaged archive must not cost the old plugin
+            with self._staging_path() as staged:
+                os.makedirs(staged)
+                for member, name in relative_members:
+                    if not name:
+                        continue
+                    target = self._safe_install_path(staged, name)
+                    if name.endswith("/"):
+                        os.makedirs(target, exist_ok=True)
+                    else:
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        with archive.open(member) as source:
+                            with open(target, "wb") as output:
+                                shutil.copyfileobj(source, output)
+                self._install_staged(staged, destination)
             kind = "ZIP" if nested else "Flat ZIP"
             return f"Installed package {folder} (from {kind})", destination
 
@@ -266,9 +360,13 @@ class PluginManager:
         """
         self.ensure_plugin_dir()
         self.last_installed_path = None
+        self.last_installed_entries = []
         try:
             # Handle trailing slash and normalize path
             file_path = os.path.normpath(file_path)
+            if os.path.basename(file_path) == "__init__.py":
+                # The package is its folder, not this one file
+                file_path = os.path.dirname(os.path.abspath(file_path))
             filename = os.path.basename(file_path)
             dest_path: Optional[str] = None
 
@@ -288,29 +386,23 @@ class PluginManager:
                     raise ValueError(
                         "Cannot install a package inside its source directory"
                     )
-                if os.path.exists(dest_path):
-                    # Option 1: Overwrite (remove then copy) - safer for clean install
-                    if os.path.isdir(dest_path):
-                        shutil.rmtree(dest_path)
-                    else:
-                        os.remove(dest_path)
-
                 # Copy directory, ignoring cache files
-                shutil.copytree(
-                    file_path,
-                    dest_path,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"),
-                )
+                with self._staging_path() as staged:
+                    shutil.copytree(
+                        file_path,
+                        staged,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"),
+                    )
+                    self._install_staged(staged, dest_path)
                 msg = f"Installed package {filename}"
             elif filename.lower().endswith(".zip"):
                 msg, dest_path = self._install_zip(file_path, filename)
             else:
                 # Standard file copy
                 dest_path = self._safe_install_path(self.plugin_dir, filename)
-                if os.path.exists(dest_path):
-                    if os.path.isdir(dest_path):
-                        shutil.rmtree(dest_path)
-                shutil.copy2(file_path, dest_path)
+                with self._staging_path() as staged:
+                    shutil.copy2(file_path, staged)
+                    self._install_staged(staged, dest_path)
                 msg = f"Installed {filename}"
             self.last_installed_path = dest_path
 
@@ -342,6 +434,10 @@ class PluginManager:
 
         self.ensure_plugin_dir()
         self.disabled_plugins = self._read_disabled_plugins()
+        # The new modules start empty: carry the data of the open project over
+        state_manager = getattr(self.main_window, "state_manager", None)
+        plugin_data = state_manager.collect_plugin_data() if state_manager else {}
+        self._drop_hidden_windows()
         self.plugins = []
         # Clear registries
         self.menu_actions = []
@@ -358,17 +454,16 @@ class PluginManager:
         self.after_draw_handlers = []
         self.atom_drag_handlers = []
 
-        if not os.path.exists(self.plugin_dir):
-            return []
-
+        # A missing plugin directory yields nothing here
         for root, dirs, files in os.walk(self.plugin_dir):
             # Exclude hidden and dunder directories (e.g. .git, __pycache__)
-            dirs[:] = [
+            dirs[:] = sorted(
                 d for d in dirs if not d.startswith("__") and not d.startswith(".")
-            ]
+            )
 
             # [Check] Is current dir a package (plugin body)?
-            if "__init__.py" in files:
+            # A stray __init__.py in the plugin directory itself is not one.
+            if "__init__.py" in files and root != self.plugin_dir:
                 # === Case 1: Package Plugin (Folder is the plugin) ===
 
                 # Stop recursion into this folder
@@ -394,7 +489,7 @@ class PluginManager:
                 rel_path = os.path.relpath(root, self.plugin_dir)
                 category = rel_path if rel_path != "." else ""
 
-                for filename in files:
+                for filename in sorted(files):
                     if filename.endswith(".py") and not filename.startswith("__"):
                         entry_point = os.path.join(root, filename)
                         module_name = os.path.splitext(filename)[0]
@@ -406,7 +501,22 @@ class PluginManager:
                         else:
                             self._load_single_plugin(entry_point, module_name, category)
 
+        if state_manager:
+            state_manager.restore_plugin_data(plugin_data)
         return self.plugins
+
+    def _drop_hidden_windows(self) -> None:
+        """Unregister closed plugin windows, which would go on running the old code."""
+        for windows in self.plugin_windows.values():
+            for window_id, window in list(windows.items()):
+                try:
+                    if window.isVisible():
+                        continue
+                    # Kept alive: a thread of the window may still be running
+                    self._retired_windows.append(window)
+                except (AttributeError, RuntimeError):
+                    logging.debug("Plugin window %s is gone", window_id, exc_info=True)
+                del windows[window_id]
 
     def _register_disabled_plugin(
         self, filepath: str, module_name: str, category: str
@@ -525,8 +635,11 @@ class PluginManager:
                     # Pass category to context if needed, currently not storing it in context directly but could be useful
                     try:
                         module.initialize(context)
-                    except Exception as e:  # plugins have full app access; catch everything to isolate faults
-                        status = f"Error (Init): {e}"
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as e:
+                        # plugins have full app access; catch everything, sys.exit() too, to isolate faults
+                        status = f"Error (Init): {_error_text(e)}"
                         logging.warning(
                             "Plugin %s initialize error", plugin_name, exc_info=True
                         )
@@ -536,8 +649,11 @@ class PluginManager:
                             module.autorun(self.main_window)
                         else:
                             status = "Skipped (No MW)"
-                    except Exception as e:  # plugins have full app access; catch everything to isolate faults
-                        status = f"Error (Autorun): {e}"
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as e:
+                        # plugins have full app access; catch everything, sys.exit() too, to isolate faults
+                        status = f"Error (Autorun): {_error_text(e)}"
                         logging.warning(
                             "Plugin %s autorun error", plugin_name, exc_info=True
                         )
@@ -558,7 +674,10 @@ class PluginManager:
                     }
                 )
 
-        except Exception as e:  # plugins have full app access; isolate any load failure to prevent crashing discovery
+        except KeyboardInterrupt:
+            raise
+        except BaseException as e:
+            # plugins have full app access; isolate any load failure, sys.exit() and pytest's Skipped too, to prevent crashing discovery
             logging.warning(
                 "Failed to load plugin %s: %s", module_name, e, exc_info=True
             )
@@ -625,7 +744,7 @@ class PluginManager:
                 "description": info.get("description", ""),
                 "module": None,
                 "category": category or info.get("category", ""),
-                "status": f"Error (Load): {error}",
+                "status": f"Error (Load): {_error_text(error)}",
                 "filepath": filepath,
                 "has_run": False,
             }
@@ -635,11 +754,12 @@ class PluginManager:
         """Executes the plugin's run method (Legacy manual trigger)."""
         try:
             module.run(main_window)
-        except Exception as e:  # plugins have full app access; catch everything so the error dialog can show the cause
+        except (Exception, SystemExit) as e:
+            # plugins have full app access; catch everything so the error dialog can show the cause
             QMessageBox.critical(
                 main_window,
                 "Plugin Error",
-                f"Error running plugin '{getattr(module, 'PLUGIN_NAME', 'Unknown')}':\n{e}",
+                f"Error running plugin '{getattr(module, 'PLUGIN_NAME', 'Unknown')}':\n{_error_text(e)}",
             )
 
     def rebuild_plugin_menus(self) -> None:
@@ -892,7 +1012,8 @@ class PluginManager:
                 continue
             try:
                 handler["callback"]()
-            except Exception as e:  # plugins have full app access; catch everything to prevent data loss on document reset
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to prevent data loss on document reset
                 logging.warning(
                     "Error in document reset handler for %s: %s",
                     handler["plugin"],
@@ -905,7 +1026,8 @@ class PluginManager:
         for handler in self.after_draw_handlers:
             try:
                 handler["callback"](mol)
-            except Exception as e:  # plugins have full app access; catch everything to keep the 3D view functional
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to keep the 3D view functional
                 logging.warning(
                     "Error in after-draw handler for %s: %s",
                     handler["plugin"],
@@ -923,7 +1045,8 @@ class PluginManager:
         for handler in self.atom_drag_handlers:
             try:
                 handler["callback"](event_type, atom_indices, positions)
-            except Exception as e:  # plugins have full app access; catch everything to keep the drag alive
+            except (Exception, SystemExit) as e:
+                # plugins have full app access; catch everything to keep the drag alive
                 logging.warning(
                     "Error in atom drag handler for %s: %s",
                     handler["plugin"],
@@ -967,7 +1090,8 @@ class PluginManager:
             "description": "",
         }
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
+            # Bytes: the parser honours a byte order mark or coding line
+            with open(file_path, "rb") as f:
                 tree = ast.parse(f.read())
 
             for node in tree.body:

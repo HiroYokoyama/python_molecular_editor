@@ -178,9 +178,6 @@ class ColorSettingsDialog(QDialog):
             # init_manager owns the flag; save_settings() skips a clean one.
             self.parent_window.init_manager.settings_dirty = True
 
-            # Persist to disk immediately
-            self.parent_window.init_manager.save_settings()
-
         self.parent_window.init_manager.update_cpk_colors_from_settings()
 
         # Redraw 3D scene
@@ -236,6 +233,9 @@ class ColorSettingsDialog(QDialog):
             mol = getattr(self.parent_window.view_3d_manager, "current_mol", None)
             if mol:
                 self.parent_window.view_3d_manager.draw_molecule_3d(mol)
+
+        # Persist to disk immediately
+        self.parent_window.init_manager.save_settings()
 
     def accept(self) -> None:
         """Apply changes and close the dialog."""
