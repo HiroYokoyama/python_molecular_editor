@@ -328,17 +328,18 @@ class AtomItem(QGraphicsItem):
         path = QPainterPath()
         fm = QFontMetricsF(font)
         path.addText(QPointF(rect.left(), rect.top() + fm.ascent()), font, text)
-        outline_color = QColor(255, 255, 255)
+        outline = QBrush(QColor(255, 255, 255))
         scene: Any = self.scene()
         try:
             if scene is not None:
-                outline_color = scene.backgroundBrush().color()
+                # NoBrush (a transparent export) draws no outline.
+                outline = QBrush(scene.backgroundBrush())
         except (AttributeError, RuntimeError, TypeError):
             logging.debug("R/S label outline color fallback", exc_info=True)
         stroker = QPainterPathStroker()
         stroker.setWidth(EZ_LABEL_TEXT_OUTLINE)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(outline_color)
+        painter.setBrush(outline)
         painter.drawPath(stroker.createStroke(path))
         text_color = QColor("gray")
         painter.setBrush(text_color)

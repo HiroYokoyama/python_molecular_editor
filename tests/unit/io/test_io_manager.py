@@ -499,7 +499,7 @@ class TestSave3DAsMol:
         assert out.stat().st_size > 0
 
     def test_header_line_replaced(self, qapp, tmp_path):
-        """Second line is replaced with 'MoleditPy Ver. ... 3D'."""
+        """Line 2 names MoleditPy with 3D in columns 21-22, line 3 the version."""
         io, host = self._make_io_with_mol("C")
         out = tmp_path / "header.mol"
 
@@ -511,8 +511,9 @@ class TestSave3DAsMol:
 
         lines = out.read_text(encoding="utf-8").splitlines()
         assert len(lines) > 1
-        assert "MoleditPy Ver." in lines[1]
-        assert "3D" in lines[1]
+        assert "MoleditPy" in lines[1]
+        assert lines[1][20:22] == "3D"
+        assert "MoleditPy Ver." in lines[2]
 
     def test_success_status_message(self, qapp, tmp_path):
         """Status bar shows success message after saving."""

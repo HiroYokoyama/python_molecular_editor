@@ -1155,6 +1155,47 @@ def test_export_color_stl_permission_error_reported(mock_parser_host, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "method,source",
+    [
+        ("export_stl", "export_from_3d_view_no_color"),
+        ("export_color_stl", "export_from_3d_view"),
+    ],
+)
+def test_stl_over_a_protected_file_is_an_error(
+    mock_parser_host, monkeypatch, tmp_path, method, source
+):
+    """VTK's writer returns silently, so the file is checked before."""
+    exporter = DummyExport(mock_parser_host)
+    mesh = MagicMock()
+    mesh.n_points = 10
+    setattr(exporter, source, MagicMock(return_value=mesh))
+    target = tmp_path / "locked.stl"
+    target.write_text("OLD")
+    # Not chmod: root, who may run the tests, can write to any file.
+    refuse = MagicMock(side_effect=PermissionError(13, "Permission denied"))
+    monkeypatch.setattr("moleditpy.ui.save_path.open", refuse, raising=False)
+    with patch(
+        "PySide6.QtWidgets.QFileDialog.getSaveFileName", return_value=(str(target), "")
+    ):
+        getattr(exporter, method)()
+    mesh.save.assert_not_called()
+    assert "Permission denied" in _status_messages(mock_parser_host)[-1]
+
+
+def test_failed_obj_leaves_the_old_mtl(mock_parser_host, tmp_path):
+    """The .mtl is written last, so it never belongs to another .obj."""
+    exporter = DummyExport(mock_parser_host)
+    mtl = tmp_path / "model.mtl"
+    mtl.write_text("OLD")
+    meshes = [{"mesh": MagicMock(), "color": [1, 2, 3], "name": "a"}]
+    with pytest.raises(ValueError):
+        exporter.create_multi_material_obj(
+            meshes, str(tmp_path / "no_such_dir" / "model.obj"), str(mtl)
+        )
+    assert mtl.read_text() == "OLD"
+
+
+@pytest.mark.parametrize(
     "method", ["export_from_3d_view", "export_from_3d_view_no_color"]
 )
 def test_export_skips_selection_highlights_and_hidden_actors(mock_parser_host, method):
