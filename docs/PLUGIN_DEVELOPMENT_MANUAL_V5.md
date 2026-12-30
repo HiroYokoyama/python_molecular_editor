@@ -182,6 +182,7 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **Files** | `set_current_file(path)` | Name *path* in the window title as the open file |
 | **Files** | `get_current_file()` | Path the application currently has open, or `None` |
 | **Molecule** | `current_molecule` | Get / set the active RDKit mol |
+| **Molecule** | `is_xyz_derived` | Get / set whether the bond orders of the 3D structure are unknown |
 | **Molecule** | `load_from_smiles(smiles)` | Add molecule from SMILES string |
 | **Molecule** | `show_xyz_data(xyz_text, source_name="XYZ data")` | Display XYZ text in the 3D viewer |
 | **Molecule** | `to_xyz_block()` | Export current 3D coordinates as an XYZ block |
@@ -482,6 +483,21 @@ Get or set the active RDKit molecule object.
 
 > [!NOTE]
 > `current_mol` is a shorthand alias for `current_molecule` — both are available.
+
+#### `is_xyz_derived` (Property)
+Get or set whether the bond orders of the 3D structure are unknown, as for a structure read from coordinates alone. The host then keeps **Optimize 3D** disabled, and the analysis window counts atoms instead of trusting the bonds. Comes with the release after 5.4.0.
+
+```python
+context.current_molecule = mol
+context.is_xyz_derived = True        # before the 3D features are enabled
+context.enter_3d_viewer_mode()
+```
+
+- It is a proxy for `is_xyz_derived` of the main window. Setting that directly keeps working.
+- Clearing the document (**File > New**, `clear_canvas()`) sets it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
+- Set it before `enter_3d_viewer_mode()` or `set_3d_features_enabled(True)`, which work out the state of the **Optimize 3D** button.
+- It belongs to the window, not to the molecule, so undo and project files do not keep it.
+- On an older host the assignment has no effect. If you support both, check `hasattr(context, "is_xyz_derived")` first, and otherwise set it on `context.get_main_window()`.
 
 #### Properties on the active molecule
 RDKit properties set on the 3D molecule are kept with it. An undo/redo snapshot or a saved project file keeps:
@@ -804,6 +820,7 @@ def highlight_selection(context):
 | `mw.statusBar().showMessage(m)` | `context.show_status_message(m)` |
 | `mw.push_undo_state()` | `context.push_undo_checkpoint()` |
 | `mw.current_mol` | `context.current_molecule` |
+| `mw.is_xyz_derived = True` | `context.is_xyz_derived = True` |
 | `mw.plotter.reset_camera()` | `context.reset_3d_camera()` |
 | `mw.my_tool = win` | `context.register_window("my_tool", win)` |
 | `mw.draw_molecule_3d(...)` | `context.refresh_3d_view()` or `context.draw_molecule_3d(mol)` |

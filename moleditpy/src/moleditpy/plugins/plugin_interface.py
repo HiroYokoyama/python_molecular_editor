@@ -249,6 +249,24 @@ class PluginContext:
         self.current_mol = mol
 
     @property
+    def is_xyz_derived(self) -> bool:
+        """
+        Whether the bond orders of the 3D structure are unknown.
+
+        Get or set the flag of the main window, which keeps "Optimize 3D"
+        disabled. Clearing the document resets it to False; setting
+        current_molecule does not change it.
+        """
+        return bool(getattr(self.get_main_window(), "is_xyz_derived", False))
+
+    @is_xyz_derived.setter
+    def is_xyz_derived(self, value: bool) -> None:
+        """Set the flag of the main window."""
+        mw = self.get_main_window()
+        if mw is not None:
+            mw.is_xyz_derived = value
+
+    @property
     def plotter(self) -> Any:
         """
         Returns the PyVista plotter from the MainWindow.
