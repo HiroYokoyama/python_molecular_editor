@@ -59,6 +59,8 @@ def plugins(window, monkeypatch, tmp_path):
     manager.plugin_dir = str(tmp_path / "plugins")
     manager.disabled_plugins_path = str(tmp_path / "disabled.json")
     monkeypatch.setattr(window, "plugin_manager", manager)
+    # Loading a project queues this for a plotter the stub does not have
+    monkeypatch.setattr(window.io_manager, "_plotter_view_isometric", lambda: None)
     window.edit_actions_manager.clear_all(skip_check=True)
     return manager
 
