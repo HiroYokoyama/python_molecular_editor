@@ -493,17 +493,20 @@ class ComputeManager:
             edit.constraints_3d,
             self.last_successful_optimization_method,
         )
+        before = self._before_conversion
         (
             view.current_mol,
             edit.constraints_3d,
             self.last_successful_optimization_method,
-        ) = self._before_conversion
+        ) = before
         try:
             yield
         finally:
-            view.current_mol = None
-            edit.constraints_3d = constraints
-            self.last_successful_optimization_method = method
+            # The conversion ended meanwhile if a plugin let events through.
+            if self._before_conversion is before:
+                view.current_mol = None
+                edit.constraints_3d = constraints
+                self.last_successful_optimization_method = method
 
     def halt_conversion(self, *, restore: bool = True) -> None:
         """Halt the running calculation.

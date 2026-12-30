@@ -143,6 +143,13 @@ class BondLengthDialog(GeometryBaseDialog):
         )
         group_layout.addWidget(self.both_groups_radio)
 
+        for option in (
+            self.atom1_fix_group_radio,
+            self.atom1_fix_radio,
+            self.both_groups_radio,
+        ):
+            option.toggled.connect(lambda _on: self._rebase_on_current_positions())
+
         layout.addWidget(group_box)
 
         # Buttons

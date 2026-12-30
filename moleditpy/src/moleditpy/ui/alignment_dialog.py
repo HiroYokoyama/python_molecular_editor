@@ -294,6 +294,7 @@ class AlignmentDialog(QDialog, Dialog3DPickingMixin):
 
             # Save state for Undo
             self.main_window.edit_actions_manager.push_undo_state()
+            self.main_window.edit_3d_manager.refresh_3d_edit_dialogs(moved_by=self)
 
             QMessageBox.information(
                 self,

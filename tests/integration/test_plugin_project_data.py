@@ -233,6 +233,37 @@ def test_a_plugin_that_comes_back_gets_its_unsaved_data_again(
     assert _module(plugins, "Notes").store.text == ""
 
 
+def test_unsaved_data_of_a_plugin_that_no_longer_loads_is_saved(
+    window, plugins, tmp_path
+):
+    """It was left out without a word, as if the user had disabled the plugin."""
+    path = _open(window, tmp_path, {})
+    _write(plugins, "notes", NOTES)
+    plugins.discover_plugins(window)
+    _module(plugins, "Notes").store.text = "never saved"
+    _write(plugins, "notes", "PLUGIN_NAME = 'Notes'\nraise RuntimeError('broken')")
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {"Notes": {"text": "never saved"}}
+
+
+def test_a_failed_save_does_not_put_the_data_into_the_next_one(
+    window, plugins, tmp_path, monkeypatch
+):
+    path = _open(window, tmp_path, {})
+    _write(plugins, "author", AUTHOR)
+    plugins.discover_plugins(window)
+    with monkeypatch.context() as patch:
+        patch.setattr(window.io_manager, "_write_project_json", _raise_oserror)
+        window.io_manager.save_project()
+    plugins.save_disabled_plugins({"author.py"})
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {}
+
+
+def _raise_oserror(*_args):
+    raise OSError("disk full")
+
+
 def test_reload_hands_over_nothing_that_is_already_there(window, plugins):
     """No project open, or data kept outside the module: no load handler runs."""
     _write(plugins, "notes", NOTES)

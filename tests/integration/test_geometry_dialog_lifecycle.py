@@ -576,6 +576,67 @@ def test_slider_gesture_is_one_undo_step(
     np.testing.assert_allclose(positions_of(window), first, atol=1e-6)
 
 
+def test_changing_the_option_of_bond_length_keeps_the_last_edit(window, monkeypatch):
+    install_molecule(window, monkeypatch)
+    dialog = open_tool(window, "bond_length", (0, 1))
+    dialog.distance_slider.setValue(180)
+    before = positions_of(window)
+    dialog.atom1_fix_radio.setChecked(True)
+    dialog.distance_slider.setValue(190)
+    moved = np.linalg.norm(positions_of(window) - before, axis=1) > 1e-6
+    assert np.flatnonzero(moved).tolist() == [1]
+    dialog.reject()
+
+
+def test_a_held_arrow_key_is_one_undo_step(window, monkeypatch):
+    """100 steps pushed all older work out of the undo history."""
+    install_molecule(window, monkeypatch)
+    start = positions_of(window)
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    stack = window.edit_actions_manager.undo_stack
+    slider = dialog.angle_slider
+    begin = slider.value()
+    for _ in range(5):
+        QTest.keyClick(slider, Qt.Key.Key_Right)
+    assert slider.value() == begin + 5
+    assert len(stack) == 2
+    held = positions_of(window)
+    QTest.qWait(550)
+    QTest.keyClick(slider, Qt.Key.Key_Right)
+    assert len(stack) == 3
+    window.edit_actions_manager.undo()
+    np.testing.assert_allclose(positions_of(window), held, atol=1e-6)
+    window.edit_actions_manager.undo()
+    np.testing.assert_allclose(positions_of(window), start, atol=1e-6)
+
+
+def test_steps_that_end_where_they_began_leave_the_history_alone(window, monkeypatch):
+    install_molecule(window, monkeypatch)
+    first = open_tool(window, "bond_length", (0, 1))
+    first.distance_input.setText("1.9")
+    first.apply_button.click()
+    dialog = open_tool(window, "dihedral", (0, 1, 2, 3))
+    stack = window.edit_actions_manager.undo_stack
+    before = list(stack)
+    for step in (1, -1, 1, -1):
+        slider = dialog.dihedral_slider
+        slider.setValue(slider.value() + step)
+    assert stack[: len(before)] == before
+    assert len(stack) <= len(before) + 1
+
+
+def test_the_other_open_dialogs_follow_an_edit(window, labels_in_3d):
+    labels_in_3d()
+    length = open_tool(window, "bond_length", (0, 1))
+    translation = open_tool(window, "translation", (1,))
+    translation.dx_input.setText("0.5")
+    translation.apply_translation()
+    real = np.linalg.norm(np.subtract(*positions_of(window)[:2]))
+    assert float(length.distance_input.text()) == pytest.approx(real, abs=0.001)
+    translation.reject()
+    length.reject()
+
+
 def test_align_to_plane_is_an_undo_step_at_once(window, monkeypatch):
     install_molecule(window, monkeypatch)
     window.dialog_manager.open_align_plane_dialog("xy")
@@ -873,6 +934,31 @@ def test_optimize_3d_leaves_a_typed_target_of_translation(window, labels_in_3d):
         QTest.keyClicks(box, number)
     optimize_3d(window)
     assert [box.text() for box in boxes] == ["0", "0", "1"]
+    dialog.reject()
+
+
+def test_optimize_3d_updates_the_targets_that_were_not_typed(window, labels_in_3d):
+    """Apply moved the atom back in y and z when only x had been typed."""
+    labels_in_3d()
+    dialog = open_tool(window, "translation", (1,))
+    dialog.abs_x_input.setFocus()
+    dialog.abs_x_input.selectAll()
+    QTest.keyClicks(dialog.abs_x_input, "7")
+    optimize_3d(window)
+    _x, y, z = positions_of(window)[1]
+    assert dialog.abs_x_input.text() == "7"
+    assert float(dialog.abs_y_input.text()) == pytest.approx(y, abs=1e-3)
+    assert float(dialog.abs_z_input.text()) == pytest.approx(z, abs=1e-3)
+    dialog.reject()
+
+
+def test_translation_survives_a_plugin_that_puts_in_a_smaller_molecule(
+    window, labels_in_3d
+):
+    labels_in_3d()
+    dialog = open_tool(window, "translation", (3,))
+    window.view_3d_manager.current_mol = Chem.MolFromSmiles("C")
+    dialog.refresh_after_move()
     dialog.reject()
 
 

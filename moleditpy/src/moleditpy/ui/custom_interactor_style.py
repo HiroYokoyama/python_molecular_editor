@@ -314,6 +314,7 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
         """
         try:
             self.main_window.edit_actions_manager.push_undo_state()
+            self.main_window.edit_3d_manager.refresh_3d_edit_dialogs()
         except (AttributeError, RuntimeError, TypeError, ValueError):
             logging.debug("Suppressed non-critical error", exc_info=True)
 
@@ -1198,6 +1199,7 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
                         mw.view_3d_manager.update_chiral_labels()
                         _grp_dlg.show_atom_labels()
                         mw.edit_actions_manager.push_undo_state()
+                        mw.edit_3d_manager.refresh_3d_edit_dialogs()
 
                     QTimer.singleShot(0, _deferred_group_redraw)
                 except (AttributeError, RuntimeError, TypeError, ValueError):
@@ -1350,6 +1352,7 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
                                 "Caught exception in " + __file__, exc_info=True
                             )
                         mw.edit_actions_manager.push_undo_state()
+                        mw.edit_3d_manager.refresh_3d_edit_dialogs()
 
                     QTimer.singleShot(0, _deferred_atom_redraw)
 
@@ -1493,6 +1496,7 @@ class CustomInteractorStyle(vtkInteractorStyleTrackballCamera):
                             )
                         finally:
                             mw.edit_actions_manager.push_undo_state()
+                            mw.edit_3d_manager.refresh_3d_edit_dialogs()
 
                     QTimer.singleShot(0, _deferred_rotation_redraw)
                 except (AttributeError, RuntimeError, TypeError, ValueError):

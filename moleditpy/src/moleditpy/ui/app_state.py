@@ -633,11 +633,14 @@ class StateManager:
 
         # Plugin State Persistence (Phase 3)
         plugin_data = self.collect_plugin_data()
-        self._plugins_in_project = set(plugin_data)
         if plugin_data:
             json_data["plugins"] = plugin_data
 
         return json_data
+
+    def project_written(self, json_data: Dict[str, Any]) -> None:
+        """Note which plugins have data in the project file just written."""
+        self._plugins_in_project = set(json_data.get("plugins", {}))
 
     def reset_plugin_data(self) -> None:
         """Forget the plugin entries of the previous document."""
@@ -729,7 +732,8 @@ class StateManager:
 
         The data of a plugin that is gone stays in the project only if the
         project held data of it before: it may be personal, and the plugin was
-        perhaps disabled to keep it out of the file.
+        perhaps disabled to keep it out of the file. A plugin that no longer
+        loads is not gone.
         """
         was_modified = self.has_unsaved_changes
         in_project = self._plugins_in_project
@@ -737,7 +741,12 @@ class StateManager:
             {**self._withheld_plugin_data, **plugin_data}, reloaded=True
         )
         self._plugins_in_project = in_project
-        for name in set(self._preserved_plugin_data) - in_project:
+        failed = {
+            plugin["name"]
+            for plugin in self.host.plugin_manager.plugins
+            if str(plugin.get("status")).startswith("Error")
+        }
+        for name in set(self._preserved_plugin_data) - in_project - failed:
             if name not in self._unread_plugins:
                 self._withheld_plugin_data[name] = self._preserved_plugin_data.pop(name)
         if self.has_unsaved_changes != was_modified:

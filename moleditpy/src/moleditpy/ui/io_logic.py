@@ -886,6 +886,7 @@ class IOManager:
             try:
                 json_data = self.host.state_manager.create_json_data()
                 self._write_project_json(current_path, json_data)
+                self.host.state_manager.project_written(json_data)
 
                 self.host.set_has_unsaved_changes(False)
                 self.host.state_manager.update_window_title()
@@ -917,6 +918,7 @@ class IOManager:
         try:
             json_data = self.host.state_manager.create_json_data()
             self._write_project_json(file_path, json_data)
+            self.host.state_manager.project_written(json_data)
 
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)
@@ -978,6 +980,7 @@ class IOManager:
 
             json_data = self.host.state_manager.create_json_data()
             self._write_project_json(file_path, json_data)
+            self.host.state_manager.project_written(json_data)
 
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)

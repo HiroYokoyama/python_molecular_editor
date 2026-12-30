@@ -277,10 +277,7 @@ class TranslationDialog(BasePickingDialog):
         """Populate X/Y/Z inputs with the centroid of all currently selected atoms."""
         if not self.selected_atoms:
             return
-        mol = self.main_window.view_3d_manager.current_mol
-        if mol is None:
-            return
-        conf = mol.GetConformer()
+        conf = self.mol.GetConformer()
         if conf is None:
             return
         positions = conf.GetPositions()
@@ -292,8 +289,11 @@ class TranslationDialog(BasePickingDialog):
     def refresh_after_move(self) -> None:
         """Also replace the old position of the selection, but no typed target."""
         target = (self.abs_x_input, self.abs_y_input, self.abs_z_input)
-        if not any(field.isModified() for field in target):
-            self._populate_abs_inputs_from_centroid()
+        typed = [(field, field.text()) for field in target if field.isModified()]
+        self._populate_abs_inputs_from_centroid()
+        for field, text in typed:
+            field.setText(text)
+            field.setModified(True)
         super().refresh_after_move()
 
     def _abs_clear_selection(self) -> None:
@@ -446,9 +446,8 @@ class TranslationDialog(BasePickingDialog):
                 self.abs_selection_label.setText("Click atoms to select them")
                 self.abs_apply_btn.setEnabled(False)
             else:
-                mol = self.main_window.view_3d_manager.current_mol
-                if mol is not None and self.selected_atoms:
-                    positions = mol.GetConformer().GetPositions()
+                if self.mol is not None and self.selected_atoms:
+                    positions = self.mol.GetConformer().GetPositions()
                     centroid = np.mean(
                         [positions[i] for i in self.selected_atoms], axis=0
                     )

@@ -100,8 +100,8 @@ class MoleculeScene(
             Qt.Key.Key_1: (1, 0),
             Qt.Key.Key_2: (2, 0),
             Qt.Key.Key_3: (3, 0),
-            Qt.Key.Key_4: (1, 1),  # Wedge
-            Qt.Key.Key_5: (1, 2),  # Dash
+            Qt.Key.Key_W: (1, 1),  # Wedge
+            Qt.Key.Key_D: (1, 2),  # Dash
         }
 
         self.reinitialize_items()

@@ -1094,7 +1094,9 @@ class CalculationWorker(QObject):
                 conf_id = rdDistGeom.EmbedMolecule(mol, used)
             if conf_id == -1 and clear_square_planar_tags(mol):
                 # A chelate too short to span the metal, although it is drawn so.
+                # Bending a rigid one (salen) around the metal takes many tries.
                 as_drawn = False
+                used.maxIterations = 10 * _RANDOM_COORD_TRIES  # type: ignore[assignment]
                 with suppress_log(RuntimeError, ValueError):
                     conf_id = rdDistGeom.EmbedMolecule(mol, used)
         if conf_id != -1 and tagged_arrangement_margin(mol) < 0:
