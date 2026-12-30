@@ -943,6 +943,7 @@ class KeyboardMixin:
     get_setting: Any
     hovered_item: Any
     items: Any
+    keep_stereo: Any
     key_to_bond_mode_map: Any
     key_to_symbol_map: Any
     key_to_symbol_map_shift: Any
@@ -971,6 +972,7 @@ class KeyboardMixin:
 
     def grow_carbon_from_atom(self, start_atom: Any, target_order: int = 1) -> None:
         """Bond a new carbon (or a nearby atom) to start_atom, as the 1/2/3 keys do."""
+        before = snapshot(self.data)
         new_pos_offset = self._calculate_new_atom_position(
             start_atom, DEFAULT_BOND_LENGTH, target_order
         )
@@ -991,6 +993,8 @@ class KeyboardMixin:
                 bond_order=target_order,
                 bond_stereo=0,
             )
+        # A bond the program places opposite a wedge would invert the center
+        self.keep_stereo(before)
 
         if target_order != 3:
             self.placement_direction_clockwise = not getattr(

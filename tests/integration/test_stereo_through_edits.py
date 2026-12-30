@@ -725,6 +725,45 @@ def test_copied_part_keeps_its_hand_without_the_wedged_substituent(
     _items_match_data(window)
 
 
+@pytest.mark.parametrize(
+    "smiles,center,grown",
+    [
+        ("CO[C@@H](O)F", 2, "CO[C@@](C)(O)F"),
+        ("CO[C@H](N)S", 2, "CO[C@](C)(N)S"),
+        (GLUCOSE, 6, "OC[C@H]1O[C@@H](O)[C@](C)(O)[C@@H](O)[C@@H]1O"),
+        (GLUCOSE, 8, "OC[C@H]1O[C@@H](O)[C@H](O)[C@@](C)(O)[C@@H]1O"),
+    ],
+)
+def test_grown_carbon_takes_the_place_of_the_hydrogen(window, smiles, center, grown):
+    """The program chooses the place of the new bond, so it turns no center."""
+    ids = _draw(window, _layout(smiles))
+    scene = window.init_manager.scene
+    scene.grow_carbon_from_atom(scene.atom_items[ids[center]])
+    window.edit_actions_manager.push_undo_state()
+
+    assert _to_3d(window) == _canonical(grown)
+    _items_match_data(window)
+
+
+def test_grown_carbon_takes_the_place_of_a_drawn_hydrogen(window):
+    """The carbon has five bonds until the H is removed."""
+    ids = _cross(window, "F", "Cl", None, "Br")
+    scene = window.init_manager.scene
+    hydrogen = scene.create_atom("H", QPointF(-40, -60))
+    scene.create_bond(scene.atom_items[ids[0]], scene.atom_items[hydrogen], 1, 0)
+    window.edit_actions_manager.push_undo_state()
+    before = _drawn(window)
+    assert before in ("F[C@H](Cl)Br", "F[C@@H](Cl)Br")
+
+    scene.grow_carbon_from_atom(scene.atom_items[ids[0]])
+    window.edit_actions_manager.push_undo_state()
+    window.edit_actions_manager.remove_hydrogen_atoms()
+
+    hand = before.split("[")[1].split("H")[0]
+    assert _to_3d(window) == _canonical(f"F[{hand}](C)(Cl)Br")
+    _items_match_data(window)
+
+
 def test_substituent_fused_into_the_center_gives_its_place_to_an_h(window):
     """The wedge was on the bond that the fusion takes away."""
     ids = _cross(window, "C", "N", "O", "S")

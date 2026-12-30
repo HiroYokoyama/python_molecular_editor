@@ -621,7 +621,7 @@ def test_key_1_twice_gives_a_ring_atom_two_methyls(canvas, size):
     )
 
 
-@pytest.mark.parametrize("edit", ["Delete"])
+@pytest.mark.parametrize("edit", ["Delete", "1", "click"])
 def test_edits_of_a_stereocenter_keep_its_wedge_and_letter(canvas, edit):
     """The program chooses what the drawing looks like; the hand stays."""
     symbols = ["C", "F", "Cl", "Br", "C"]
