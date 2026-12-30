@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Plugin API: `context.is_xyz_derived` reads and sets whether the bond orders of the 3D structure are unknown, which plugins so far set on the main window directly. That keeps working.
+
 ## [5.4.0] - 2026-12-10
 
 ### Fixed
