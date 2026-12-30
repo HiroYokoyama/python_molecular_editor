@@ -10,7 +10,7 @@ import sys
 import os
 import unittest
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 # Ensure moleditpy is importable
 _SRC = os.path.normpath(
@@ -188,6 +188,39 @@ def test_clear_canvas_no_crash_when_manager_missing():
     _make_context(MagicMock(spec=[])).clear_canvas()
 
 
+@pytest.mark.parametrize("cleared", [True, False])
+def test_new_document_clears_without_own_reset_handlers(cleared):
+    """new_document clears as File > New does and returns False after a cancel."""
+    mw = MagicMock()
+    mw.edit_actions_manager.clear_all.return_value = cleared
+    assert _make_context(mw).new_document() is cleared
+    mw.edit_actions_manager.clear_all.assert_called_once_with(skip_plugin="TestPlugin")
+
+
+@pytest.mark.parametrize("mw", [None, MagicMock(spec=[])])
+def test_new_document_is_false_without_a_document(mw):
+    """new_document reports False when there is no editor to clear."""
+    assert _make_context(mw).new_document() is False
+
+
+@pytest.mark.parametrize("path", ["/tmp/job.out", None])
+def test_finish_new_document_order(path):
+    """The saved mark and the title come after the history, which marks a change."""
+    mw = MagicMock()
+    _make_context(mw).finish_new_document(path)
+    assert mw.mock_calls == [
+        call.set_current_file_path(path),
+        call.edit_actions_manager.reset_history(),
+        call.set_has_unsaved_changes(False),
+        call.state_manager.update_window_title(),
+    ]
+
+
+def test_finish_new_document_no_crash_when_manager_missing():
+    """finish_new_document does not raise when edit_actions_manager is absent."""
+    _make_context(MagicMock(spec=[])).finish_new_document("/tmp/job.out")
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_set_3d_features_enabled_delegates(enabled):
     """set_3d_features_enabled delegates to ui_manager.enable_3d_features."""
@@ -266,6 +299,8 @@ class TestRefresh2dScene(unittest.TestCase):
         lambda ctx: ctx.refresh_2d_scene(),
         lambda ctx: ctx.set_current_file("/tmp/job.out"),
         lambda ctx: ctx.get_current_file(),
+        lambda ctx: ctx.new_document(),
+        lambda ctx: ctx.finish_new_document("/tmp/job.out"),
     ],
     ids=[
         "mark_project_modified",
@@ -278,6 +313,8 @@ class TestRefresh2dScene(unittest.TestCase):
         "refresh_2d_scene",
         "set_current_file",
         "get_current_file",
+        "new_document",
+        "finish_new_document",
     ],
 )
 def test_no_crash_when_mw_is_none(call):

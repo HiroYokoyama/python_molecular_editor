@@ -6,7 +6,7 @@ import pytest
 import numpy as np
 from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import QPointF
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from moleditpy.ui.edit_actions_logic import EditActionsManager
 from moleditpy.ui.atom_item import AtomItem
@@ -1383,6 +1383,18 @@ def test_document_reset_ignores_previous_calculation_result(resume):
     assert host.view_3d_manager.current_mol is None
     assert host.state_manager.data.atoms == {}
     assert compute.active_worker_ids == ({8} if resume else set())
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected", [({}, call()), ({"skip_plugin": "P"}, call(skip_plugin="P"))]
+)
+def test_document_reset_passes_the_plugin_to_skip(kwargs, expected):
+    """clear_all names the plugin whose reset handlers stay out, if there is one."""
+    host = DummyHost()
+    invoke = MagicMock()
+    host.plugin_manager = MagicMock(invoke_document_reset_handlers=invoke)
+    assert EditActionsManager(host).clear_all(skip_check=True, **kwargs)
+    assert invoke.call_args_list == [expected]
 
 
 def test_cancelled_document_reset_keeps_calculation_active():

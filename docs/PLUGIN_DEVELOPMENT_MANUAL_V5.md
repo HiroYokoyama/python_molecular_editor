@@ -177,6 +177,8 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **UI** | `set_analysis_enabled(bool)` | Enable / disable the Analysis menu action |
 | **Files** | `register_file_opener(ext, cb, priority)` | Handle a file extension (Import + CLI); return `False` to decline |
 | **Files** | `register_drop_handler(cb, priority)` | Handle drag-and-drop onto the window |
+| **Files** | `new_document()` | Offer to save unsaved work, then clear the document; `False` if cancelled |
+| **Files** | `finish_new_document(path=None)` | Make the drawn structure the saved start of the document |
 | **Files** | `set_current_file(path)` | Name *path* in the window title as the open file |
 | **Files** | `get_current_file()` | Path the application currently has open, or `None` |
 | **Molecule** | `current_molecule` | Get / set the active RDKit mol |
@@ -200,7 +202,7 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **3D** | `is_dragging_atom` | True while a 3D drag gesture is in progress |
 | **Project** | `register_save_handler(cb)` | Save plugin data to `.pmeprj` |
 | **Project** | `register_load_handler(cb)` | Restore plugin data from `.pmeprj` |
-| **Project** | `register_document_reset_handler(cb)` | Reset on File > New |
+| **Project** | `register_document_reset_handler(cb)` | Reset when the document is cleared or replaced |
 | **Settings** | `get_setting(key, default)` | Read a persisted setting |
 | **Settings** | `set_setting(key, value)` | Write a persisted setting |
 | **Windows** | `register_window(id, win)` | Keep a Qt window alive |
@@ -397,6 +399,42 @@ must call `set_current_file()` on those paths.
 Saving is unaffected: **Ctrl+S** only writes back to a `.pmeprj`, so any other
 extension recorded here falls through to *Save As* rather than being overwritten.
 
+#### `new_document()` / `finish_new_document(path=None)`
+
+Open a file as a new document, the way the built-in loaders do. Both methods
+come with the release after 5.4.0.
+
+- **`new_document()`** offers to save unsaved work, then clears the 2D and 3D
+  views, the undo history and the file name. It returns `False` if the user
+  cancels, and the open document is then unchanged. The document reset handlers
+  of the other plugins run, but not those of your own plugin, so the window that
+  is opening the file stays open. Anything else your handler does, such as
+  dropping color overrides, you must do yourself.
+- **`finish_new_document(path)`** is called once the structure is drawn. It
+  restarts the undo history from it, so Undo does not go back to the empty
+  document, records *path* as the open file (`None` for "Untitled") and marks
+  the document as saved.
+
+```python
+def open_my_format(path):
+    mol = parse(path)                # first: a bad file leaves the document alone
+    if not context.new_document():
+        return False                 # cancelled
+    context.current_molecule = mol
+    context.enter_3d_viewer_mode()
+    context.finish_new_document(path)
+```
+
+After a cancel, a **file opener** returns `False`; with `None` the host would
+name the document that stays after the file. A **drop handler** returns `True`;
+with `False` the next handler is tried and may ask again.
+
+`finish_new_document()` marks the document as saved. If your plugin built the
+structure and no file holds it, call `mark_project_modified()` afterwards.
+
+Older hosts do not have these methods. Raise your minimum MoleditPy version, or
+check `hasattr(context, "new_document")` and keep a fallback.
+
 #### `register_atom_drag_handler(callback)`
 Register a callback to receive real-time notifications during 3D atom or group dragging (single atom drag, group translate, group rotate).
 - **callback** (`Callable[[str, List[int], Dict[int, Tuple[float, float, float]]], None]`): Function receiving `(event_type, atom_indices, positions)`.
@@ -537,9 +575,10 @@ Register a callback to restore custom state from the project file.
 - **callback** (`Callable[[dict], None]`): Receives the dictionary previously saved by your save handler.
 
 #### `register_document_reset_handler(callback)`
-Register a callback to be invoked when a new document is created (**File > New**). Use this to reset your plugin's internal state when the user clears all data.
+Register a callback to be invoked when a new document is created (**File > New**) or another file replaces the document. Use this to reset your plugin's internal state when the user clears all data.
 - **callback** (`Callable[[], None]`): Function with no arguments that resets plugin state.
 - **Note**: This handler is called AFTER the main application has cleared all molecular data but BEFORE the "Cleared" message.
+- **Note**: It is not called when your own plugin starts the document with `new_document()`.
 
 ---
 
@@ -771,6 +810,7 @@ def highlight_selection(context):
 | `mw.settings.get(key)` | `context.get_setting(key)` |
 | `mw.state_manager.has_unsaved_changes = True` + `mw.state_manager.update_window_title()` | `context.mark_project_modified()` |
 | `mw.init_manager.current_file_path = p` (title never repaints) | `context.set_current_file(p)` |
+| `mw.edit_actions_manager.clear_all()` | `context.new_document()`, then `context.finish_new_document(p)` |
 | `mw.current_file_path` (not an attribute — always empty) | `context.get_current_file()` |
 | `mw.state_manager.update_realtime_info()` + `mw.edit_actions_manager.update_undo_redo_actions()` + `mw.state_manager.update_window_title()` | `context.refresh_ui()` |
 | `mw.view_3d_manager.fit_to_view()` | `context.fit_2d_view()` |

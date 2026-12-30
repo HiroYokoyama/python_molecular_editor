@@ -877,9 +877,11 @@ class PluginManager:
         """Retrieve a registered plugin window."""
         return self.plugin_windows.get(plugin_name, {}).get(window_id)
 
-    def invoke_document_reset_handlers(self) -> None:
-        """Call all registered document reset handlers."""
+    def invoke_document_reset_handlers(self, skip_plugin: Optional[str] = None) -> None:
+        """Call the registered document reset handlers, except *skip_plugin*'s."""
         for handler in self.document_reset_handlers:
+            if skip_plugin is not None and handler["plugin"] == skip_plugin:
+                continue
             try:
                 handler["callback"]()
             except Exception as e:  # plugins have full app access; catch everything to prevent data loss on document reset
