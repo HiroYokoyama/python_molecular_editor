@@ -33,6 +33,7 @@ from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from ..utils.constants import VERSION
+from ..core.dative_bond import dative_entry, without_dative_bonds
 from ..core.molecular_data import MolecularData, rs_entry
 
 
@@ -109,7 +110,11 @@ class StateManager:
             for atom_id, data in self.data.atoms.items()
         }
         bonds = {
-            key: {"order": data["order"], "stereo": data.get("stereo", 0)}
+            key: {
+                "order": data["order"],
+                "stereo": data.get("stereo", 0),
+                **dative_entry(data),
+            }
             for key, data in self.data.bonds.items()
         }
         state = {
@@ -411,6 +416,7 @@ class StateManager:
                     "atom2": atom2_id,
                     "order": bond_data["order"],
                     "stereo": bond_data.get("stereo", 0),
+                    **dative_entry(bond_data),
                 }
                 bonds_2d.append(bond_info)
 
@@ -536,10 +542,11 @@ class StateManager:
 
                     # Attempt InChI generation
                     try:
-                        inchi = Chem.MolToInchi(self.host.view_3d_manager.current_mol)
-                        inchi_key = Chem.MolToInchiKey(
+                        inchi_mol = without_dative_bonds(
                             self.host.view_3d_manager.current_mol
                         )
+                        inchi = Chem.MolToInchi(inchi_mol)
+                        inchi_key = Chem.MolToInchiKey(inchi_mol)
                         json_data["identifiers"]["inchi"] = inchi
                         json_data["identifiers"]["inchi_key"] = inchi_key
                     except (AttributeError, RuntimeError, TypeError, ValueError):

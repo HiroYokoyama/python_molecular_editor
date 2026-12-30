@@ -853,6 +853,7 @@ class MainInitManager:
             ("Single Bond", "bond_1_0", "1", "single"),
             ("Double Bond", "bond_2_0", "2", "double"),
             ("Triple Bond", "bond_3_0", "3", "triple"),
+            ("Dative Bond (donor → acceptor)", "bond_dative", "A", "dative"),
             ("Wedge Bond", "bond_1_1", "W", "wedge"),
             ("Dash Bond", "bond_1_2", "D", "dash"),
             ("Toggle R/S", "rs_label", "R", "rs_toggle"),
@@ -1023,6 +1024,20 @@ class MainInitManager:
             painter.drawLine(line)
             painter.drawLine(line.translated(offset))
             painter.drawLine(line.translated(-offset))
+        elif bond_type == "dative":
+            head = size * 0.34
+            painter.drawLine(p1, p2 - QPointF(head * 0.7, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        p2,
+                        p2 + QPointF(-head, head * 0.45),
+                        p2 + QPointF(-head * 0.8, 0),
+                        p2 + QPointF(-head, -head * 0.45),
+                    ]
+                )
+            )
         elif bond_type == "wedge":
             normal = line.unitVector().normalVector()
             offset = QPointF(normal.dx(), normal.dy()) * 5.0
