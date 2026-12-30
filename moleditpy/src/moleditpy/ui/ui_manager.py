@@ -115,10 +115,15 @@ class UIManager(QObject):
             order = int(parts[1])
             stereo = int(parts[2]) if len(parts) > 2 else 0
             self.host.set_scene_bond_properties(order, stereo)
-            stereo_text = {0: "", 1: " (Wedge)", 2: " (Dash)"}.get(stereo, "")
-            self.host.update_status_message(
-                f"Mode: Draw Bond (Order: {order}{stereo_text})"
-            )
+            if mode_str == "bond_2_5":
+                self.host.update_status_message(
+                    "Mode: Toggle E/Z (Click on a double bond: Z -> E -> none)"
+                )
+            else:
+                stereo_text = {0: "", 1: " (Wedge)", 2: " (Dash)"}.get(stereo, "")
+                self.host.update_status_message(
+                    f"Mode: Draw Bond (Order: {order}{stereo_text})"
+                )
             self.host.init_manager.view_2d.setDragMode(QGraphicsView.DragMode.NoDrag)
             self.host.init_manager.view_2d.setMouseTracking(True)
         elif mode_str == "chain":

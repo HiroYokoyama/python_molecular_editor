@@ -294,6 +294,15 @@ def test_set_mode_rs_label_status():
     )
 
 
+def test_set_mode_ez_status():
+    """The E/Z tool said it would draw a double bond."""
+    ui = _make_ui_manager()
+    ui.set_mode("bond_2_5")
+    ui.host.update_status_message.assert_called_once_with(
+        "Mode: Toggle E/Z (Click on a double bond: Z -> E -> none)"
+    )
+
+
 def test_set_mode_select_uses_rubber_band():
     ui = _make_ui_manager()
     ui.set_mode("select")

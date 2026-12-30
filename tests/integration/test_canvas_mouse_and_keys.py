@@ -532,3 +532,37 @@ def test_saving_updates_the_open_window_and_the_active_template(
     assert canvas.scene.mode == "template_user_CO"
     canvas.click(canvas.at(QPointF(0, 150)))
     assert canvas.symbols() == ["C", "N", "C", "N"]
+
+
+def test_ez_tool_leaves_ethylene_and_benzene_alone(canvas):
+    """The R/S tool refuses what is no stereocenter; this one labelled any C=C."""
+    ethylene = canvas.draw("CC", [(0, 1, 2)], [(-37, -150), (38, -150)])
+    ring = canvas.draw(
+        "CCCCCC",
+        [(i, (i + 1) % 6, 2 - i % 2) for i in range(6)],
+        [
+            (75 * math.cos(i * math.pi / 3), 75 * math.sin(i * math.pi / 3))
+            for i in range(6)
+        ],
+    )
+    steps = len(canvas.window.edit_actions_manager.undo_stack)
+    canvas.mode("bond_2_5")
+    for bond in [(ethylene[0], ethylene[1]), (ring[0], ring[1])]:
+        for act in (canvas.click, lambda at: canvas.key(Qt.Key.Key_E, at)):
+            act(canvas.at(bond))
+            assert canvas.data.bonds[bond].get("stereo", 0) == 0
+            assert canvas.scene.bond_items[bond].stereo == 0
+            message = canvas.window.statusBar().currentMessage()
+            assert message == f"C{bond[0]}=C{bond[1]} cannot be E or Z; no label set."
+    assert len(canvas.window.edit_actions_manager.undo_stack) == steps
+
+
+def test_ez_tool_takes_an_impossible_label_off(canvas):
+    """Projects of older versions can have a Z on ethylene."""
+    a, b = canvas.draw("CC", [(0, 1, 2)], [(-37, 0), (38, 0)])
+    canvas.data.bonds[(a, b)]["stereo"] = 3
+    canvas.scene.bond_items[(a, b)].set_stereo(3)
+    canvas.mode("bond_2_5")
+    canvas.click(canvas.at((a, b)))
+    assert canvas.data.bonds[(a, b)]["stereo"] == 0
+    assert canvas.scene.bond_items[(a, b)].stereo == 0
