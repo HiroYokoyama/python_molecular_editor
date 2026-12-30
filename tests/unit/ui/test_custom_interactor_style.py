@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from moleditpy.ui.custom_interactor_style import (
     _REALTIME_DRAG_MAX_ATOMS,
@@ -1776,3 +1777,26 @@ def test_group_rotation_released_at_its_start_leaves_no_rest(app, monkeypatch, f
     assert np.abs(g.positions() - before).max() > 1e-4
     g.release(start, right)
     np.testing.assert_allclose(g.positions(), before, atol=1e-9)
+
+
+@pytest.mark.parametrize("button", ["LeftButton", "RightButton"])
+def test_dialog_opened_during_a_group_drag_does_not_take_it_over(
+    app, monkeypatch, button
+):
+    """The group moves on and the drag ends as one undo step."""
+    g = _Gesture(monkeypatch, group={0, 1, 3})
+    button = Qt.MouseButton[button]
+    start = g.screen(1)
+    g.press(start, button)
+    g.move(start + [20, 0])
+    before = g.positions()
+    dialogs = g.style.main_window.edit_3d_manager.active_3d_dialogs
+    dialogs.append(SimpleNamespace(picking_enabled=True))
+    g.move(start + [50, 0])
+    g.release(start + [50, 0], button)
+    assert np.abs(g.positions() - before).max() > 0.1
+    assert g.pushed == 1
+    assert (g.events.count("start"), g.events.count("end")) == (1, 1)
+    assert g.dialog.is_dragging_group_vtk is False
+    assert g.dialog.is_rotating_group_vtk is False
+    assert g.style._find_move_dialog() is None
