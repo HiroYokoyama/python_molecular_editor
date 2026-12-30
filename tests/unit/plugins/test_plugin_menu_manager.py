@@ -691,6 +691,31 @@ class TestIntegratePluginFileOpeners:
         high.assert_called_once_with("job.xyz")
         low.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "first", [{"return_value": False}, {"side_effect": ValueError("bad")}]
+    )
+    def test_the_next_opener_of_the_plugin_gets_a_declined_file(
+        self, im, pmm, monkeypatch, first
+    ):
+        """As when the file is opened from the command line or dropped."""
+        high, low = MagicMock(**first), MagicMock(return_value=None)
+        im.host.plugin_manager.file_openers = {
+            ".xyz": [
+                {"callback": high, "plugin": "XYZPlugin", "priority": 10},
+                {"callback": low, "plugin": "XYZPlugin", "priority": -1},
+            ]
+        }
+        monkeypatch.setattr(
+            "moleditpy.ui.plugin_menu_manager.QFileDialog.getOpenFileName",
+            lambda *a, **k: ("job.xyz", ""),
+        )
+        pmm.integrate_plugin_file_openers()
+        im.import_menu.addAction.call_args[0][0].trigger()
+        high.assert_called_once_with("job.xyz")
+        low.assert_called_once_with("job.xyz")
+        assert im.current_file_path == "job.xyz"
+        im.host.statusBar.return_value.showMessage.assert_not_called()
+
 
 # ---------------------------------------------------------------------------
 # _clear_all_plugin_actions

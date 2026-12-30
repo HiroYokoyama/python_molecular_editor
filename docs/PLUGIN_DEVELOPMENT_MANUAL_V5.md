@@ -1061,7 +1061,7 @@ Click **Reload Plugins** in **Plugin > Plugin Manager...** to pick up code chang
 
 - Data of the open project is carried over: the host calls your save handler before the reload and passes the result to the load handler of the new module, unless that already returns the same data. A plugin that is disabled or removed leaves its data in the project.
 - Everything else kept in module or object variables is lost, so keep it in a setting or a file.
-- Register all persistent windows via `context.register_window()`. A window that is open during the reload stays open and goes on with the old code until it is closed; close and reopen it.
+- Register all persistent windows via `context.register_window()`. A window that is open during the reload stays open and goes on with the old code, so close it before the reload. One closed only afterwards stays registered: `get_window()` returns it until the next reload.
 
 ### 8.6 Logging & Debugging
 Use Python's standard `logging` module for all diagnostics — **never `print()`** and **never a silent `except: pass`**. The host configures the root logger at startup, so a plugin only needs to call `logging` and its output is captured automatically.
