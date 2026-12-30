@@ -26,20 +26,20 @@ All notable changes to this project are recorded here. The format follows
 - **Failing plugins no longer cost project data or saves**: data a plugin cannot read, for example from a newer version, is kept unchanged in the project. A plugin that fails while saving, or returns data that cannot be stored, no longer drops its entry or blocks every save: its last known data is written. A message names the plugin in both cases.
 - **Unsaved plugin data without a molecule**: File > New, Open and the imports now ask before dropping it, as closing the window already did.
 - Data of a missing or disabled plugin is no longer written into the next, unrelated project.
-- **Installing plugins no longer removes others**: dropping a category folder or its ZIP adds to the folder of the same name instead of replacing it; an update keeps the plugin's `settings.json`; an update that fails (damaged ZIP, password, unreadable file) leaves the installed plugin as it was; and `--install-plugin MyTool/__init__.py` installs the package `MyTool` instead of hiding all other plugins.
+- **Installing plugins no longer removes others**: dropping a category folder or its ZIP adds to the folder of the same name instead of replacing it; an update keeps the plugin's `settings.json`; an update that fails (damaged ZIP, password, unreadable file) leaves the installed plugin as it was, and one refused because of other plugins in the folder changes nothing; and `--install-plugin MyTool/__init__.py` installs the package `MyTool` instead of hiding all other plugins.
 - **`sys.exit()` in a plugin** no longer stops MoleditPy at every start, or ends it with unsaved work when it happens in a menu entry. The Plugin Manager shows the error.
 - A plugin 3D style that fails, or whose plugin was removed, is drawn as Ball & Stick instead of atoms without bonds, and its entry leaves the 3D Style menu.
 - **`settings.json` is written completely or not at all**: one value that JSON cannot store, or an interrupted write, no longer resets all settings. `context.set_setting()` raises an error for such a value.
 - Settings that were not saved: a plugin's list changed in place, a plugin setting stored while its window closes, and **Reset All** and the bond color of the CPK Colors dialog (these only at a normal exit).
 - **Reset All Settings** unchecks **Show Chiral Labels** and reports a settings file that cannot be deleted.
 - Plugin Manager: the plugins of a just installed category folder are listed one by one, so each can be disabled or removed before the reload.
-- File > Import of a plugin says so when the plugin does not read the chosen file, and uses the plugin's opener with the highest priority.
+- File > Import of a plugin says so when the plugin does not read the chosen file, and tries the plugin's openers in the order of their priority until one takes the file.
 - Command line: the value of a Qt option (`-platform xcb`, `-style fusion`) is no longer taken as the file to open, and a file that does not exist is reported.
 - Of several files dropped on the window, the first supported one is opened.
 - Plugins are loaded in the order of their names on every system.
 - The `icon` of `context.add_menu_action()` is shown, and `context.get_window()` no longer returns a closed window of the version before a plugin update.
 - **Slider edits are known to Undo and to the "unsaved changes" question at once.** With Adjust Bond Length, Angle or Dihedral open, `New` or closing the window dropped a slider edit without asking, and Undo also removed the step before it. Each slider gesture is now one undo step. The same holds for `Align to` > `Plane` and for each change to the constraint list of Constrained Optimization, which is now also saved while the dialog is open.
-- **Adjust Angle:** pressing `Apply` after a negative slider value no longer moves the arm to the mirror position; "Both arms rotate equally" no longer jumps at large negative angles; angles of 180°, below 0° or above 180° that were applied are no longer reported as "unchanged".
+- **Adjust Angle:** pressing `Apply` after a negative slider value no longer moves the arm to the mirror position; "Both arms rotate equally" no longer jumps at large negative angles; angles of 180°, below 0° or above 180° that were applied are no longer reported as "unchanged". A value of 180° stays 180° on `Apply`, here and in Adjust Dihedral; it became -180°, which could turn both ends by half a turn.
 - Changing the movement option in Adjust Angle or Adjust Dihedral no longer takes back part of the last edit.
 - `Align to` > `Axis` turns the molecule when the two atoms point exactly the wrong way, instead of only reporting success.
 - **SMILES in Molecule Analysis and in the project file follow the 3D structure.** After a stereocenter or double bond was changed in 3D, or came out inverted from a Direct conversion, they still named the other isomer, unlike the InChI beside them. A stereocenter drawn without a wedge now also has its 3D configuration in the SMILES, as it already had in the InChI.
@@ -47,6 +47,7 @@ All notable changes to this project are recorded here. The format follows
 - **Stereochemistry Check:** the red labels in the 3D view show the current configuration and return to the usual color once it matches the drawing. The window closes when the molecule is replaced; before, its red marks passed on to the same atom numbers of the next molecule.
 - **Clicks in the 3D view take the atom drawn under the cursor.** Depth was ignored, so in CPK style clicks in the middle of a visible atom often took a hidden neighbor for measurements, edit dialogs and 3D Drag.
 - With several 3D edit dialogs open, only the one opened last takes clicks and drags. Before, a drag could do nothing or move the atoms of the other dialog.
+- `Constrained Optimization` opens only once. A second window wrote its older copy of the constraint list over the changes of the first.
 - Clicking the other mouse button while a group is dragged or rotated no longer leaves the group moved without an undo step; a rotation released where it started is taken back completely.
 - STL, color STL and OBJ export no longer contain the yellow selection spheres of an open move dialog, nor hidden objects.
 - The yellow selection is visible in CPK style and with a larger ball-and-stick atom size.

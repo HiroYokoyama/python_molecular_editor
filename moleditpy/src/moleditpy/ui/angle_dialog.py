@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 from rdkit import Chem
 
-from .geometry_base_dialog import GeometryBaseDialog
+from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
 from ..core.mol_geometry import (
     adjust_bond_angle,
     calc_angle_deg,
@@ -394,7 +394,7 @@ class AngleDialog(GeometryBaseDialog):
         try:
             raw_angle = finite_float(self.angle_input.text())
             # Automatic Range Wrapping
-            new_angle = (raw_angle + 180) % 360 - 180
+            new_angle = wrap_angle(raw_angle)
 
             # Formally update the input to reflect wrapping
             self.angle_input.blockSignals(True)
@@ -490,7 +490,7 @@ class AngleDialog(GeometryBaseDialog):
 
         # Write updated positions back using inherited helper
         self._update_molecule_geometry(positions)
-        self._angle_sign = -1.0 if -180.0 < new_angle_deg < 0 else 1.0
+        self._angle_sign = -1.0 if new_angle_deg < 0 else 1.0
 
         self._warn_if_angle_not_applied(new_angle_deg, achieved)
 
