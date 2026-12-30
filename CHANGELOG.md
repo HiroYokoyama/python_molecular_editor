@@ -89,6 +89,17 @@ All notable changes to this project are recorded here. The format follows
 - A flat molecule exported as a 3D MOL file was read back as a 2D drawing, because the dimension code stood in the wrong columns of the header. The MoleditPy version is now in the comment line.
 - 2D pictures (PNG, SVG) no longer show the selection, and the E/Z and R/S labels no longer get a black outline on a transparent background.
 - `.pmeraw` files written by the old `moleditpy-linux` package open again.
+- Clean Up 2D no longer turns stereocenters drawn with a wedge or hash into the other enantiomer. The wedges are redrawn for the new layout, and a wedge beside an R/S label shows what the label says.
+- Add Hydrogens and Remove Hydrogens keep every drawn stereocenter. A wedge drawn to a hydrogen moves to another bond when that hydrogen is removed, also when it is deleted by hand.
+- R/S and E/Z labels follow an edit of elements or bonds. When a substituent is changed, deleted, fused, copied without the rest or attached with a template, a label that agreed with the drawing gets the new CIP letter, within the same undo step, and disappears when the atom is no longer a stereocenter. Before, L-alanine from SMILES extended to cysteine was built as the D isomer.
+- A label on one double bond, or a wedge next to it, no longer makes the other double bonds lose their drawn cis/trans geometry in the 3D structure, in the MOL file or in Clean Up 2D.
+- Imported double bonds are labelled with the same CIP rules that the 3D conversion uses, so for example `C/C=C(/C=C)C1CCCCC1` is no longer built as the other isomer.
+- The exported 2D MOL file shows an E/Z label that differs from the drawing.
+- Importing a 3D MOL/SDF file into the 2D editor makes a new 2D layout, as the manual says, instead of a flat projection with atoms on top of each other.
+- Importing a crowded 2D MOL file keeps the wedges of the file where newly chosen ones would lose a stereocenter (artemisinin).
+- Direct mode keeps the drawn layout when a double bond has an E/Z label, uses the wedges of molecules with 100 or more atoms and bonds, and builds the drawn enantiomer far more often for a center with an implicit hydrogen.
+- The second embedding attempt no longer fails for every molecule with an E double bond.
+- Add Hydrogens no longer puts a new hydrogen exactly on one that is already drawn.
 
 ### Documentation
 

@@ -29,7 +29,7 @@ from ..core.dative_bond import (
     parse_with_dative,
     wedge_beside_arrows,
 )
-from ..core.molecular_data import RS_LABELS
+from ..core.molecular_data import RS_LABELS, cip_ez_stereo
 
 # Scene pixels per RDKit 2D-depiction unit (one bond length is ~1.5 units).
 SCALE_FACTOR = 50.0
@@ -157,6 +157,7 @@ class StringImporterManager:
 
     def _place_mol_bonds(self, mol: Any, rdkit_idx_to_my_id: Dict[int, int]) -> None:
         """Create bonds in the 2D scene from an RDKit molecule."""
+        ez_stereo = cip_ez_stereo(mol)
         for bond in mol.GetBonds():
             b_idx, e_idx = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
             b_dir = bond.GetBondDir()
@@ -165,11 +166,7 @@ class StringImporterManager:
                 stereo = 1
             elif b_dir == Chem.BondDir.BEGINDASH:
                 stereo = 2
-            if bond.GetBondType() == Chem.BondType.DOUBLE:
-                if bond.GetStereo() == Chem.BondStereo.STEREOZ:
-                    stereo = 3
-                elif bond.GetStereo() == Chem.BondStereo.STEREOE:
-                    stereo = 4
+            stereo = ez_stereo.get(bond.GetIdx(), stereo)
 
             if b_idx in rdkit_idx_to_my_id and e_idx in rdkit_idx_to_my_id:
                 a1_id = rdkit_idx_to_my_id[b_idx]

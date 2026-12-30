@@ -30,6 +30,11 @@ from ..core.dative_bond import is_dative, points_to_acceptor
 from ..core.mol_geometry import is_problematic_valence
 from ..core.molecular_data import RS_LABELS
 from ..core.stereo_check import align_wedges_to_label, drawn_chirality
+from ..core.stereo_edit import (
+    handedness_without_hydrogens,
+    renewed_labels,
+    wedges_for_handedness,
+)
 from ..utils.constants import DEFAULT_BOND_LENGTH, SUM_TOLERANCE, VALID_ELEMENT_SYMBOLS
 
 
@@ -52,6 +57,7 @@ class TemplateMixin:
     removeItem: Any
     views: Any
     set_atom_rs_label: Any
+    apply_renewed_labels: Any
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize template placement mixin."""
@@ -742,6 +748,9 @@ class TemplateMixin:
         if not points or not atoms_data:
             return
 
+        # The template's own bonds, to read its labels without what it joins
+        own_bonds: Dict[Tuple[int, int], Dict[str, Any]] = {}
+
         # Create atoms
         atom_id_map = {}  # template id -> scene atom id
 
@@ -786,6 +795,11 @@ class TemplateMixin:
                 atom2_id = atom_id_map.get(template_atom2_id)
 
                 if atom1_id is not None and atom2_id is not None:
+                    own_bonds[(atom1_id, atom2_id)] = {
+                        "order": order,
+                        "stereo": stereo,
+                        "dative": dative,
+                    }
                     # Skip if bond already exists
                     existing_bond = None
                     if (atom1_id, atom2_id) in self.data.bonds:
@@ -805,6 +819,11 @@ class TemplateMixin:
                                 bond_stereo=stereo,
                                 bond_dative=dative,
                             )
+
+        own_atoms = {i: self.data.atoms[i] for i in atom_id_map.values()}
+        self.apply_renewed_labels(
+            renewed_labels([(own_atoms, own_bonds)], self.data.atoms, self.data.bonds)
+        )
 
         # Update atom visuals
         for atom_id in atom_id_map.values():
@@ -1751,6 +1770,16 @@ class SceneQueryMixin:
                     for b in list(atom.bonds):
                         bonds_to_delete.add(b)
 
+            handedness = handedness_without_hydrogens(
+                self.data,
+                {atom.atom_id for atom in atoms_to_delete},
+                {
+                    frozenset((bond.atom1.atom_id, bond.atom2.atom_id))
+                    for bond in bonds_to_delete
+                    if bond.atom1 and bond.atom2
+                },
+            )
+
             # Remove from scene-level item caches
             for bond in list(bonds_to_delete):
                 a1 = getattr(bond, "atom1", None)
@@ -1857,6 +1886,7 @@ class SceneQueryMixin:
             for atom in list(atoms_to_update):
                 atom.update_style()
 
+            self.restore_handedness(handedness)
             self.update_all_items()
             if self.mode.startswith("template"):
                 # The planned placement may hold a deleted atom
@@ -2085,9 +2115,36 @@ class SceneQueryMixin:
             return
         if new_key != key:
             self.rekey_bond_item(bond_item, new_key)
-            bond_item.atom1, bond_item.atom2 = bond_item.atom2, bond_item.atom1
-            bond_item.update_position()
+        # A plain bond's item may run against its sorted key, a wedge's may not
+        if new_key != key or stereo in (1, 2):
+            if bond_item.atom1.atom_id != new_key[0]:
+                bond_item.atom1, bond_item.atom2 = bond_item.atom2, bond_item.atom1
+                bond_item.update_position()
         bond_item.set_stereo(stereo)
+
+    def apply_renewed_labels(self, labels: Dict[Any, Optional[str]]) -> None:
+        """Store the R/S and E/Z letters found by renewed_labels()."""
+        for target, letter in labels.items():
+            if isinstance(target, int):
+                self.set_atom_rs_label(self.atom_items[target], letter)
+                continue
+            id1, id2 = target
+            key = (id1, id2) if (id1, id2) in self.data.bonds else (id2, id1)
+            self._set_bond_stereo_by_key(key, {"Z": 3, "E": 4}.get(letter or "", 0))
+
+    def restore_handedness(self, wanted: Dict[int, bool]) -> None:
+        """Redraw wedges and hashes so that every center reads as *wanted*.
+
+        *wanted* is drawn_handedness() from before a new layout, or before
+        hydrogens were added or removed.
+        """
+        for (begin, end), stereo in wedges_for_handedness(self.data, wanted).items():
+            if (begin, end) not in self.data.bonds:
+                self.data.bonds[(begin, end)] = self.data.bonds.pop((end, begin))
+                bond_item = self.bond_items.get((end, begin))
+                if bond_item is not None:
+                    self.rekey_bond_item(bond_item, (begin, end))
+            self._set_bond_stereo_by_key((begin, end), stereo)
 
 
 def next_rs_label(current: Optional[str]) -> Optional[str]:

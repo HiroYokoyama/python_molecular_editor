@@ -52,6 +52,7 @@ from rdkit.Chem import (
 
 from ..utils.sdf_records import read_sdf_records
 from ..utils.finite_float import finite_float
+from ..core.molecular_data import cip_ez_stereo
 from ..core.project_validation import (
     load_raw_project,
     repair_bond_orders,
@@ -62,13 +63,13 @@ from ..core.dative_bond import (
     drawn_charge,
     is_arrow,
     parse_with_dative,
-    wedge_beside_arrows,
 )
 from ..core.spin_state import (
     estimate_charge_and_multiplicity,
     record_charge_and_multiplicity,
     recorded_charge_and_multiplicity,
 )
+from ..core.stereo_edit import ez_labels_match_drawing, wedge_for_import
 from .save_path import check_writable, complete_save_path
 from .sdf_record_dialog import SdfRecordDialog
 from .string_importers import (
@@ -477,9 +478,13 @@ class IOManager:
                 from rdkit.Chem import rdDetermineBonds
 
                 mol_copy = Chem.RWMol(mol)
-                rdDetermineBonds.DetermineBonds(
-                    mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
-                )
+                try:
+                    rdDetermineBonds.DetermineBonds(
+                        mol_copy, charge=charge_val, maxIterations=MAX_BOND_ORDER_TRIES
+                    )
+                except TypeError:
+                    # An older RDKit has no limit to set
+                    rdDetermineBonds.DetermineBonds(mol_copy, charge=charge_val)
                 candidate = mol_copy.GetMol()
                 _set_prop(candidate, "_xyz_charge", charge_val)
                 return candidate
@@ -1131,12 +1136,13 @@ class IOManager:
 
             Chem.Kekulize(mol)
 
-            if mol.GetNumConformers() == 0:
+            if mol.GetNumConformers() == 0 or mol.GetConformer().Is3D():
                 rdDepictor.Compute2DCoords(mol)
 
             rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
+            mol = wedge_for_import(mol)
             conf = mol.GetConformer()
-            wedge_beside_arrows(mol)
+            ez_stereo = cip_ez_stereo(mol)
 
             self.host.ui_manager.ensure_2d_editable()
             SCALE_FACTOR = 50.0
@@ -1187,11 +1193,7 @@ class IOManager:
                     stereo = 1
                 elif b_dir == Chem.BondDir.BEGINDASH:
                     stereo = 2
-                if bond.GetBondType() == Chem.BondType.DOUBLE:
-                    if bond.GetStereo() == Chem.BondStereo.STEREOZ:
-                        stereo = 3
-                    elif bond.GetStereo() == Chem.BondStereo.STEREOE:
-                        stereo = 4
+                stereo = ez_stereo.get(bond.GetIdx(), stereo)
                 self.host.init_manager.scene.create_bond(
                     self.host.init_manager.scene.atom_items[
                         rdkit_idx_to_my_id[bond.GetBeginAtomIdx()]
@@ -1238,7 +1240,14 @@ class IOManager:
     def save_as_mol(self) -> None:
         """Save current 2D structure as MOL file."""
         try:
-            mol_block = self.host.state_manager.data.to_mol_block()
+            # The file has no field for E/Z: a label that differs from the
+            # drawing needs a layout that shows it.
+            data = self.host.state_manager.data
+            mol_block = None
+            if not ez_labels_match_drawing(data):
+                mol_block = self.host.compute_manager._ez_consistent_mol_block()
+            if not mol_block:
+                mol_block = data.to_mol_block()
             if not mol_block:
                 self.host.statusBar().showMessage("Error: No 2D data to save.")
                 return

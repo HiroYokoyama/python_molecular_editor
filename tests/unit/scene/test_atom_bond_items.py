@@ -129,6 +129,15 @@ class TestAtomItem:
         atom_item.paint(mock_painter, option, widget)
         assert mock_painter.drawEllipse.call_count >= 2
 
+    def test_paint_draws_few_dots_for_an_absurd_radical_count(self, atom_item):
+        """A project file can hold any number; drawing it must not hang."""
+        mock_painter = MagicMock()
+        mock_fm = mock_painter.fontMetrics.return_value
+        mock_fm.boundingRect.side_effect = lambda *args: TolerantQRectF(0, 0, 20, 20)
+        atom_item.radical = 100_000
+        atom_item.paint(mock_painter, MagicMock(), MagicMock())
+        assert mock_painter.drawEllipse.call_count <= 10
+
     def test_paint_selection_hover(self, atom_item):
         """Test painting logic for selection and hover highlights"""
         mock_painter = MagicMock()

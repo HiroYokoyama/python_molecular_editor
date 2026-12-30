@@ -45,6 +45,7 @@ from ..core.stereo_check import (
     find_chirality_mismatches,
     find_ez_mismatches,
 )
+from ..core.stereo_edit import ez_labels_match_drawing
 from .chirality_warning_dialog import ChiralityWarningDialog
 
 
@@ -677,12 +678,16 @@ class ComputeManager:
         QTimer.singleShot(0, self.host.init_manager.view_2d.setFocus)
 
     def _ez_consistent_mol_block(self) -> Optional[str]:
-        """MOL block whose 2D geometry encodes the editor's E/Z labels."""
+        """MOL block whose 2D geometry encodes the editor's E/Z labels.
+
+        None when the drawing already shows what the labels say: its own
+        layout is right then.
+        """
         data = self.host.state_manager.data
         if not any(b.get("stereo", 0) in (3, 4) for b in data.bonds.values()):
             return None
         stereo_mol = data.to_rdkit_mol(use_2d_stereo=False)
-        if stereo_mol is None:
+        if stereo_mol is None or ez_labels_match_drawing(data):
             return None
         try:
             # MDL carries double-bond cis/trans only in the 2D coordinates, so a

@@ -464,6 +464,21 @@ def test_angle_dialog_both_arms_turn_steadily_through_all_angles(window, monkeyp
         previous = now
 
 
+@pytest.mark.parametrize("third_x, target", [(2.0, 10), (2.0, -10), (-1.5, 170)])
+def test_both_arms_open_from_a_straight_start(window, monkeypatch, third_x, target):
+    """Arms on top of each other must not turn the same way round."""
+    from moleditpy.core.mol_geometry import calc_angle_deg
+
+    mol = install_molecule(window, monkeypatch)
+    for idx, x in enumerate([1.0, 0.0, third_x]):
+        mol.GetConformer().SetAtomPosition(idx, (x, 0.0, 0.0))
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    dialog.both_groups_radio.setChecked(True)
+    dialog.apply_geometry_update(float(target))
+    now = positions_of(window)
+    assert calc_angle_deg(now[0], now[1], now[2]) == pytest.approx(abs(target), abs=1e-4)
+
+
 @pytest.mark.parametrize("tool, count", [("angle", 3), ("dihedral", 4)])
 @pytest.mark.parametrize("end", [180, -180])
 def test_apply_after_a_slider_end_turns_nothing(window, monkeypatch, tool, count, end):

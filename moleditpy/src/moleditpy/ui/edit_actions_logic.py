@@ -47,6 +47,7 @@ from .bond_item import BondItem
 from ..utils.constants import CLIPBOARD_MIME_TYPE, UNDO_STACK_MAX_DEPTH
 from ..core.dative_bond import dative_entry, is_dative
 from ..core.molecular_data import RS_LABELS, MolecularData, rs_entry
+from ..core.stereo_edit import drawn_handedness, renewed_labels
 from ..utils.sip_isdeleted_safe import sip_isdeleted_safe
 
 
@@ -153,6 +154,8 @@ class EditActionsManager:
         if getattr(self.host, "is_restoring_state", False):
             return
 
+        self._renew_stale_labels()
+
         current_state_for_comparison = {
             "atoms": {
                 k: (
@@ -240,6 +243,18 @@ class EditActionsManager:
         self.update_implicit_hydrogens()
         self.host.state_manager.update_realtime_info()
         self.update_undo_redo_actions()
+
+    def _renew_stale_labels(self) -> None:
+        """Renew the R/S and E/Z labels that the edit since the last undo state
+        made stale, so that the change is part of the same undo step."""
+        data = self.host.state_manager.data
+        labels = renewed_labels(
+            ((state["atoms"], state["bonds"]) for state in reversed(self.undo_stack)),
+            data.atoms,
+            data.bonds,
+        )
+        if labels:
+            self.host.init_manager.scene.apply_renewed_labels(labels)
 
     def _halt_running_calculation(self) -> None:
         """Stop a calculation whose result would replace the restored state."""
@@ -362,6 +377,27 @@ class EditActionsManager:
                             **dative_entry(bond_data),
                         }
                     )
+
+            # Without the rest of the molecule a label may stand for the other
+            # configuration.
+            data = self.host.state_manager.data
+            copied_bonds = {
+                key: bond
+                for key, bond in data.bonds.items()
+                if key[0] in selected_atom_ids and key[1] in selected_atom_ids
+            }
+            renewed = renewed_labels(
+                [(data.atoms, data.bonds)],
+                {i: data.atoms[i] for i in atom_id_to_idx_map if i in data.atoms},
+                copied_bonds,
+            )
+            for i, atom in enumerate(selected_atoms):
+                if atom.atom_id in renewed:
+                    fragment_atoms[i]["rs"] = renewed[atom.atom_id]
+            for key, fragment_bond in zip(copied_bonds, fragment_bonds):
+                if frozenset(key) in renewed:
+                    letter = renewed[frozenset(key)]
+                    fragment_bond["stereo"] = {"Z": 3, "E": 4}.get(letter or "", 0)
 
             # Serialize data to a JSON byte array.
             # Each atom's rel_pos (QPointF) is stored as a plain [x, y] list so
@@ -778,6 +814,7 @@ class EditActionsManager:
                 )
                 return
 
+            handedness = drawn_handedness(self.host.state_manager.data)
             added_count = 0
             added_items = []
 
@@ -817,15 +854,12 @@ class EditActionsManager:
                 neighbor_angles = []
                 try:
                     for (a1, a2), _ in self.host.state_manager.data.bonds.items():
-                        # Collect neighboring atom angles (ignore H)
+                        # Collect neighboring atom angles
                         try:
                             if (
                                 a1 == orig_id
                                 and a2 in self.host.state_manager.data.atoms
                             ):
-                                neigh = self.host.state_manager.data.atoms[a2]
-                                if neigh.get("symbol") == "H":
-                                    continue
                                 neigh_item = (
                                     self.host.init_manager.scene.atom_items.get(a2)
                                 )
@@ -837,9 +871,6 @@ class EditActionsManager:
                                 a2 == orig_id
                                 and a1 in self.host.state_manager.data.atoms
                             ):
-                                neigh = self.host.state_manager.data.atoms[a1]
-                                if neigh.get("symbol") == "H":
-                                    continue
                                 neigh_item = (
                                     self.host.init_manager.scene.atom_items.get(a1)
                                 )
@@ -934,6 +965,8 @@ class EditActionsManager:
                         logging.warning("Failed to add H for atom %s: %s", orig_id, e)
 
             if added_count > 0:
+                # A new C-H bond opposite a wedge would invert the center
+                self.host.init_manager.scene.restore_handedness(handedness)
                 self.host.init_manager.scene.update_all_items()
                 self.host.edit_actions_manager.push_undo_state()
                 self.host.statusBar().showMessage(  # type: ignore[union-attr]
@@ -1365,6 +1398,7 @@ class EditActionsManager:
             from moleditpy.core.mol_geometry import optimize_2d_coords
 
             scene = self.host.init_manager.scene
+            handedness = drawn_handedness(self.host.state_manager.data)
             prefer_coordgen = bool(scene.get_setting("prefer_coordgen_2d", False))
             canonical_orientation = bool(
                 scene.get_setting("cleanup_canonical_orientation_2d", True)
@@ -1427,8 +1461,12 @@ class EditActionsManager:
                     with suppress_log(AttributeError, RuntimeError, TypeError):
                         bond_item.update_position()
 
+            # The wedges belong to the old layout; redraw them for the new one
+            scene.restore_handedness(handedness)
+
             # Run overlap resolution
             self.resolve_overlapping_groups()
+            scene.restore_handedness(handedness)
 
             # Update measurement labels
             self.host.edit_3d_manager.update_2d_measurement_labels()

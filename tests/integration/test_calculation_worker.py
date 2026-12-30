@@ -6,7 +6,7 @@ import time
 import pytest
 from rdkit import Chem
 import numpy as np
-from rdkit.Chem import AllChem, rdForceFieldHelpers, rdMolTransforms
+from rdkit.Chem import AllChem, rdDepictor, rdForceFieldHelpers, rdMolTransforms
 from moleditpy.ui.calculation_worker import CalculationWorker
 from moleditpy.core.mol_geometry import calculate_dihedral
 from moleditpy.core.molecular_data import MolecularData
@@ -312,6 +312,89 @@ def test_calculation_worker_direct_mode_rescales_stretched_sketch(qtbot, app):
     conf = blocker.args[0][1].GetConformer()
     p1, p2 = conf.GetAtomPosition(0), conf.GetAtomPosition(1)
     assert math.dist((p1.x, p1.y, p1.z), (p2.x, p2.y, p2.z)) == pytest.approx(1.5)
+
+
+def _direct(qtbot, block, optimize):
+    worker = CalculationWorker()
+    with qtbot.waitSignal(worker.finished, timeout=30000) as blocker:
+        worker.run_calculation(
+            block, {"conversion_mode": "direct", "do_optimize": optimize}
+        )
+    return blocker.args[0][1]
+
+
+@pytest.mark.parametrize("smiles", ["CC[C@@H](F)C(=O)O", "CC[C@H](F)C(=O)O"])
+def test_direct_mode_tilts_the_added_h_away_from_the_wedge(qtbot, app, smiles):
+    """An H on the side of the wedge left the center to chance."""
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    (wedge,) = [
+        b
+        for b in mol.GetBonds()
+        if b.GetBondDir() in (Chem.BondDir.BEGINWEDGE, Chem.BondDir.BEGINDASH)
+    ]
+    center, end = wedge.GetBeginAtomIdx(), wedge.GetEndAtomIdx()
+
+    placed = _direct(qtbot, Chem.MolToMolBlock(mol), optimize=False)
+    conf = placed.GetConformer()
+    (h_idx,) = [
+        n.GetIdx()
+        for n in placed.GetAtomWithIdx(center).GetNeighbors()
+        if n.GetAtomicNum() == 1
+    ]
+    level = conf.GetAtomPosition(center).z
+    lift = conf.GetAtomPosition(end).z - level
+    assert (conf.GetAtomPosition(h_idx).z - level) * lift < 0
+    assert (lift > 0) == (wedge.GetBondDir() == Chem.BondDir.BEGINWEDGE)
+
+    built = _direct(qtbot, Chem.MolToMolBlock(mol), optimize=True)
+    Chem.AssignStereochemistryFrom3D(built)
+    assert Chem.MolToSmiles(Chem.RemoveHs(built)) == Chem.CanonSmiles(smiles)
+
+
+@pytest.mark.parametrize("force_v3000", [False, True])
+def test_direct_mode_reads_the_wedges_of_a_large_molecule(qtbot, app, force_v3000):
+    """V2000 leaves no blank between three-digit atom and bond counts."""
+    mol = Chem.MolFromSmiles("C[C@](O)(CC)C(=O)O" + "CCO" * 40)
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    block = Chem.MolToMolBlock(mol, forceV3000=force_v3000)
+
+    conf = _direct(qtbot, block, optimize=False).GetConformer()
+
+    depths = [conf.GetAtomPosition(i).z for i in range(mol.GetNumAtoms())]
+    assert max(depths) - min(depths) > 0.5
+
+
+@pytest.mark.parametrize("smiles", ["C/C=C/C", r"C/C=C\C", "O=C(O)/C=C/c1ccccc1"])
+def test_second_embedding_attempt_works_for_e_and_z(qtbot, app, smiles):
+    """5 A between the ends of an E bond is out of reach, so the retry failed."""
+    from moleditpy.ui import calculation_worker
+
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    embed = calculation_worker.rdDistGeom.EmbedMolecule
+    results = [-1]
+
+    def first_fails(*args):
+        if len(results) == 1:
+            results.append(-1)
+            return -1
+        results.append(embed(*args))
+        return results[-1]
+
+    worker = CalculationWorker()
+    with patch.object(calculation_worker.rdDistGeom, "EmbedMolecule", first_fails):
+        with qtbot.waitSignal(worker.finished, timeout=30000) as blocker:
+            worker.run_calculation(
+                Chem.MolToMolBlock(mol), {"conversion_mode": "rdkit"}
+            )
+
+    assert results == [-1, -1, 0]
+    built = blocker.args[0][1]
+    Chem.AssignStereochemistryFrom3D(built)
+    assert Chem.MolToSmiles(Chem.RemoveHs(built)) == Chem.CanonSmiles(smiles)
 
 
 def test_calculation_worker_halt_logic(qtbot, app):

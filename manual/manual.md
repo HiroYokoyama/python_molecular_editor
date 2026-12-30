@@ -186,7 +186,8 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
     2.  Click a stereocenter atom to set its label in the order R -\> S -\> (unspecified). Right-click removes the label.
     3.  Alternatively, hover the mouse cursor over the atom and press the 'R' key (same order).
     4.  The label takes priority over the wedges and hashes at that atom: 3D conversion, the Stereo Check and MOL export all use the labelled configuration. If the atom already has wedges or hashes that read the other way, they are redrawn to match; an atom drawn with plain bonds keeps them, and the label alone sets the configuration.
-    5.  The label is shown next to the atom as "(R)" or "(S)" and is saved in project files. Clicking an atom that is not a stereocenter shows a message and sets nothing.
+    5.  When you change the elements or bonds around a labelled atom, its wedges still show the same configuration, but the letter of that configuration can change (L-alanine is S, L-cysteine R). A label that agreed with the wedges is then renewed, and removed where the atom is no longer a stereocenter. E/Z labels follow the drawn double bond in the same way.
+    6.  The label is shown next to the atom as "(R)" or "(S)" and is saved in project files. Clicking an atom that is not a stereocenter shows a message and sets nothing.
   * **E/Z Configuration of Double Bonds:**
     1.  Select the 'Toggle E/Z' button (Z⇌E icon) from the toolbar.
     2.  Click an existing double bond to toggle its stereo configuration in the order Z -\> E -\> (unspecified).
@@ -219,10 +220,10 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
 
 ### 4.6. Other Edit/View Functions
 
-  * **Clean Up 2D:** To tidy up the 2D structure, click the `Clean Up 2D` button at the bottom left or press `Ctrl+J`.
+  * **Clean Up 2D:** To tidy up the 2D structure, click the `Clean Up 2D` button at the bottom left or press `Ctrl+J`. Wedges and hashes are redrawn for the new layout, so that every stereocenter keeps its configuration.
   * **Rotate 2D...:** Select `Edit` \> `Rotate 2D...` (Ctrl+R) from the menu to open a dialog for rotating the 2D molecule by a specified angle.
-  * **Add Hydrogens:** Select `Edit` \> `Add Hydrogens` from the menu to explicitly add hydrogen atoms based on the current bonding.
-  * **Remove Hydrogens:** Select `Edit` \> `Remove Hydrogens` from the menu to remove all hydrogen atoms.
+  * **Add Hydrogens:** Select `Edit` \> `Add Hydrogens` from the menu to explicitly add hydrogen atoms based on the current bonding. Stereocenters keep their configuration; a wedge becomes a hash, or the other way round, where the new C–H bond requires it.
+  * **Remove Hydrogens:** Select `Edit` \> `Remove Hydrogens` from the menu to remove all hydrogen atoms. A wedge or hash drawn to a hydrogen moves to another bond of its stereocenter.
   * **Adjust Charge:** Select `Edit` \> `Adjust Charge` (Ctrl+E), below Remove Hydrogens, to repair invalid formal charges on B/C/N/O atoms when exactly one of -1, 0, or +1 passes RDKit's valence check (for example, four-bonded nitrogen becomes +1). Valid existing charges, radicals, unsupported elements, and ambiguous cases are preserved. Bonds and hydrogens are unchanged. Supports Undo/Redo; this does not predict protonation states or partial charges.
   * **Fuse Atoms:** Select two atoms and execute `Edit` \> `Fuse Atoms` (Ctrl+F) to fuse them into one atom. The atom with the larger atomic number survives — a carbon is removed in favour of a heteroatom heavier than carbon, a hydrogen in favour of anything heavier — and for the same element the atom drawn first survives. The removed atom's bonds are re-attached to the surviving atom. Exception: if both atoms are bonded to the same neighbour, the removed atom's bond to that neighbour is dropped, and the surviving atom's existing bond keeps its order and stereo. This joins overlapping fragments and removes duplicate atoms.
   * **Clear All:** To delete all atoms and bonds on the canvas, execute `Edit` \> `Clear All` (Ctrl+Shift+C) from the menu.
@@ -412,7 +413,7 @@ In 3D viewer mode the 2D editor is hidden, and `Convert 2D to 3D` and `Paste` do
 ### 6.3. Export
 
   * **Export \> PME Raw Format...:** Saves a copy of the project data in the legacy binary format (.pmeraw), without plugin data. The open project and its unsaved changes stay as they are.
-  * **Export \> 2D Formats \> MOL File...:** Saves the current 2D structure as a MOL file. The file is in V2000 format, or in V3000 format if the structure has a dative bond to a metal, which V2000 cannot hold.
+  * **Export \> 2D Formats \> MOL File...:** Saves the current 2D structure as a MOL file. The file is in V2000 format, or in V3000 format if the structure has a dative bond to a metal, which V2000 cannot hold. The format has no field for E/Z: if a label differs from the drawn double bond, the file gets a new 2D layout that shows the labelled configuration.
   * **Export \> 2D Formats \> PNG Image...:** Saves the current 2D Edit View content as a PNG image file. You can choose whether to make the background transparent.
   * **Export \> 2D Formats \> SVG Image...:** Saves the current 2D Edit View content as an SVG vector image file. You can choose whether to make the background transparent.
   * **Export \> 3D Formats \> MOL File...:** Saves the currently displayed 3D structure as a MOL file with 3D coordinates.

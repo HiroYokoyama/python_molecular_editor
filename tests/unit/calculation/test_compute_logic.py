@@ -1799,6 +1799,56 @@ def test_worker_mol_block_unlabelled_bond_keeps_drawn_geometry(mock_parser_host)
     assert Chem.MolToSmiles(parsed) == "C/C=C/C"
 
 
+def _hexadiene_2z4e(data, labels=(0, 0)):
+    """(2Z,4E)-hexa-2,4-diene drawn as such, with E/Z labels on the two bonds."""
+    points = [(-25, -43), (0, 0), (50, 0), (75, -43), (125, -43), (150, -86)]
+    ids = [data.add_atom("C", QPointF(*p)) for p in points]
+    for i, (order, stereo) in enumerate(
+        [(1, 0), (2, labels[0]), (1, 0), (2, labels[1]), (1, 0)]
+    ):
+        data.add_bond(ids[i], ids[i + 1], order=order, stereo=stereo)
+    return ids
+
+
+@pytest.mark.parametrize("labels", [(0, 0), (3, 0), (0, 4), (3, 4)])
+def test_worker_mol_block_label_does_not_reset_other_bonds(mock_parser_host, labels):
+    """A label on one double bond leaves the drawn geometry of the others."""
+    compute = DummyCompute(mock_parser_host)
+    _hexadiene_2z4e(compute.data, labels)
+
+    mol = compute.data.to_rdkit_mol()
+    block = ComputeManager._setup_mol_block_for_worker(compute, mol)
+
+    assert Chem.MolToSmiles(Chem.MolFromMolBlock(block)) == r"C/C=C\C=C\C"
+
+
+def test_worker_mol_block_contradicting_label_keeps_other_bonds(mock_parser_host):
+    """The layout rebuilt for a contradicting label shows the other bond as drawn."""
+    compute = DummyCompute(mock_parser_host)
+    _hexadiene_2z4e(compute.data, (0, 3))  # 4E drawn, labelled Z
+
+    block = compute._ez_consistent_mol_block()
+
+    assert Chem.MolToSmiles(Chem.MolFromMolBlock(block)) == r"C/C=C\C=C/C"
+
+
+def test_worker_mol_block_keeps_drawn_layout_when_label_agrees(mock_parser_host):
+    """Direct mode builds on the coordinates; an agreeing label changes nothing."""
+    compute = DummyCompute(mock_parser_host)
+    ids = _but2ene_drawn_trans(compute.data, 4)
+    far = compute.data.add_atom("O", QPointF(0.0, -400.0))
+
+    assert compute._ez_consistent_mol_block() is None
+    mol = compute.data.to_rdkit_mol()
+    block = ComputeManager._setup_mol_block_for_worker(compute, mol)
+
+    conf = Chem.MolFromMolBlock(block).GetConformer()
+    for i, atom_id in enumerate([*ids, far]):
+        x, y = compute.data.atoms[atom_id]["pos"]
+        point = conf.GetAtomPosition(i)
+        assert (point.x * 50, -point.y * 50) == pytest.approx((x, y), abs=0.1)
+
+
 def test_ez_block_falls_back_when_molecule_cannot_be_built(mock_parser_host):
     """An unbuildable structure must fall through, not crash the conversion."""
     compute = DummyCompute(mock_parser_host)
