@@ -41,6 +41,7 @@ python -m pytest tests/integration -v
 | **`test_fused_ring_valence.py`** | **Fused Ring Valence & Chemistry** | Integration test for chemical validity when fusing ring templates.<br>• **Valence Consistency**: Confirms fused ring systems (e.g. Naphthalene, Anthracene) maintain valid Kekulé bonding and valency without invalid hypervalent atoms. |
 | **`test_template_preview_in_editor.py`** | **Template Ghost Preview in Editor** | Integration tests for live template preview rendering in the real 2D scene.<br>• **Visual Rendering**: Validates ghost template preview positioning, bond orders, heteroatoms, and rotation angle scoring on the live canvas. |
 | **`test_atom_fusion.py`** | **Fuse Atoms** | Edit > Fuse Atoms (Ctrl+F): survivor selection, bond and stereo transfer, and action guards. |
+| **`test_stereo_through_edits.py`** | **Stereochemistry Through Edits** | Clean Up 2D, Add/Remove Hydrogens, element and bond edits, copy, templates, MOL import and export keep the drawn configuration; labels follow the CIP letter. |
 | **`test_geometry_dialog_lifecycle.py`** | **Geometry Dialog Lifecycle** | Stale geometry dialogs after a molecule is replaced, and constrained-optimization threads on close. |
 | **`test_project_load_validation.py`** | **Project Load Validation** | A malformed project file must not destroy the open document. |
 | **`test_qt_binding_selection.py`** | **Qt Binding Selection** | The app selects PySide6 before `pyvistaqt` is imported. |
