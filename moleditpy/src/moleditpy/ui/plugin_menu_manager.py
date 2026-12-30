@@ -683,8 +683,9 @@ class PluginMenuManager:
                                 if handled:
                                     break
                             if not handled:
+                                # No failure if the user kept the open document
                                 self._im.host.statusBar().showMessage(
-                                    f"{n} could not open {os.path.basename(fpath)}"
+                                    f"{os.path.basename(fpath)} was not opened by {n}"
                                 )
                                 return
                             self._im.current_file_path = fpath

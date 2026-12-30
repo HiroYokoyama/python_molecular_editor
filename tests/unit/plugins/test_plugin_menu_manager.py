@@ -647,7 +647,10 @@ class TestIntegratePluginFileOpeners:
         self._import(im, pmm, monkeypatch, MagicMock(return_value=False))
         assert im.current_file_path == "before"
         im.host.state_manager.update_window_title.assert_not_called()
-        assert "job.xyz" in im.host.statusBar.return_value.showMessage.call_args[0][0]
+        # A cancelled new_document() declines the file too: it is no failure
+        assert im.host.statusBar.return_value.showMessage.call_args[0][0] == (
+            "job.xyz was not opened by XYZPlugin"
+        )
 
     def test_a_failing_opener_is_not_claimed_and_is_reported(
         self, im, pmm, monkeypatch
