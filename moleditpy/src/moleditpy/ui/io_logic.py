@@ -52,11 +52,18 @@ from ..utils.sdf_records import read_sdf_records
 from ..utils.finite_float import finite_float
 from ..core.project_validation import (
     load_raw_project,
+    repair_bond_orders,
     validate_project_data,
     validate_raw_project_data,
 )
 from ..core.spin_state import recorded_charge_and_multiplicity
 from .sdf_record_dialog import SdfRecordDialog
+from .string_importers import (
+    IMPORT_GAP,
+    StringImporterManager,
+    drawn_bond_order,
+    import_changes,
+)
 from ..utils.constants import (
     COVALENT_RADII,
     DUMMY_XYZ_SYMBOLS,
@@ -849,6 +856,13 @@ class IOManager:
         except (json.JSONDecodeError, TypeError, ValueError, RuntimeError) as e:
             self.host.update_status_message(f"Error saving PME Project file: {e}")
 
+    @staticmethod
+    def _repair_note(count: int) -> str:
+        """Status-bar suffix naming bonds that repair_bond_orders made single."""
+        if not count:
+            return ""
+        return f" ({count} bond(s) of unsupported type now drawn as single)"
+
     def load_json_data(self, file_path: Optional[str] = None) -> None:
         """Load PME Project (.pmeprj) file."""
         if not self.host.state_manager.check_unsaved_changes():
@@ -886,6 +900,7 @@ class IOManager:
                 )
                 return
 
+            repaired = repair_bond_orders(json_data)
             validate_project_data(json_data)
             if not self.host.edit_actions_manager.clear_all(skip_check=True):
                 return
@@ -905,7 +920,9 @@ class IOManager:
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)
             self.host.update_window_title()
-            self.host.statusBar().showMessage(f"PME Project loaded from {file_path}")
+            self.host.statusBar().showMessage(
+                f"PME Project loaded from {file_path}" + self._repair_note(repaired)
+            )
 
             # Reset camera/zoom after drawing
             QTimer.singleShot(50, self.host, self._plotter_view_isometric)
@@ -1021,7 +1038,8 @@ class IOManager:
                     v["pos"].y() if hasattr(v["pos"], "y") else v["pos"][1]
                     for v in existing_atoms.values()
                 ) / len(existing_atoms)
-                place_center = QPointF(max_x + 80.0, avg_y)
+                left_extent = StringImporterManager._left_extent(mol)
+                place_center = QPointF(max_x + IMPORT_GAP + left_extent, avg_y)
             else:
                 place_center = self.host.init_manager.view_2d.mapToScene(
                     self.host.init_manager.view_2d.viewport().rect().center()
@@ -1035,6 +1053,7 @@ class IOManager:
                 sum(p.y for p in positions) / len(positions) if positions else 0.0
             )
 
+            changes = import_changes(mol)
             rdkit_idx_to_my_id = {}
             for i in range(mol.GetNumAtoms()):
                 atom = mol.GetAtomWithIdx(i)
@@ -1068,11 +1087,15 @@ class IOManager:
                     self.host.init_manager.scene.atom_items[
                         rdkit_idx_to_my_id[bond.GetEndAtomIdx()]
                     ],
-                    bond_order=int(bond.GetBondTypeAsDouble()),
+                    bond_order=drawn_bond_order(bond),
                     bond_stereo=stereo,
                 )
 
-            self.host.statusBar().showMessage(f"Successfully imported {file_path}")
+            self.host.statusBar().showMessage(
+                f"Imported {os.path.basename(file_path)} with changes: {changes}"
+                if changes
+                else f"Successfully imported {file_path}"
+            )
             self.host.init_manager.scene.update_all_items()
             self.host.edit_actions_manager.push_undo_state()
             QTimer.singleShot(100, self.host, self.host.view_3d_manager.fit_to_view)
@@ -1384,6 +1407,7 @@ class IOManager:
             # Unpickle before clearing, so an unreadable file keeps the document.
             with open(file_path, "rb") as f:
                 loaded_data = load_raw_project(f)
+            repaired = repair_bond_orders(loaded_data)
             validate_raw_project_data(loaded_data)
             if not self.host.edit_actions_manager.clear_all(skip_check=True):
                 return
@@ -1393,7 +1417,9 @@ class IOManager:
             self.host.set_has_unsaved_changes(False)
             self.host.set_current_file_path(file_path)
             self.host.update_window_title()
-            self.host.statusBar().showMessage(f"Project loaded from {file_path}")
+            self.host.statusBar().showMessage(
+                f"Project loaded from {file_path}" + self._repair_note(repaired)
+            )
 
             # Reset camera/zoom after drawing
             QTimer.singleShot(50, self.host, self._plotter_view_isometric)

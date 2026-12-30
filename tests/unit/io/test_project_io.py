@@ -1288,3 +1288,33 @@ def test_load_raw_project_refuses_a_global_other_than_point_tuple():
     payload = pickle.dumps({"atoms": {}, "hook": os.path.join})
     with pytest.raises(pickle.UnpicklingError, match="may not reference"):
         load_raw_project(io.BytesIO(payload))
+
+
+@pytest.mark.parametrize(
+    "module", ["moleditpy.core.molecular_data", "moleditpy_linux.core.molecular_data"]
+)
+def test_load_raw_project_accepts_point_tuple_of_both_packages(module):
+    """Files of the former moleditpy-linux package name the class there."""
+    import io
+
+    from moleditpy.core.molecular_data import PointTuple
+    from moleditpy.core.project_validation import load_raw_project
+
+    payload = (
+        pickle.PROTO
+        + b"\x02"
+        + pickle.GLOBAL
+        + f"{module}\nPointTuple\n".encode()
+        + pickle.MARK
+        + pickle.BININT1
+        + b"\x01"
+        + pickle.BININT1
+        + b"\x02"
+        + pickle.TUPLE
+        + pickle.TUPLE1
+        + pickle.NEWOBJ
+        + pickle.STOP
+    )
+    point = load_raw_project(io.BytesIO(payload))
+    assert type(point) is PointTuple
+    assert point == (1, 2)

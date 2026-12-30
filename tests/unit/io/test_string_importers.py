@@ -556,3 +556,44 @@ def test_rs_labelling_failure_still_loads(mock_parser_host, caplog):
     assert _rs_labels(data) == {}
     assert _last_status(mock_parser_host) == "Successfully loaded from SMILES."
     assert "CIP labelling of the imported molecule failed" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "smiles,changes",
+    [
+        ("CO~[Fe]", "drawn as single bond: O2-Fe3"),
+        ("[Re]$[Re]", "drawn as single bond: Re1-Re2"),
+        (
+            "[NH3]->[Pt](Cl)(Cl)<-[NH3]",
+            "hydrogen count changed at N1 (3 to 2), N5 (3 to 2)",
+        ),
+        ("[H][Rh]Cl", "hydrogen count changed at Rh1 (1 to 0)"),
+    ],
+)
+def test_smiles_import_names_what_the_drawing_cannot_keep(
+    mock_parser_host, smiles, changes
+):
+    """The atoms concerned are in the final message; every bond is drawable."""
+    data = _load_and_get_data(mock_parser_host, "load_from_smiles", smiles)
+    assert (
+        _last_status(mock_parser_host) == f"Loaded from SMILES with changes: {changes}"
+    )
+    assert {bond["order"] for bond in data.bonds.values()} <= {1, 2, 3}
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C1=CC=N(->[Cu+2])C=C1",
+        "CN(C)(C)->[Zn+2]",
+        "[C-]#[O+]->[Fe]",
+        "[NH3+][B-](F)(F)F",
+        "c1ccc2[nH]ccc2c1",
+        "C[CH2]",
+        "C[Mg]Br",
+        "[H][H]",
+    ],
+)
+def test_smiles_import_of_what_can_be_drawn_reports_no_change(mock_parser_host, smiles):
+    _load_and_get_data(mock_parser_host, "load_from_smiles", smiles)
+    assert _last_status(mock_parser_host) == "Successfully loaded from SMILES."

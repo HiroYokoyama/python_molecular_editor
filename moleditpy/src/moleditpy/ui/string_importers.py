@@ -13,7 +13,7 @@ DOI: 10.5281/zenodo.17268532
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 # RDKit imports (explicit to satisfy flake8 and used features)
 from rdkit import Chem
@@ -29,6 +29,71 @@ from ..core.molecular_data import RS_LABELS
 SCALE_FACTOR = 50.0
 # Horizontal gap between an imported molecule and the atoms already drawn.
 IMPORT_GAP = 80.0
+
+
+# Atoms or bonds named in one import message.
+MAX_NAMED = 8
+
+
+def _name_list(names: List[str]) -> str:
+    """Join names, shortened to MAX_NAMED."""
+    rest = len(names) - MAX_NAMED
+    more = f" and {rest} more" if rest > 0 else ""
+    return ", ".join(names[:MAX_NAMED]) + more
+
+
+def drawn_bond_order(bond: Any) -> int:
+    """Order to draw *bond* with; a type the editor lacks becomes a single bond."""
+    return {Chem.BondType.DOUBLE: 2, Chem.BondType.TRIPLE: 3}.get(bond.GetBondType(), 1)
+
+
+def import_changes(mol: Any) -> str:
+    """What the 2D editor cannot keep of a kekulized *mol*, or "".
+
+    It stores element, charge, radicals and bonds of order 1 to 3. Hydrogen
+    counts are derived again, which goes wrong for metal hydrides. Atoms are
+    numbered from 1 in the source's order.
+    """
+
+    def _name(atom: Any) -> str:
+        """Element and number of an atom."""
+        return f"{atom.GetSymbol()}{atom.GetIdx() + 1}"
+
+    drawn = Chem.RWMol()
+    for atom in mol.GetAtoms():
+        copy = Chem.Atom(atom.GetAtomicNum())
+        copy.SetFormalCharge(atom.GetFormalCharge())
+        copy.SetNumRadicalElectrons(atom.GetNumRadicalElectrons())
+        drawn.AddAtom(copy)
+    single = []
+    atoms_at_single: Set[int] = set()
+    for bond in mol.GetBonds():
+        begin, end = bond.GetBeginAtom(), bond.GetEndAtom()
+        order = drawn_bond_order(bond)
+        drawn.AddBond(begin.GetIdx(), end.GetIdx(), Chem.BondType.values[order])
+        if order == 1 and bond.GetBondTypeAsDouble() != 1.0:
+            single.append(f"{_name(begin)}-{_name(end)}")
+            atoms_at_single.update((begin.GetIdx(), end.GetIdx()))
+    try:
+        Chem.SanitizeMol(drawn)
+    except (RuntimeError, ValueError):
+        logging.debug("The imported molecule is invalid as drawn", exc_info=True)
+        drawn.UpdatePropertyCache(strict=False)
+
+    hydrogens = [
+        f"{_name(a)} ({a.GetTotalNumHs()} to {b.GetTotalNumHs()})"
+        for a, b in zip(mol.GetAtoms(), drawn.GetAtoms())
+        if a.GetTotalNumHs() != b.GetTotalNumHs() and a.GetIdx() not in atoms_at_single
+    ]
+    notes = [
+        f"{text} {_name_list(names)}"
+        for text, names in (
+            ("hydrogen count changed at", hydrogens),
+            ("drawn as single bond:", single),
+        )
+        if names
+    ]
+    return "; ".join(notes)
 
 
 # --- Classes ---
@@ -86,7 +151,6 @@ class StringImporterManager:
         """Create bonds in the 2D scene from an RDKit molecule."""
         for bond in mol.GetBonds():
             b_idx, e_idx = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
-            b_type = bond.GetBondTypeAsDouble()
             b_dir = bond.GetBondDir()
             stereo = 0
             if b_dir == Chem.BondDir.BEGINWEDGE:
@@ -105,7 +169,10 @@ class StringImporterManager:
                 a1_item = self.host.init_manager.scene.atom_items[a1_id]
                 a2_item = self.host.init_manager.scene.atom_items[a2_id]
                 self.host.init_manager.scene.create_bond(
-                    a1_item, a2_item, bond_order=int(b_type), bond_stereo=stereo
+                    a1_item,
+                    a2_item,
+                    bond_order=drawn_bond_order(bond),
+                    bond_stereo=stereo,
                 )
 
     def _label_stereocenters(
@@ -179,6 +246,7 @@ class StringImporterManager:
     def _add_to_scene(self, mol: Any, source: str) -> None:
         """Draw a prepared *mol* right of any existing atoms; *source* names the format."""
         try:
+            changes = import_changes(mol)
             place_center = self._placement_center(self._left_extent(mol))
             rdkit_idx_to_my_id = self._place_mol_atoms(
                 mol, mol.GetConformer(), place_center
@@ -186,7 +254,11 @@ class StringImporterManager:
             self._place_mol_bonds(mol, rdkit_idx_to_my_id)
             self._label_stereocenters(mol, rdkit_idx_to_my_id)
 
-            self.host.statusBar().showMessage(f"Successfully loaded from {source}.")
+            self.host.statusBar().showMessage(
+                f"Loaded from {source} with changes: {changes}"
+                if changes
+                else f"Successfully loaded from {source}."
+            )
             self.host.init_manager.scene.update_all_items()
             self.host.edit_actions_manager.push_undo_state()
             QTimer.singleShot(0, self.host.view_3d_manager.fit_to_view)

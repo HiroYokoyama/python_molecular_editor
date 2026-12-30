@@ -91,3 +91,32 @@ def _assert_failed_load_keeps_document(
     assert next(iter(scene.atom_items.values())).symbol == "N"
     reset.assert_not_called()
     report.assert_called_once()
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_project_with_an_undrawable_bond_order_opens_again(
+    window, monkeypatch, tmp_path, raw
+):
+    """Before 5.5.0 the import wrote order 0 for a bond of type "any"."""
+    scene = window.init_manager.scene
+    iron = scene.create_atom("Fe", QPointF(0, 0))
+    nitrogen = scene.create_atom("N", QPointF(75, 0))
+    scene.create_bond(
+        scene.atom_items[iron], scene.atom_items[nitrogen], bond_order=0, bond_stereo=0
+    )
+    path = tmp_path / ("old.pmeraw" if raw else "old.pmeprj")
+    monkeypatch.setattr(
+        "moleditpy.ui.io_logic.QFileDialog.getSaveFileName",
+        lambda *a, **k: (str(path), ""),
+    )
+    monkeypatch.setattr(window.io_manager, "_confirm_pickle_load", lambda _: True)
+    if raw:
+        window.io_manager.save_raw_data()
+    else:
+        window.io_manager.save_project_as()
+    assert window.edit_actions_manager.clear_all(skip_check=True)
+
+    window.io_manager.open_project_file(str(path))
+    bonds = window.state_manager.data.bonds
+    assert [bond["order"] for bond in bonds.values()] == [1]
+    assert "1 bond(s) of unsupported type" in window.statusBar().currentMessage()
