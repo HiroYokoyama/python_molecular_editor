@@ -293,7 +293,8 @@ class StateManager:
 
         if loaded_data.get("is_3d_viewer_mode", False):
             self.host.ui_manager.enter_3d_viewer_mode()
-            self.host.statusBar().showMessage("Project loaded in 3D Viewer Mode.")  # type: ignore[union-attr]
+            if not getattr(self.host, "is_restoring_state", False):
+                self.host.statusBar().showMessage("Project loaded in 3D Viewer Mode.")  # type: ignore[union-attr]
         else:
             self.host.ui_manager.restore_ui_for_editing()
             # Enable 3D edit features even in 2D editor mode if 3D molecule exists

@@ -58,6 +58,7 @@ def test_first_edit_undo_restores_imported_geometry(window, monkeypatch, source)
         mol.GetConformer().SetAtomPosition(i, pos)
     window.edit_actions_manager.push_undo_state()
     window.edit_actions_manager.undo()
+    assert "loaded" not in window.statusBar().currentMessage()  # nothing was
     np.testing.assert_allclose(
         window.current_mol.GetConformer().GetPositions(), original
     )
