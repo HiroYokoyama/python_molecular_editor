@@ -593,13 +593,24 @@ class MainInitManager:
             text = json.dumps(self.settings, indent=4)
             destination = os.path.realpath(self.settings_file)
             temporary_path = f"{destination}.tmp"
-            with open(temporary_path, "w", encoding="utf-8") as f:
-                f.write(text)
-                f.flush()
-                os.fsync(f.fileno())
-            if os.path.exists(destination):
-                shutil.copymode(destination, temporary_path)
-            os.replace(temporary_path, destination)
+            try:
+                # Private from the start: the settings file may be so
+                with open(
+                    temporary_path,
+                    "w",
+                    encoding="utf-8",
+                    opener=lambda path, flags: os.open(path, flags, 0o600),
+                ) as f:
+                    f.write(text)
+                    f.flush()
+                    os.fsync(f.fileno())
+                if os.path.exists(destination):
+                    shutil.copymode(destination, temporary_path)
+                os.replace(temporary_path, destination)
+            except OSError:
+                if os.path.exists(temporary_path):
+                    os.remove(temporary_path)
+                raise
             self.settings_dirty = False
             self.host.initial_settings = copy.deepcopy(self.settings)
         except (AttributeError, RuntimeError, ValueError, TypeError, OSError) as e:
