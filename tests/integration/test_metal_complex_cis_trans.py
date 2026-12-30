@@ -7,12 +7,14 @@ code under test.
 
 import itertools
 import math
+import random
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QPointF
 from rdkit import Chem
+from rdkit.Chem import rdDepictor
 
 from moleditpy.ui.calculation_worker import CalculationWorker
 
@@ -209,3 +211,43 @@ def test_import_of_a_3d_file_keeps_cis(qtbot, window, tmp_path):
         assert {
             frozenset(data.atoms[i]["symbol"] for i in pair) for pair in pairs
         } == drawn
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_bulky_neighbors_stay_neighbors(qtbot, seed):
+    """RDKit put the phosphines of cis Ir(CO)Cl(PPh3)2 opposite, unnoticed."""
+    ph3p = "P(c1ccccc1)(c1ccccc1)c1ccccc1"
+    mol = Chem.MolFromSmiles(f"Cl[Ir](<-{ph3p})(<-{ph3p})<-[C-]#[O+]")
+    order = list(range(mol.GetNumAtoms()))
+    random.Random(seed).shuffle(order)
+    mol = Chem.RenumberAtoms(mol, order)
+    rdDepictor.Compute2DCoords(mol)
+    metal = next(a for a in mol.GetAtoms() if a.GetSymbol() == "Ir")
+    ligands = [a.GetIdx() for a in metal.GetNeighbors()]
+    conf = mol.GetConformer()
+    worker = CalculationWorker()
+    messages = []
+    worker.status_update.connect(messages.append)
+    with qtbot.waitSignal(worker.finished, timeout=60000) as done:
+        worker.run_calculation(
+            Chem.MolToMolBlock(mol),
+            {"conversion_mode": "rdkit", "optimization_method": "UFF_RDKIT"},
+        )
+    drawn = _opposite(conf.GetPositions(), metal.GetIdx(), ligands)
+    built = done.args[0][1].GetConformer().GetPositions()
+    assert _opposite(built, metal.GetIdx(), ligands) == drawn
+    assert "not as drawn" not in messages[-1]
+
+
+def test_an_arrangement_that_cannot_be_built_is_named(qtbot, monkeypatch):
+    monkeypatch.setattr(
+        "moleditpy.ui.calculation_worker.tagged_arrangement_margin", lambda mol: -1.0
+    )
+    mol = Chem.MolFromSmiles("N->[Pt](<-N)(Cl)Cl")
+    rdDepictor.Compute2DCoords(mol)
+    worker = CalculationWorker()
+    messages = []
+    worker.status_update.connect(messages.append)
+    with qtbot.waitSignal(worker.finished, timeout=60000):
+        worker.run_calculation(Chem.MolToMolBlock(mol), {"conversion_mode": "rdkit"})
+    assert "ligands at Pt not as drawn" in messages[-1]

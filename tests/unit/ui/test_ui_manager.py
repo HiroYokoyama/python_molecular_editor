@@ -182,9 +182,6 @@ def test_window_destruction_deletes_ui_manager_and_active_watchdog(qapp, monkeyp
     qapp.processEvents()
 
 
-from unittest.mock import patch
-
-
 # ---------------------------------------------------------------------------
 # set_mode branches
 # ---------------------------------------------------------------------------

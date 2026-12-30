@@ -640,10 +640,10 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
                 self._untyped_note = fix_unsupported_atoms(
                     ff,
                     optimization_mol,
-                    [
-                        (atoms[0], atoms[-1])
-                        for _type, atoms, *_rest in self.constraints
-                    ],
+                    self.constraints,
+                    self.main_window.init_manager.settings.get(
+                        "freeze_metals_uff", True
+                    ),
                 )
 
         except (AttributeError, RuntimeError, ValueError, TypeError) as e:

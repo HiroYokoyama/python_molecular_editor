@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
         self.dihedral_action: Any
         self.constrained_opt_action: Any
         self.intermolecular_rdkit_action: Any
+        self.freeze_metals_uff_action: Any
         self.atom_id_to_rdkit_idx_map: dict[int, int]
 
         # Initialize ad-hoc attributes at startup.
@@ -112,6 +113,7 @@ class MainWindow(QMainWindow):
         self.dihedral_action = None
         self.constrained_opt_action = None
         self.intermolecular_rdkit_action = None
+        self.freeze_metals_uff_action = None
         self.atom_id_to_rdkit_idx_map = {}
 
         self.export_manager = ExportManager(self)
