@@ -4,7 +4,7 @@ import json
 import math
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QLineF, QPoint, QPointF, Qt
 from PySide6.QtGui import QCursor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QGraphicsLineItem
@@ -595,3 +595,25 @@ def test_one_atom_with_too_many_bonds_keeps_the_h_of_the_others(canvas):
     counts = {i: a.implicit_h_count for i, a in canvas.scene.atom_items.items()}
     assert counts == {water: 2, **dict(zip(ids, [0, 3, 3, 3, 3, 2]))}
     assert [i for i, a in canvas.scene.atom_items.items() if a.has_problem] == [ids[0]]
+
+
+@pytest.mark.parametrize("size", [3, 4, 5, 6, 7, 8])
+def test_key_1_twice_gives_a_ring_atom_two_methyls(canvas, size):
+    """On rings below six the second carbon fell on the first and was dropped."""
+    radius = 75 / (2 * math.sin(math.pi / size))
+    corners = [
+        (radius * math.sin(turn), -radius * math.cos(turn))
+        for turn in (2 * math.pi * i / size for i in range(size))
+    ]
+    ring = canvas.draw(
+        "C" * size, [(i, (i + 1) % size, 1) for i in range(size)], corners
+    )
+    for _ in range(2):
+        canvas.key(Qt.Key.Key_1, canvas.at(ring[0]))
+    assert len(canvas.data.atoms) == size + 2
+    items = list(canvas.scene.atom_items.values())
+    assert all(
+        QLineF(a.pos(), b.pos()).length() > 35
+        for i, a in enumerate(items)
+        for b in items[:i]
+    )
