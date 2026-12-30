@@ -46,3 +46,4 @@ The `ComputeManager` bridges the gap between the scientific logic and the 3D vie
 - **Progress Tracking**: Updates the status bar and viewer overlays during long-running tasks.
 - **Cancellation**: Provides a unique `worker_id` system to halt specifically requested threads.
 - **Final Projection**: Transfers the result (RDKit Conformer) into the `View3DManager` for visual rendering.
+- **Charge and Multiplicity**: After an optimization, copies the recorded values (`core/spin_state.py`) to the rebuilt molecule. A conversion from 2D starts without them.

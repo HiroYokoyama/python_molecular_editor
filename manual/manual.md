@@ -591,7 +591,7 @@ You can explore and download official plugins from the **Plugin Explorer**: [htt
 
 ## 11\. Version / License
 
-  * **Version:** 5.4
+  * **Version:** 5.5
   * **Author:** Hiromichi Yokoyama
   * **License:** LGPL-3.0-or-later
   * **Repository:** [https://github.com/HiroYokoyama/python\_molecular\_editor](https://github.com/HiroYokoyama/python_molecular_editor)

@@ -30,7 +30,7 @@ To ensure stability in the hybrid Python/C++ environment (PySide6/VTK), the appl
 
 | Package | Role | Key Files |
 | :--- | :--- | :--- |
-| **`moleditpy.core`** | **Pure Scientific Logic**: Stateless chemical algorithms and the fundamental data model. | `molecular_data.py`, `mol_geometry.py` |
+| **`moleditpy.core`** | **Pure Scientific Logic**: Stateless chemical algorithms and the fundamental data model. | `molecular_data.py`, `mol_geometry.py`, `spin_state.py` |
 | **`moleditpy.ui`** | **GUI & UI Logic**: PySide6/VTK components, Managers, and I/O logic coupled with the interface. | `main_window.py`, `compute_logic.py`, `io_logic.py`, `view_3d_logic.py` |
 | **`moleditpy.utils`** | **Common Utilities**: Threading helpers, system constants, safe SIP interaction, and default settings. | `constants.py`, `default_settings.py`, `sip_isdeleted_safe.py`, `system_utils.py` |
 | **`moleditpy.plugins`**| **Extension Layer**: Discovery and dynamic loading of Python scripts. | `plugin_manager.py`, `plugin_interface.py` |
@@ -48,6 +48,7 @@ To ensure stability in the hybrid Python/C++ environment (PySide6/VTK), the appl
 | **File I/O** | | `io_logic.py` | |
 | **MOL/XYZ/SMILES** | | `string_importers.py` | |
 | **3D Rendering** | | | `view_3d_logic.py` |
+| **Charge and Multiplicity** | `spin_state.py` | | `compute_logic.py`, `io_logic.py` |
 | **2D Editing** | | `edit_actions_logic.py` | |
 | **3D Editing** | | `edit_3d_logic.py` | |
 | **Undo/Redo** | | `app_state.py` | (Integrated into `MainWindow`) |
