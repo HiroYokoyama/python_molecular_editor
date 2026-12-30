@@ -1157,7 +1157,7 @@ class IOManager:
                     v["pos"].y() if hasattr(v["pos"], "y") else v["pos"][1]
                     for v in existing_atoms.values()
                 ) / len(existing_atoms)
-                left_extent = StringImporterManager._left_extent(mol)
+                left_extent = StringImporterManager.left_extent(mol)
                 place_center = QPointF(max_x + IMPORT_GAP + left_extent, avg_y)
             else:
                 place_center = self.host.init_manager.view_2d.mapToScene(
@@ -1246,7 +1246,7 @@ class IOManager:
             data = self.host.state_manager.data
             mol_block = None
             if not ez_labels_match_drawing(data):
-                mol_block = self.host.compute_manager._ez_consistent_mol_block()
+                mol_block = self.host.compute_manager.ez_consistent_mol_block()
             if not mol_block:
                 mol_block = data.to_mol_block()
             if not mol_block:

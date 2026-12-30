@@ -271,13 +271,13 @@ def test_left_extent_is_center_to_leftmost_atom():
     conf = mol.GetConformer()
     xs = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
     expected = (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
-    assert StringImporterManager._left_extent(mol) == pytest.approx(expected)
+    assert StringImporterManager.left_extent(mol) == pytest.approx(expected)
     assert expected > IMPORT_GAP  # wide enough that centering alone overlapped
 
 
 def test_left_extent_of_empty_molecule_is_zero():
     """An atom-less molecule has no conformer; the guard must come first."""
-    assert StringImporterManager._left_extent(Chem.Mol()) == 0.0
+    assert StringImporterManager.left_extent(Chem.Mol()) == 0.0
 
 
 def _x_range(data, ids):
@@ -546,7 +546,7 @@ def test_inchi_stereo_layer_becomes_rs_labels(mock_parser_host, inchi, expected)
 def test_rs_labelling_failure_still_loads(mock_parser_host, caplog):
     """A CIP labeller failure is logged and the molecule still loads."""
     with patch(
-        "moleditpy.ui.string_importers.rdCIPLabeler.AssignCIPLabels",
+        "moleditpy.ui.string_importers.assign_cip_labels",
         side_effect=RuntimeError("cip"),
     ):
         data = _import_with_rs_labels(

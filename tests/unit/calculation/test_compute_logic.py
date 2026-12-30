@@ -1827,7 +1827,7 @@ def test_worker_mol_block_contradicting_label_keeps_other_bonds(mock_parser_host
     compute = DummyCompute(mock_parser_host)
     _hexadiene_2z4e(compute.data, (0, 3))  # 4E drawn, labelled Z
 
-    block = compute._ez_consistent_mol_block()
+    block = compute.ez_consistent_mol_block()
 
     assert Chem.MolToSmiles(Chem.MolFromMolBlock(block)) == r"C/C=C\C=C/C"
 
@@ -1838,7 +1838,7 @@ def test_worker_mol_block_keeps_drawn_layout_when_label_agrees(mock_parser_host)
     ids = _but2ene_drawn_trans(compute.data, 4)
     far = compute.data.add_atom("O", QPointF(0.0, -400.0))
 
-    assert compute._ez_consistent_mol_block() is None
+    assert compute.ez_consistent_mol_block() is None
     mol = compute.data.to_rdkit_mol()
     block = ComputeManager._setup_mol_block_for_worker(compute, mol)
 
@@ -1855,7 +1855,7 @@ def test_ez_block_falls_back_when_molecule_cannot_be_built(mock_parser_host):
     _but2ene_drawn_trans(compute.data, 3)
 
     with patch.object(compute.data, "to_rdkit_mol", return_value=None):
-        assert compute._ez_consistent_mol_block() is None
+        assert compute.ez_consistent_mol_block() is None
 
 
 def test_ez_block_falls_back_when_layout_fails(mock_parser_host):
@@ -1867,7 +1867,7 @@ def test_ez_block_falls_back_when_layout_fails(mock_parser_host):
         "moleditpy.ui.compute_logic.rdDepictor.Compute2DCoords",
         side_effect=RuntimeError("depiction failed"),
     ):
-        assert compute._ez_consistent_mol_block() is None
+        assert compute.ez_consistent_mol_block() is None
 
 
 def _wedged_stereocenter_with_alkene(data, wedge, ez_label):

@@ -513,7 +513,7 @@ context.enter_3d_viewer_mode()
 - It is a proxy for `is_xyz_derived` of the main window. Setting that directly keeps working.
 - Clearing the document (**File > New**, `new_document()`, `clear_canvas()`) and a conversion from 2D set it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
 - Set it before `enter_3d_viewer_mode()` or `set_3d_features_enabled(True)`, which work out the state of the **Optimize 3D** button.
-- It belongs to the window, not to the molecule, so undo and project files do not keep it.
+- Undo and redo restore the value that was set when the state was recorded. It belongs to the window, not to the molecule, so a project file does not keep it.
 - On an older host the assignment has no effect. If you support both, check `hasattr(context, "is_xyz_derived")` first, and otherwise set it on `context.get_main_window()`.
 
 #### Properties on the active molecule

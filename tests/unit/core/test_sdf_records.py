@@ -66,6 +66,24 @@ def test_unreadable_record_keeps_its_place_and_title():
     assert records[2].display_name() == "methane"
 
 
+@pytest.mark.parametrize("kept_lines", [0, 1, 3, 5])
+def test_empty_or_cut_off_record_does_not_hide_the_next(kept_lines):
+    """RDKit's supplier takes such a record for the end of the file."""
+    lines = _record("CC", "ethane").splitlines()[:kept_lines]
+    text = _sdf(
+        _record("CCO", "ethanol", tag="a"),
+        "\n".join([*lines, "$$$$"]) + "\n",
+        _record("CCN", "ethylamine", tag="c"),
+    )
+    records = read_sdf_records(text)
+    assert [r.formula for r in records] == ["C2H6O", "", "C2H7N"]
+    assert records[2].mol.GetProp("SOURCE") == "c"
+
+
+def test_file_without_a_record():
+    assert read_sdf_records("") == read_sdf_records(" \n\n") == []
+
+
 def test_trailing_blank_lines_add_no_record():
     """Whitespace after the last "$$$$" is not an extra, empty record."""
     text = _sdf(_record("CCO", "ethanol"), _record("C", "methane")) + "\n\n  \n"
@@ -270,25 +288,12 @@ def test_record_that_raises_is_kept_as_unreadable():
     """A record the supplier raises on stays in the list, unreadable."""
     from moleditpy.utils import sdf_records
 
-    good = Chem.MolFromSmiles("CC")
-    good.SetProp("_Name", "One")  # a real supplier always sets the title
+    real_supplier = Chem.ForwardSDMolSupplier
 
-    def fake_supplier(*_a, **_k):
-        calls = {"n": 0}
-
-        class S:
-            def __iter__(self):
-                return self
-
-            def __next__(self):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    return good
-                if calls["n"] == 2:
-                    raise RuntimeError("bad record")
-                raise StopIteration
-
-        return S()
+    def fake_supplier(stream, **kwargs):
+        if stream.getvalue().startswith(b"Two"):
+            return iter(MagicMock(side_effect=RuntimeError("bad record")), None)
+        return real_supplier(stream, **kwargs)
 
     text = _sdf(_record("CC", "One"), _record("CCC", "Two"))
     with patch.object(sdf_records.Chem, "ForwardSDMolSupplier", fake_supplier):

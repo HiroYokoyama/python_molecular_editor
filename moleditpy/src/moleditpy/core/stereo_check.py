@@ -17,9 +17,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from rdkit import Chem
-from rdkit.Chem import rdCIPLabeler
 
-from .molecular_data import RS_LABELS, MolecularData
+from .molecular_data import RS_LABELS, MolecularData, assign_cip_labels
 
 
 @dataclass(frozen=True)
@@ -47,7 +46,7 @@ class EZMismatch:
 
 def _cip_labels_by_atom_id(mol: Chem.Mol) -> Dict[int, str]:
     """Map editor atom IDs to CIP labels ('R'/'S') for every labelled center."""
-    rdCIPLabeler.AssignCIPLabels(mol)
+    assign_cip_labels(mol)
     labels: Dict[int, str] = {}
     for atom in mol.GetAtoms():
         if atom.HasProp("_CIPCode") and atom.HasProp("_original_atom_id"):
@@ -75,7 +74,8 @@ def stereocenter_labels(mol: Chem.Mol) -> List[Tuple[int, str]]:
     """(atom index, CIP label) of every tetrahedral stereocenter in a 3D structure.
 
     Read from the coordinates with the CIP labeller that the stereo check
-    uses; a center without a configuration is labelled "?".
+    uses; a center without a configuration is labelled "?". Cages on which that
+    labeller gives up get the letters of RDKit's older rules.
     """
     probe = with_stereo_from_3d(mol)
     centers = [
@@ -83,7 +83,13 @@ def stereocenter_labels(mol: Chem.Mol) -> List[Tuple[int, str]]:
         for info in Chem.FindPotentialStereo(probe)
         if info.type == Chem.StereoType.Atom_Tetrahedral
     ]
-    rdCIPLabeler.AssignCIPLabels(probe)
+    if not centers:
+        return []
+    try:
+        assign_cip_labels(probe)
+    except RuntimeError as e:
+        logging.debug("CIP labels of the 3D structure not read: %s", e)
+        return list(Chem.FindMolChiralCenters(probe, includeUnassigned=True))
     labels: List[Tuple[int, str]] = []
     for idx in centers:
         atom = probe.GetAtomWithIdx(idx)
@@ -111,7 +117,11 @@ def drawn_chirality(data: MolecularData, use_rs_labels: bool = True) -> Dict[int
         return {}
     Chem.AssignChiralTypesFromBondDirs(mol)
     Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
-    return _cip_labels_by_atom_id(mol)
+    try:
+        return _cip_labels_by_atom_id(mol)
+    except RuntimeError as e:
+        logging.warning("CIP labels of the drawing not read: %s", e)
+        return {}
 
 
 def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
@@ -405,7 +415,11 @@ def drawn_ez(data: MolecularData) -> Dict[Tuple[int, int], str]:
     drawn_mol = data.to_rdkit_mol(use_2d_stereo=False)
     if drawn_mol is None:
         return {}
-    rdCIPLabeler.AssignCIPLabels(drawn_mol)
+    try:
+        assign_cip_labels(drawn_mol)
+    except RuntimeError as e:
+        logging.warning("CIP labels of the drawing not read: %s", e)
+        return {}
     comparable = _bond_cip_by_atom_ids(drawn_mol)
     return {
         pair: label for pair, label in labelled.items() if frozenset(pair) in comparable
@@ -422,7 +436,7 @@ def actual_ez(mol_3d: Chem.Mol) -> Dict[int, str]:
         return {}
     probe = Chem.Mol(mol_3d)
     Chem.AssignStereochemistryFrom3D(probe)
-    rdCIPLabeler.AssignCIPLabels(probe)
+    assign_cip_labels(probe)
     return {
         bond.GetIdx(): bond.GetProp("_CIPCode")
         for bond in probe.GetBonds()
@@ -443,7 +457,7 @@ def find_ez_mismatches(data: MolecularData, mol_3d: Chem.Mol) -> List[EZMismatch
             return []
         probe = Chem.Mol(mol_3d)
         Chem.AssignStereochemistryFrom3D(probe)
-        rdCIPLabeler.AssignCIPLabels(probe)
+        assign_cip_labels(probe)
         actual = _bond_cip_by_atom_ids(probe)
     except (RuntimeError, ValueError) as e:
         logging.warning("E/Z check failed: %s", e)

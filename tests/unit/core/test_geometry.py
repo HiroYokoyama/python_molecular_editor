@@ -910,3 +910,11 @@ def test_resolve_2d_overlaps_single_fragment_group_not_moved():
         [1, 2], positions, adjacency, has_bond_check_func=lambda a, b: False
     )
     assert result == []
+
+
+def test_failed_hydrogen_count_is_logged(caplog):
+    """Without the hydrogens every label would change; the log says why."""
+    from moleditpy.core.mol_geometry import hydrogen_counts_of_invalid_drawing
+
+    assert hydrogen_counts_of_invalid_drawing({0: {"symbol": "Qq"}}, {}) == {}
+    assert "Hydrogens of the invalid drawing not counted" in caplog.text

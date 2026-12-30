@@ -219,6 +219,7 @@ class EditActionsManager:
             ),
         }
 
+        is_xyz_derived = bool(getattr(self.host, "is_xyz_derived", False))
         last_state_for_comparison = None
         if self.undo_stack:
             last_state = self.undo_stack[-1]
@@ -255,6 +256,7 @@ class EditActionsManager:
         ):
             # Deepcopy state via pickling or explicit get_current_state call
             state = copy.deepcopy(self.host.state_manager.get_current_state())
+            state["is_xyz_derived"] = is_xyz_derived
             self.undo_stack.append(state)
             # Drop oldest entries beyond the cap
             if len(self.undo_stack) > UNDO_STACK_MAX_DEPTH:
@@ -265,6 +267,9 @@ class EditActionsManager:
             if getattr(self.host, "initialization_complete", False):
                 self.host.set_has_unsaved_changes(True)
                 self.host.state_manager.update_window_title()
+        else:
+            # A plugin may set the flag only after its structure was recorded.
+            self.undo_stack[-1]["is_xyz_derived"] = is_xyz_derived
 
         self.update_implicit_hydrogens()
         self.host.state_manager.update_realtime_info()

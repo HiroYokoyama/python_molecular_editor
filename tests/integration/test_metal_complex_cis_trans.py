@@ -175,7 +175,7 @@ def test_an_ez_label_against_the_drawing_leaves_the_metal_alone(qtbot, window):
     scene.create_bond(atoms[0], atoms[1])
     scene.create_bond(atoms[1], atoms[2], bond_order=2, bond_stereo=3)  # label Z
     scene.create_bond(atoms[2], atoms[3])
-    assert window.compute_manager._ez_consistent_mol_block()
+    assert window.compute_manager.ez_consistent_mol_block()
 
     mol = _convert(qtbot, window, "rdkit")
 
