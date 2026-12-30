@@ -1361,7 +1361,8 @@ def test_constraint_on_an_untyped_metal_bond_wins_over_its_hold(make_dialog):
     assert ((after[1] - after[2]) ** 2).sum() ** 0.5 == pytest.approx(other, abs=0.02)
     assert message == (
         "Constrained optimization finished "
-        "(no UFF parameters for Zn: metal and bonded atoms kept in place)."
+        "(no UFF parameters for Zn: metal and bonded atoms "
+        "moved only for the constraints)."
     )
 
 
