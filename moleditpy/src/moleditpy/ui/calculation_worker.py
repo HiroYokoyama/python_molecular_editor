@@ -10,12 +10,24 @@ Repo: https://github.com/HiroYokoyama/python_molecular_editor
 DOI: 10.5281/zenodo.17268532
 """
 
+import itertools
 import logging
 from ..utils.suppress_log import suppress_log
 import math
 import re
+import threading
 import numpy as np
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import (
+    AbstractSet,
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    List,
+    Optional,
+    Set,
+    Tuple,
+)
 
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -26,6 +38,14 @@ from rdkit.DistanceGeometry import DoTriangleSmoothing
 
 from ..utils.constants import DEFAULT_BOND_LENGTH_ANGSTROM
 from ..core.molecular_data import align_ez_to_cip
+
+
+# Steps of one minimizer run. A stiff constraint can stall a run for good, and
+# only then a restart helps.
+_RUN_ITERS = 4000
+# Restraints on the ligands of metal atoms that UFF cannot handle.
+_HOLD_FORCE = 1.0e5
+_UNLIMITED = 1000.0
 
 
 class WorkerHaltError(Exception):
@@ -50,6 +70,126 @@ def _resolve_method_key(opt_method: str) -> str:
     if "MMFF94" in upper and "MMFF94S" not in upper:
         return "MMFF94"
     return "MMFF94s"
+
+
+def _method_that_runs(opt_method: str) -> str:
+    """The method key to record: MMFF94s runs for a name that is no force field."""
+    if opt_method.upper().startswith(("MMFF", "UFF")):
+        return opt_method
+    return "UFF_RDKIT" if _resolve_method_key(opt_method) == "UFF" else "MMFF_RDKIT"
+
+
+def _run_minimizer(
+    optimize: Callable[..., int],
+    ff: Any,
+    mol: Any,
+    iters: int,
+    is_halted: Callable[[], bool],
+) -> Optional[int]:
+    """What *optimize* returns, or None as soon as a halt is requested.
+
+    RDKit cannot interrupt a run, so it gets a thread of its own, which a halt
+    leaves behind.
+    """
+    outcome: List[Any] = []
+
+    def _run(_kept_alive: Any = mol) -> None:
+        """Run to the end, also when nobody waits for the result any more."""
+        try:
+            outcome.append(optimize(ff, maxIters=iters))
+        except Exception as e:  # raised again on the waiting thread
+            logging.debug("Minimization failed: %s", e)
+            outcome.append(e)
+
+    if is_halted():
+        return None
+    runner = threading.Thread(target=_run, daemon=True)
+    runner.start()
+    while True:
+        runner.join(0.1)
+        if is_halted():
+            return None
+        if not runner.is_alive():
+            break
+    if isinstance(outcome[0], Exception):
+        raise outcome[0]
+    return int(outcome[0])
+
+
+def minimize_force_field(
+    ff: Any,
+    mol: Any,
+    max_iters: int,
+    is_halted: Callable[[], bool],
+    chunk_size: int,
+) -> Optional[bool]:
+    """Minimize *ff*, set up on *mol*: True if converged, None if halted.
+
+    Every restart begins the search from scratch, so a large molecule only
+    converges in one long run.
+    """
+    # Unlike ff.Minimize it releases Python's lock while it runs. PyPI has it in
+    # every version for Python 3.9 and later; an older build may not.
+    optimize = getattr(rdForceFieldHelpers, "OptimizeMolecule", None)
+    if optimize is not None:
+        chunk_size = _RUN_ITERS
+        if not any(ff.CalcGrad()):
+            return True  # nothing left to do, which RDKit answers with an error
+    for done in range(0, max_iters, chunk_size):
+        iters = min(chunk_size, max_iters - done)
+        result: Optional[int]
+        if optimize is not None:
+            result = _run_minimizer(optimize, ff, mol, iters, is_halted)
+        else:
+            result = None if is_halted() else ff.Minimize(maxIts=iters)
+        if result is None:
+            return None
+        if result == 0:
+            return True
+    return False
+
+
+def hold_unsupported_geometry(
+    ff: Any, mol: Chem.Mol, free_pairs: AbstractSet[FrozenSet[int]] = frozenset()
+) -> str:
+    """Keep what UFF would destroy around metal atoms; return a status note.
+
+    UFF leaves out every term of an atom it has no parameters for (most drawn
+    metals), so nothing would hold its ligands or keep them apart. RDKit's UFF
+    also bends square-planar atoms to angles of 71 and 109 degrees. The
+    distances of the ligands to such an atom stay as they are, and the ligands
+    cannot come closer to each other. *free_pairs* are atom pairs the caller
+    restrains itself.
+    """
+    untyped, square_planar, held = set(), set(), False
+    for atom in mol.GetAtoms():
+        idx = atom.GetIdx()
+        if rdForceFieldHelpers.GetUFFVdWParams(mol, idx, idx) is None:
+            untyped.add(atom.GetSymbol())
+        elif atom.GetHybridization() == Chem.HybridizationType.SP2D:
+            square_planar.add(atom.GetSymbol())
+        else:
+            continue
+        neighbors = [n.GetIdx() for n in atom.GetNeighbors()]
+        held = held or bool(neighbors)
+        for i, j in itertools.combinations([idx, *neighbors], 2):
+            if frozenset((i, j)) in free_pairs:
+                continue
+            if i == idx:
+                stretch = 0.0
+            elif mol.GetBondBetweenAtoms(i, j) is None:
+                stretch = _UNLIMITED
+            else:
+                continue
+            ff.UFFAddDistanceConstraint(i, j, True, 0.0, stretch, _HOLD_FORCE)
+    notes = []
+    if untyped:
+        notes.append(f"no UFF parameters for {', '.join(sorted(untyped))}")
+    if square_planar:
+        notes.append(
+            f"UFF cannot treat square-planar {', '.join(sorted(square_planar))}"
+        )
+    return "; ".join(notes) + (": bond lengths kept" if held else "")
 
 
 def _adjust_collision_avoidance(
@@ -181,8 +321,12 @@ def _iterative_optimize(
     max_iters: int = 4000,
     chunk_size: int = 100,
     options: Optional[Dict[str, Any]] = None,
+    notes: Optional[List[str]] = None,
 ) -> bool:
-    """Iteratively optimize the molecule in chunks to allow for responsive halting."""
+    """Optimize the molecule with a force field, allowing for responsive halting.
+
+    What the final status should say about the result is appended to *notes*.
+    """
     safe_status_cb(f"Optimizing with {method}...")
     try:
         ignore_interfrag = not (options or {}).get(
@@ -207,16 +351,17 @@ def _iterative_optimize(
             safe_status_cb(f"Failed to setup {method} Force Field.")
             return False
 
-        iters_done = 0
-        while iters_done < max_iters:
-            if check_halted_cb():
-                raise WorkerHaltError("Halted")
-            chunk = min(chunk_size, max_iters - iters_done)
-            res = ff.Minimize(maxIts=chunk)
-            iters_done += chunk
-
-            if res == 0:
-                break
+        untyped_note = hold_unsupported_geometry(ff, mol) if method == "UFF" else ""
+        converged = minimize_force_field(
+            ff, mol, max_iters, check_halted_cb, chunk_size
+        )
+        if converged is None:
+            raise WorkerHaltError("Halted")
+        if notes is not None:
+            if untyped_note:
+                notes.append(untyped_note)
+            if not converged:
+                notes.append("not converged")
         return True
     except WorkerHaltError:
         raise
@@ -345,6 +490,7 @@ def _perform_direct_conversion(
     options: Optional[Dict[str, Any]],
     _check_halted: Callable[[], bool],
     _safe_status: Callable[[str], None],
+    notes: Optional[List[str]] = None,
 ) -> Chem.Mol:
     """Direct 3D conversion using 2D coordinates and adding missing H without embedding.
 
@@ -558,7 +704,7 @@ def _perform_direct_conversion(
 
         # Best-effort property assignment for UI feedback
         with suppress_log(AttributeError, RuntimeError, TypeError):
-            mol.SetProp("_pme_optimization_method", opt_method)
+            mol.SetProp("_pme_optimization_method", _method_that_runs(opt_method))
             mol.SetProp("_pme_conversion_backend", "Direct")
         _safe_status(f"Optimizing ({method_key} / {backend})...")
 
@@ -569,12 +715,18 @@ def _perform_direct_conversion(
             _check_halted,
             _safe_status,
             options=options,
+            notes=notes,
         ):
             fallback_success = False
             if "MMFF" in method_key:
                 _safe_status("MMFF optimization failed. Auto-falling back to UFF...")
                 fallback_success = opt_func(
-                    mol, "UFF", _check_halted, _safe_status, options=options
+                    mol,
+                    "UFF",
+                    _check_halted,
+                    _safe_status,
+                    options=options,
+                    notes=notes,
                 )
                 if fallback_success:
                     with suppress_log(Exception):
@@ -604,11 +756,13 @@ def _perform_optimize_only(
     _safe_status("Optimizing existing 3D structure...")
     opt_method = str((options or {}).get("optimization_method") or "MMFF_RDKIT").upper()
     method_key = _resolve_method_key(opt_method)
+    opt_method = _method_that_runs(opt_method)
 
     # Best-effort property assignment for UI feedback
     with suppress_log(AttributeError, RuntimeError, TypeError):
         mol.SetProp("_pme_optimization_method", opt_method)
 
+    notes: List[str] = []
     opt_func = _iterative_optimize
     opt_label = _OPT_METHOD_LABELS.get(opt_method, opt_method)
     if not opt_func(
@@ -617,11 +771,13 @@ def _perform_optimize_only(
         _check_halted,
         _safe_status,
         options=options,
+        notes=notes,
     ):
         raise RuntimeError(f"Optimization with {opt_label} failed.")
 
     # Final status message before finishing (to ensure it doesn't overwrite error/halt messages)
-    _safe_status(f"Process completed (Existing 3D Structure / {opt_label}).")
+    result = "; ".join([opt_label, *notes])
+    _safe_status(f"Process completed (Existing 3D Structure / {result}).")
     _safe_finished((worker_id, mol))
 
 
@@ -845,10 +1001,11 @@ class CalculationWorker(QObject):
         method_key = _resolve_method_key(opt_method)
 
         with suppress_log(AttributeError, RuntimeError, TypeError):
-            mol.SetProp("_pme_optimization_method", opt_method)
+            mol.SetProp("_pme_optimization_method", _method_that_runs(opt_method))
             mol.SetProp("_pme_conversion_backend", "RDKit")
         _safe_status(f"Optimizing ({method_key} / {backend})...")
 
+        notes: List[str] = []
         opt_func = _iterative_optimize
         if not opt_func(
             mol,
@@ -856,12 +1013,18 @@ class CalculationWorker(QObject):
             _check_halted,
             _safe_status,
             options=options,
+            notes=notes,
         ):
             fallback_success = False
             if "MMFF" in method_key:
                 _safe_status("MMFF optimization failed. Auto-falling back to UFF...")
                 fallback_success = opt_func(
-                    mol, "UFF", _check_halted, _safe_status, options=options
+                    mol,
+                    "UFF",
+                    _check_halted,
+                    _safe_status,
+                    options=options,
+                    notes=notes,
                 )
                 if fallback_success:
                     with suppress_log(Exception):
@@ -888,7 +1051,8 @@ class CalculationWorker(QObject):
         if mol.HasProp("_pme_optimization_method"):
             final_opt = mol.GetProp("_pme_optimization_method")
         opt_label = _OPT_METHOD_LABELS.get(final_opt, final_opt)
-        _safe_status(f"Process completed (RDKit Conversion / {opt_label}).")
+        result = "; ".join([opt_label, *notes])
+        _safe_status(f"Process completed (RDKit Conversion / {result}).")
         _safe_finished((w_id, mol))
         return True
 
@@ -900,8 +1064,9 @@ class CalculationWorker(QObject):
         helpers: Dict[str, Any],
     ) -> None:
         """Execute direct 2D->3D conversion."""
+        notes: List[str] = []
         mol = _perform_direct_conversion(
-            mol_block, mol, options, helpers["check_halted"], helpers["status"]
+            mol_block, mol, options, helpers["check_halted"], helpers["status"], notes
         )
         # Final status message before finishing (to ensure it doesn't overwrite error/halt messages)
         _safe_status = helpers["status"]
@@ -910,7 +1075,8 @@ class CalculationWorker(QObject):
             if mol.HasProp("_pme_optimization_method"):
                 final_opt = mol.GetProp("_pme_optimization_method")
             opt_label = _OPT_METHOD_LABELS.get(final_opt, final_opt)
-            _safe_status(f"Process completed (Direct 2D->3D Conversion / {opt_label}).")
+            result = "; ".join([opt_label, *notes])
+            _safe_status(f"Process completed (Direct 2D->3D Conversion / {result}).")
         else:
             _safe_status("Process completed (Direct 2D->3D Conversion).")
         helpers["finished"]((options.get("worker_id"), mol))

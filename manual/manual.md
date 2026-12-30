@@ -241,6 +241,8 @@ MoleditPy provides functions to generate, display, measure, and edit 3D structur
 3.  The calculation begins, and progress is displayed in the status bar. 3D coordinates are generated using RDKit (ETKDGv2 algorithm), and a simple structure optimization is performed using a force field (MMFF94 or UFF).
 4.  Upon success, the generated 3D structure is displayed in the 3D View.
 
+While it runs, the button reads **Halt conversion**. If you halt it, or it fails, the 3D structure you had before comes back. Undo, Redo and a new conversion stop it as well. If you edit the drawing in the meantime, the result shows the drawing as it was, and the status bar says so.
+
 **(Settings):** Choose RDKit, Direct, or Fallback from `Settings` > `3D Conversion`. Direct mode preserves the drawn coordinates and adds hydrogens without requiring an embedding engine.
 
 **Conversion Modes:**
@@ -256,13 +258,15 @@ MoleditPy provides functions to generate, display, measure, and edit 3D structur
   * A more detailed structure optimization calculation is performed using the selected force field (MMFF or UFF).
   * If an optimization method fails, an interactive fallback prompt may appear, offering a temporary UFF override.
   * When completed, the optimized structure is redrawn in the 3D view.
+  * While it runs, the button reads **Halt optimize**. The result is discarded if the 3D structure is changed in the meantime.
+  * It is not available for a structure whose bonds were only guessed from distances (an XYZ file loaded with **Skip chemistry** or with a transition metal), except with a plugin's method.
 
 **(Settings):** You can select the force field calculation library and method (RDKit MMFF94/MMFF94s/UFF, plus methods registered by installed plugins) from the menu `Settings` \> `3D Optimization Settings`.
 
 **(Quick select):** **Right-click** the **Optimize 3D** button to run any available method once, without changing your default selection.
 
 **Optimization Methods:**
-*   **RDKit Backend**: Supports **MMFF94s** (spectroscopic/default), **MMFF94**, and **UFF** (Universal Force Field). If MMFF94s fails setup due to unsupported elements (such as transition metals), the system automatically falls back to UFF to prevent crashes.
+*   **RDKit Backend**: Supports **MMFF94s** (spectroscopic/default), **MMFF94**, and **UFF** (Universal Force Field). If MMFF94s fails setup due to unsupported elements (such as transition metals), the conversion automatically falls back to UFF. UFF itself has no parameters for many metals as they are drawn (for example Pt, Pd, Cu, Ru): the program then keeps their bond lengths, does not let their ligands come closer to each other, and names the metal in the status bar. Such a structure is a starting point only. If the calculation ends before the minimum is reached, the status bar says "not converged".
 *   **Plugin methods**: Installed plugins can add their own optimizers. When present, they appear in `Settings` \> `3D Optimization Settings` (selectable as the default) and in the **Optimize 3D** right-click menu, alongside the built-in force fields.
 
 ### 5.3. Changing 3D Display Style
@@ -346,7 +350,7 @@ These functions are available from the menu when a 3D structure is displayed. Ma
 
 ### 5.8. Constrained Optimization
 
-Geometry dialogs close when Undo, Redo, importing a document, or a calculation replaces the molecule. Reopen the tool to edit the current molecule.
+Geometry dialogs close when Undo, Redo, importing a document, or a 2D to 3D conversion replaces the molecule. Reopen the tool to edit the current molecule.
 
 This is an advanced feature that performs a molecular structure optimization (force field calculation) while keeping the values of specific atomic distances, angles, or dihedral angles fixed (constrained).
 
@@ -357,12 +361,13 @@ Closing the dialog while optimization is running discards its result without cha
     2.  In the 3D view, click 2 atoms (for distance), 3 atoms (for angle), or 4 atoms (for dihedral) to select them. The selected atoms are highlighted with yellow labels (A1, A2...).
     3.  Press the "Add Constraint" button (e.g., "Add Distance Constraint"), and the current structural value will be added to the table.
   * **Editing and Deleting Constraints:**
-      * **Edit:** Double-click (or select and press Enter) the "Value" column in the table to edit the constraint value directly.
+      * **Edit:** Double-click (or select and press Enter) the "Value" column in the table to edit the constraint value directly. Distances and force constants must be greater than 0, angles at most 180°.
       * **Delete:** Select the constraint row(s) you wish to remove in the table and press the "Remove Selected" button or the `Delete` / `Backspace` key.
       * **Verify:** Selecting a row in the table highlights the corresponding atoms in the 3D view in cyan.
   * **Running the Optimization:**
     1.  Select the desired force field (MMFF94s, MMFF94, or UFF) from the "Force Field" dropdown. (The default value is loaded from the `Settings` menu.)
     2.  Press the "Optimize" button (or the `Enter` key) to run the optimization while preserving all constraints listed in the table.
+    3.  If the chosen force field has no parameters for the molecule, the program offers UFF. Constraints that could not be reached are named in the status bar with the value they have.
 
   ![](img/constrained-opt.png)
 
@@ -399,6 +404,8 @@ Perform various file operations from the `File` menu in the menu bar.
   * **Import \> InChI...:** Opens a dialog to input an InChI string and displays the input molecule as a 2D structure. The imported molecule is automatically appended to the current canvas, to the right of anything already drawn. Stereocenters the string specifies are drawn with wedges and given their R/S labels, so their configuration is fixed. Pseudo-asymmetric (r/s) centers keep their wedges but get no label.
   * **Import \> 3D MOL/SDF (3D View Only)...:** Loads a MOL/SDF file with 3D coordinates and displays it **in the 3D view only** (the 2D editor is cleared). This enters 3D viewer mode. A multi-molecule SDF asks which molecule to open, as above.
   * **Import \> 3D XYZ (3D View Only)...:** Loads an XYZ file and displays it **in the 3D view only** (the 2D editor is cleared). Bonds are estimated based on interatomic distances. This enters 3D viewer mode.
+
+In 3D viewer mode the 2D editor is hidden, and `Convert 2D to 3D` and `Paste` do nothing. Importing SMILES, InChI or a MOL/SDF file into the 2D editor ends the mode and keeps the 3D structure.
 
 ### 6.3. Export
 

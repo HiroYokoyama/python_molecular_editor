@@ -54,6 +54,17 @@ All notable changes to this project are recorded here. The format follows
 - The measurement text disappears when the atoms are deselected.
 - Aromatic circles are no longer drawn in rings that are not aromatic, such as the four-membered ring of biphenylene.
 - Atom numbers of a removed molecule can no longer appear in the empty 3D view.
+- **Convert 2D to 3D** and **Optimize 3D** with UFF destroyed metal complexes and reported success: cisplatin ended with both chlorines on one point, Pd(OAc)₂ with the metal 40 Å away. UFF has no parameters for many metals as they are drawn (Pt, Pd, Ni, Cu, Ru, Au and others). Their bond lengths are now kept, their ligands cannot come closer to each other, and the status bar names the metal. The same holds in **Constrained Optimization** and for square-planar metals, which UFF bent out of shape.
+- The window no longer freezes while a force field runs (up to 10 s at a time with 470 atoms), **Halt** and closing the program react at once, and large molecules reach the minimum instead of stopping early. If a calculation does end before that, the status bar says "not converged".
+- A running calculation could overwrite newer work. Undo and Redo now stop it, a new conversion or optimization replaces it, and an optimization is discarded if the 3D structure changed in the meantime. If the drawing was edited during a conversion, the status bar says so.
+- Halting a conversion, or a conversion that failed or was refused, lost the previous 3D structure, the constraints and the optimization method without an undo step. They now come back. After **Halt optimize**, 3D editing, Analysis and Export 3D are available again, and **3D Drag** no longer stays grey after a failed conversion.
+- **Optimize 3D** dropped the data kept on the molecule: periodic cell, ghost-atom labels, XYZ charge and XYZ index. It now moves the atoms of the same molecule, so an open **Constrained Optimization** dialog also stays open with its constraints.
+- Structures whose bonds were only guessed from an XYZ file could be optimized with **Ctrl+L**, or after an undo or after reopening the project, which turned benzene into cyclohexane. The protection now holds everywhere; methods of plugins can still be used.
+- **Ctrl+K** in 3D viewer mode deleted the loaded structure. It is refused there, and so is Paste. Importing SMILES, InChI or a MOL file ends viewer mode instead of drawing on a hidden canvas.
+- **Constrained Optimization** refuses impossible values (distance or force constant of 0 or less, angle above 180°), offers UFF when MMFF has no parameters for the molecule, and names constraints that could not be reached.
+- After the plugin of the default optimization method was removed, conversions named that method although MMFF94s had run. The default falls back to MMFF94s until the plugin is back.
+- A plugin optimizer that failed left its changed coordinates in the molecule.
+- Smaller ones: the formula of an invalid drawing now reads "Invalid structure" instead of keeping the old formula; Cut with only a bond selected no longer deletes it; Undo leaves a hidden 2D panel hidden; atoms drawn into a project saved without a 2D drawing no longer take the ids of its 3D atoms.
 
 ### Documentation
 

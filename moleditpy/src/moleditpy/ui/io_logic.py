@@ -1019,6 +1019,7 @@ class IOManager:
             conf = mol.GetConformer()
             wedge_beside_arrows(mol)
 
+            self.host.ui_manager.ensure_2d_editable()
             SCALE_FACTOR = 50.0
             existing_atoms = self.host.state_manager.data.atoms
             if existing_atoms:

@@ -166,6 +166,9 @@ class StateManager:
     def set_state_from_data(self, state_data: Dict[str, Any]) -> None:
         """Restore the document from a previously captured state dict."""
         self.dragged_atom_info = None
+        splitter = self.host.init_manager.splitter
+        panel_sizes = splitter.sizes() if splitter is not None else None
+        was_2d_editable = self.host.ui_manager.is_2d_editable
         self.host.edit_actions_manager.clear_2d_editor(push_to_undo=False)
 
         loaded_data = copy.deepcopy(state_data)
@@ -266,6 +269,7 @@ class StateManager:
                     ):
                         self.host.view_3d_manager.plotter.reset_camera()  # type: ignore[call-arg]
 
+                    self._restore_xyz_flag()
                     self.host.ui_manager.enable_3d_features(True)
                     self.host.view_3d_manager.setup_3d_hover()
                 else:
@@ -299,6 +303,15 @@ class StateManager:
             ):
                 self.host.ui_manager.enable_3d_edit_actions(True)
 
+        # Undo and redo leave the panels as they are within the same mode.
+        if (
+            getattr(self.host, "is_restoring_state", False)
+            and splitter is not None
+            and panel_sizes
+            and self.host.ui_manager.is_2d_editable == was_2d_editable
+        ):
+            splitter.setSizes(panel_sizes)
+
         # Restored after the 3D molecule, whose replacement clears it, and only
         # with that molecule: a failed 3D restore leaves nothing it describes.
         with suppress_log(AttributeError, RuntimeError, TypeError):
@@ -310,6 +323,19 @@ class StateManager:
 
         # Update labels after undo/redo
         self.host.edit_3d_manager.update_2d_measurement_labels()
+
+    def _restore_xyz_flag(self) -> None:
+        """Set is_xyz_derived again from what the restored molecule carries."""
+        mol = self.host.view_3d_manager.current_mol
+        if mol is None:
+            return
+        self.host.is_xyz_derived = bool(
+            mol.HasProp("_xyz_skip_checks")
+            or (
+                mol.GetNumBonds() == 0
+                and self.host.view_3d_manager.is_xyz_derived_molecule()
+            )
+        )
 
     def push_undo_state(self) -> None:
         """Push the current state onto the undo stack."""
@@ -380,6 +406,8 @@ class StateManager:
                     self.host.update_formula_label(
                         f"Formula: {mol_formula}   |   Atoms: {num_atoms}"
                     )
+                else:
+                    self.host.update_formula_label("Invalid structure")
             except (RuntimeError, TypeError, ValueError) as e:
                 logging.debug(
                     f"Molecular info update suppressed for unstable structure: {e}"
@@ -782,7 +810,16 @@ class StateManager:
                                 logging.debug(
                                     "Suppressed non-critical error", exc_info=True
                                 )
+                            # New atoms must not take the id of a 3D atom.
+                            mol_3d = self.host.view_3d_manager.current_mol
+                            for atom in mol_3d.GetAtoms():
+                                if atom.HasProp("_original_atom_id"):
+                                    self.data.next_atom_id = max(
+                                        self.data.next_atom_id,
+                                        atom.GetIntProp("_original_atom_id") + 1,
+                                    )
 
+                        self._restore_xyz_flag()
                         # Always show 3D if 3D molecule exists
                         self.host.view_3d_manager.draw_molecule_3d(
                             self.host.view_3d_manager.current_mol

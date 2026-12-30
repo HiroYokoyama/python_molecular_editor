@@ -189,6 +189,7 @@ class StringImporterManager:
     def _add_to_scene(self, mol: Any, source: str) -> None:
         """Draw a prepared *mol* right of any existing atoms; *source* names the format."""
         try:
+            self.host.ui_manager.ensure_2d_editable()
             place_center = self._placement_center(self._left_extent(mol))
             rdkit_idx_to_my_id = self._place_mol_atoms(
                 mol, mol.GetConformer(), place_center
