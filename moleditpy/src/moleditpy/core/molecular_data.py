@@ -151,6 +151,41 @@ def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
                 bond.SetStereo(flipped[bond.GetStereo()])
 
 
+def cip_ez_stereo(mol: Chem.Mol) -> Dict[int, int]:
+    """Editor E/Z label (3 = Z, 4 = E) of each double bond of *mol*, by index.
+
+    The letters come from the CIP labeler, which the 3D conversion and the
+    stereo check read them with. RDKit's STEREOE/STEREOZ follow its older
+    ranking and are the other letter for some pairs (vinyl/cyclohexyl).
+    """
+    probe = Chem.Mol(mol)
+    try:
+        rdCIPLabeler.AssignCIPLabels(probe)
+    except (RuntimeError, ValueError) as e:
+        logging.warning("CIP labelling of the double bonds failed: %s", e)
+        return {}
+    codes = {"Z": 3, "E": 4}
+    return {
+        bond.GetIdx(): codes[bond.GetProp("_CIPCode")]
+        for bond in probe.GetBonds()
+        if bond.GetBondType() == Chem.BondType.DOUBLE
+        and bond.HasProp("_CIPCode")
+        and bond.GetProp("_CIPCode") in codes
+    }
+
+
+def _drawn_double_bonds(mol: Chem.Mol) -> Dict[int, Tuple[Any, Tuple[int, int]]]:
+    """Stereo and stereo atoms the coordinates give each double bond of *mol*."""
+    probe = Chem.Mol(mol)
+    Chem.SetDoubleBondNeighborDirections(probe, probe.GetConformer(0))
+    Chem.AssignStereochemistry(probe, cleanIt=True, force=True)
+    return {
+        bond.GetIdx(): (bond.GetStereo(), tuple(bond.GetStereoAtoms()))
+        for bond in probe.GetBonds()
+        if bond.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+    }
+
+
 _WEDGE_Z = {Chem.BondDir.BEGINWEDGE: 1.0, Chem.BondDir.BEGINDASH: -1.0}
 
 # How far past a straight line the two bonds without a wedge may open and
@@ -834,6 +869,10 @@ class MolecularData:
             if info["type"] in [3, 4]:
                 ez_labeled_bonds.add(bond_idx)
 
+        # Labels and wedges below replace the bond directions that record the
+        # drawn cis/trans, so read it for the unlabelled double bonds first.
+        drawn_double_bonds = _drawn_double_bonds(final_mol) if bond_stereo_info else {}
+
         # Estimate E/Z from 2D coordinates only if use_2d_stereo=True and no E/Z label exists
         if use_2d_stereo:
             Chem.SetDoubleBondNeighborDirections(final_mol, final_mol.GetConformer(0))
@@ -923,6 +962,12 @@ class MolecularData:
                         adjacent.GetIdx(), {}
                     ).get("type") not in (1, 2):
                         adjacent.SetBondDir(Chem.BondDir.NONE)
+
+        for bond_idx, (stereo, stereo_atoms) in drawn_double_bonds.items():
+            if bond_idx not in ez_labeled_bonds:
+                bond = final_mol.GetBondWithIdx(bond_idx)
+                bond.SetStereoAtoms(*stereo_atoms)
+                bond.SetStereo(stereo)
 
         resolve_wedge_chirality(final_mol)
 
