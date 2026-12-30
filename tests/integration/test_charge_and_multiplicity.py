@@ -34,7 +34,7 @@ def _rebuilt(mol):
 def test_undo_restores_the_record_with_the_atoms(window, context):
     """The record ends with a charge edit and returns with its undo."""
     context.current_molecule.GetAtomWithIdx(0).SetFormalCharge(-1)
-    context.push_undo_checkpoint()
+    window.edit_actions_manager.push_undo_state()
     assert context.get_charge_and_multiplicity() == (-1, 2)
     window.edit_actions_manager.undo()
     assert context.get_charge_and_multiplicity() == (0, 3)
