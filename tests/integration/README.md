@@ -43,7 +43,7 @@ python -m pytest tests/integration -v
 | **`test_template_preview_in_editor.py`** | **Template Ghost Preview in Editor** | Integration tests for live template preview rendering in the real 2D scene.<br>• **Visual Rendering**: Validates ghost template preview positioning, bond orders, heteroatoms, and rotation angle scoring on the live canvas. |
 | **`test_atom_fusion.py`** | **Fuse Atoms** | Edit > Fuse Atoms (Ctrl+F): survivor selection, bond and stereo transfer, and action guards. |
 | **`test_stereo_through_edits.py`** | **Stereochemistry Through Edits** | Clean Up 2D, Add/Remove Hydrogens, element and bond edits, copy, templates, MOL import and export keep the drawn configuration; labels follow the CIP letter. |
-| **`test_dative_bond.py`** | **Dative Bonds** | Drawing, reversing, editing, copying, saving and importing arrows on the real 2D scene, with the hydrogen counts of complexes and boron adducts. |
+| **`test_dative_bond_editing.py`** | **Dative Bonds** | Drawing, reversing, editing, copying, saving and importing arrows on the real 2D scene, with the hydrogen counts of complexes and boron adducts. |
 | **`test_toolbar_icons.py`** | **Toolbar Icons** | Select, the charge tools and Radical show an icon, keep their names, and select their tool. |
 | **`test_geometry_dialog_lifecycle.py`** | **Geometry Dialog Lifecycle** | Stale geometry dialogs after a molecule is replaced, and constrained-optimization threads on close. |
 | **`test_project_load_validation.py`** | **Project Load Validation** | A malformed project file must not destroy the open document. |

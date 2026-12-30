@@ -37,7 +37,7 @@ from rdkit.Chem import rdDistGeom, rdForceFieldHelpers, rdGeometry
 from rdkit.DistanceGeometry import DoTriangleSmoothing
 
 from ..utils.constants import DEFAULT_BOND_LENGTH_ANGSTROM
-from ..core.dative_bond import accepts_freely
+from ..core.dative_bond import accepts_freely, keep_stated_radicals
 from ..core.metal_arrangement import (
     clear_square_planar_tags,
     has_planar_chelate,
@@ -952,6 +952,8 @@ class CalculationWorker(QObject):
         mol = Chem.MolFromMolBlock(mol_block, removeHs=False)
         if not mol:
             raise ValueError("Failed to parse MOL block.")
+        raw = Chem.MolFromMolBlock(mol_block, removeHs=False, sanitize=False)
+        keep_stated_radicals(mol, raw)
         if helpers["check_halted"]():
             raise WorkerHaltError("Halted")
 

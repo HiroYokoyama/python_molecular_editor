@@ -88,8 +88,12 @@ def _deserialize_constraints(raw: List[Any]) -> List[Tuple[Any, ...]]:
 
 
 def _json_copy(data: Any) -> Any:
-    """Return *data* as a project file would give it back."""
-    return json.loads(json.dumps(data))
+    """Return *data* as a project file would give it back.
+
+    UTF-8 has no lone surrogates, which Linux puts for undecodable bytes into a
+    file name, so they have to fail here and not in the write of the project.
+    """
+    return json.loads(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
 class StateManager:
@@ -105,6 +109,10 @@ class StateManager:
         self._unread_plugins: Set[str] = set()  # plugins whose load handler failed
         # Last entry read or written per plugin, for a save handler that fails
         self._known_plugin_data: Dict[str, Any] = {}
+        # Plugins with an entry in the project as it was opened or last saved
+        self._plugins_in_project: Set[str] = set()
+        # Data of missing plugins that have none; kept for them, but not saved
+        self._withheld_plugin_data: Dict[str, Any] = {}
         self.dragged_atom_info: Optional[Dict[str, Any]] = None
         self.saved_state: Optional[Dict[str, Any]] = None
 
@@ -153,6 +161,7 @@ class StateManager:
             state["mol_3d_atom_ids"] = mol_3d_atom_ids
 
         state["is_3d_viewer_mode"] = not self.host.ui_manager.is_2d_editable
+        state["is_xyz_derived"] = bool(getattr(self.host, "is_xyz_derived", False))
 
         state["constraints_3d"] = _serialize_constraints(
             self.host.edit_3d_manager.constraints_3d
@@ -325,13 +334,13 @@ class StateManager:
         # Update labels after undo/redo
         self.host.edit_3d_manager.update_2d_measurement_labels()
 
-    def _restore_xyz_flag(self, recorded: Optional[bool] = None) -> None:
-        """Set is_xyz_derived again: as *recorded* in the undo state, or, for a
-        project file, from what the restored molecule carries."""
+    def _restore_xyz_flag(self, recorded: Any) -> None:
+        """Set is_xyz_derived again: as *recorded* in the undo state or project
+        file, or, for a file from before 5.5.0, from what the molecule carries."""
         mol = self.host.view_3d_manager.current_mol
         if mol is None:
             return
-        if recorded is not None:
+        if isinstance(recorded, bool):
             self.host.is_xyz_derived = recorded
             return
         self.host.is_xyz_derived = bool(
@@ -555,6 +564,7 @@ class StateManager:
                     "bonds": bonds_3d,
                     "num_conformers": self.host.view_3d_manager.current_mol.GetNumConformers(),
                     "constraints_3d": json_safe_constraints,
+                    "is_xyz_derived": bool(getattr(self.host, "is_xyz_derived", False)),
                 }
 
                 # Molecular info — MolWt/CalcMolFormula can raise on an
@@ -623,6 +633,7 @@ class StateManager:
 
         # Plugin State Persistence (Phase 3)
         plugin_data = self.collect_plugin_data()
+        self._plugins_in_project = set(plugin_data)
         if plugin_data:
             json_data["plugins"] = plugin_data
 
@@ -633,6 +644,8 @@ class StateManager:
         self._preserved_plugin_data = {}
         self._unread_plugins = set()
         self._known_plugin_data = {}
+        self._plugins_in_project = set()
+        self._withheld_plugin_data = {}
 
     def collect_plugin_data(self) -> Dict[str, Any]:
         """Return the plugin entries of the document, as they go into a project."""
@@ -674,6 +687,7 @@ class StateManager:
         plugin without data, or one that still has it, is left alone.
         """
         self.reset_plugin_data()
+        self._plugins_in_project = set(plugin_data)
         pm = getattr(self.host, "plugin_manager", None)
         for name, p_state in plugin_data.items():
             # A copy, as the handler may change what it is given
@@ -711,9 +725,21 @@ class StateManager:
             return False
 
     def restore_plugin_data(self, plugin_data: Dict[str, Any]) -> None:
-        """Hand the data collected before a plugin reload to the new plugins."""
+        """Hand the data collected before a plugin reload to the new plugins.
+
+        The data of a plugin that is gone stays in the project only if the
+        project held data of it before: it may be personal, and the plugin was
+        perhaps disabled to keep it out of the file.
+        """
         was_modified = self.has_unsaved_changes
-        self._load_plugin_data(plugin_data, reloaded=True)
+        in_project = self._plugins_in_project
+        self._load_plugin_data(
+            {**self._withheld_plugin_data, **plugin_data}, reloaded=True
+        )
+        self._plugins_in_project = in_project
+        for name in set(self._preserved_plugin_data) - in_project:
+            if name not in self._unread_plugins:
+                self._withheld_plugin_data[name] = self._preserved_plugin_data.pop(name)
         if self.has_unsaved_changes != was_modified:
             # Restoring the state is no change to the document
             self.has_unsaved_changes = was_modified
@@ -829,7 +855,7 @@ class StateManager:
                                         atom.GetIntProp("_original_atom_id") + 1,
                                     )
 
-                        self._restore_xyz_flag()
+                        self._restore_xyz_flag(structure_3d.get("is_xyz_derived"))
                         # Always show 3D if 3D molecule exists
                         self.host.view_3d_manager.draw_molecule_3d(
                             self.host.view_3d_manager.current_mol

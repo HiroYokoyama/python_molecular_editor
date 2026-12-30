@@ -256,7 +256,6 @@ class EditActionsManager:
         ):
             # Deepcopy state via pickling or explicit get_current_state call
             state = copy.deepcopy(self.host.state_manager.get_current_state())
-            state["is_xyz_derived"] = is_xyz_derived
             self.undo_stack.append(state)
             # Drop oldest entries beyond the cap
             if len(self.undo_stack) > UNDO_STACK_MAX_DEPTH:

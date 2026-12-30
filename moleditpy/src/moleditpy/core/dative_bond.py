@@ -53,6 +53,40 @@ def accepts_freely(symbol: str) -> bool:
         return False
 
 
+def _is_s_block_metal(atom: Chem.Atom) -> bool:
+    """Whether RDKit knows a valence of *atom* but does not enforce it.
+
+    These are the metals of groups 1 and 2, but for Be, Cs and Fr.
+    """
+    valences = Chem.GetPeriodicTable().GetValenceList(atom.GetAtomicNum())
+    return -1 in valences and len(valences) > 1
+
+
+def _free_electrons(atom: Chem.Atom) -> int:
+    """Valence electrons that charge, bonds and hydrogens leave on *atom*.
+
+    Can be negative. Arrows to the atom bring their own electrons.
+    """
+    table = Chem.GetPeriodicTable()
+    used = atom.GetFormalCharge() + atom.GetNumExplicitHs()
+    for bond in atom.GetBonds():
+        if bond.GetBondType() != Chem.BondType.DATIVE:
+            used += round(bond.GetBondTypeAsDouble())
+    return int(table.GetNOuterElecs(atom.GetAtomicNum()) - used)
+
+
+def _gets_false_hydrogen(atom: Chem.Atom) -> bool:
+    """Whether RDKit may give a metal ion hydrogens to go with its arrows.
+
+    It allows an ion the valences of the element with as many electrons, which
+    for Ba2+ is Xe with 0, 2, 4 or 6 bonds: one arrow then calls for one H.
+    """
+    if _free_electrons(atom) > 0:
+        return False
+    same_electrons = max(0, atom.GetAtomicNum() - atom.GetFormalCharge())
+    return bool(max(Chem.GetPeriodicTable().GetValenceList(same_electrons)) > 0)
+
+
 def points_to_acceptor(first: str, second: str) -> bool:
     """Whether first -> second is the likely direction of a dative bond.
 
@@ -76,8 +110,9 @@ def separate_dative_charges(mol: Chem.Mol) -> bool:
     on a metal, which has no fixed valence, but it rejects F3B<-OEt2 and gives
     H3N->BH3 one H too few. On such an acceptor the bond becomes the
     equivalent single bond from donor(+1) to acceptor(-1), e.g. [NH3+][BH3-],
-    which has the right hydrogens and is also what other programs read. Call
-    it before sanitizing.
+    which has the right hydrogens and is also what other programs read. The
+    arrows of a metal stay, but Ba2+ is kept from getting a hydrogen for them.
+    Call it before sanitizing.
     """
     found = False
     for bond in mol.GetBonds():
@@ -85,6 +120,8 @@ def separate_dative_charges(mol: Chem.Mol) -> bool:
             continue
         donor, acceptor = bond.GetBeginAtom(), bond.GetEndAtom()
         if accepts_freely(acceptor.GetSymbol()):
+            if _is_s_block_metal(acceptor) and _gets_false_hydrogen(acceptor):
+                acceptor.SetNoImplicit(True)
             continue
         bond.SetBondType(Chem.BondType.SINGLE)
         bond.SetBoolProp(_SEPARATED_PROP, True)
@@ -113,21 +150,54 @@ def drawn_charge(atom: Chem.Atom) -> int:
     return charge
 
 
+def keep_stated_radicals(
+    mol: Chem.Mol, raw: Chem.Mol, from_smiles: bool = False
+) -> None:
+    """Take back the radicals RDKit made up for the arrows to an s-block metal.
+
+    RDKit counts an arrow as an electron pair of the metal and fills what is
+    missing to an octet with unpaired electrons, e.g. two on [Mg(H2O)6]2+.
+    *raw* is *mol* before sanitizing, with the radicals that the file states.
+    SMILES has no mark for them: [Mg+] means the electrons left on the atom.
+    """
+    acceptors = {
+        bond.GetEndAtomIdx()
+        for bond in mol.GetBonds()
+        if bond.GetBondType() == Chem.BondType.DATIVE
+        and _is_s_block_metal(bond.GetEndAtom())
+    }
+    for idx in acceptors:
+        atom = mol.GetAtomWithIdx(idx)
+        atom.SetNumRadicalElectrons(
+            max(0, _free_electrons(atom))
+            if from_smiles
+            else raw.GetAtomWithIdx(idx).GetNumRadicalElectrons()
+        )
+
+
 def parse_with_dative(
-    parse: Callable[[bool], Optional[Chem.Mol]],
+    parse: Callable[[bool], Optional[Chem.Mol]], from_smiles: bool = False
 ) -> Optional[Chem.Mol]:
     """Molecule from *parse*, which takes RDKit's ``sanitize`` flag.
 
     A dative bond to a main-group acceptor has to be rewritten before RDKit
-    sanitizes the molecule; anything else is left to *parse* itself.
+    sanitizes the molecule; anything else is left to *parse* itself, but for
+    the radicals of an s-block metal, see keep_stated_radicals().
     """
     raw = parse(False)
-    if raw is None or not separate_dative_charges(raw):
+    if raw is None:
         return parse(True)
+    if not separate_dative_charges(raw):
+        mol = parse(True)
+        if mol is not None:
+            keep_stated_radicals(mol, raw, from_smiles)
+        return mol
+    stated = Chem.Mol(raw)
     try:
         Chem.SanitizeMol(raw)
     except (RuntimeError, ValueError):
         return None
+    keep_stated_radicals(raw, stated, from_smiles)
     return raw
 
 
