@@ -59,6 +59,21 @@ def test_an_interrupted_write_leaves_the_settings_file_alone(settings, monkeypat
     assert disk()["plugin.Sett.count"] == 2
 
 
+def test_a_protected_settings_file_is_kept(settings, monkeypatch, caplog):
+    manager, disk, context = settings
+    context.set_setting("count", 1)
+    manager.save_settings()
+    # Not chmod: root, who may run the tests, can write to any file.
+    refuse = MagicMock(side_effect=PermissionError("read-only"))
+    monkeypatch.setattr("moleditpy.ui.save_path.open", refuse, raising=False)
+    context.set_setting("count", 2)
+    manager.save_settings()
+
+    assert disk()["plugin.Sett.count"] == 1
+    assert os.listdir(manager.settings_dir) == ["settings.json"]
+    assert "Error saving settings: read-only" in caplog.text
+
+
 @pytest.mark.skipif(os.name == "nt", reason="needs symbolic links and file modes")
 def test_a_linked_settings_file_stays_a_link_with_its_mode(settings, tmp_path):
     manager, disk, context = settings
