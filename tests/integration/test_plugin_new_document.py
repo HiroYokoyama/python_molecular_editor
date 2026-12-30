@@ -13,7 +13,7 @@ from moleditpy.plugins.plugin_manager import PluginManager
 
 
 @pytest.fixture
-def opener(window, monkeypatch):
+def opener(window, monkeypatch, tmp_path):
     """The opening plugin's context and the plugins whose reset handler ran."""
     manager = PluginManager()
     manager.set_main_window(window)
@@ -26,7 +26,7 @@ def opener(window, monkeypatch):
 
     window.init_manager.scene.create_atom("N", QPointF(0, 0))
     window.edit_actions_manager.push_undo_state()
-    window.set_current_file_path("old.pmeprj")
+    window.set_current_file_path(str(tmp_path / "old.pmeprj"))
     assert window.state_manager.has_unsaved_changes
     return contexts["Opener"], resets
 
@@ -80,7 +80,7 @@ def test_cancel_keeps_the_document(window, monkeypatch, opener):
     assert resets == []
     assert window.state_manager.get_current_state() == before
     assert window.edit_actions_manager.undo_stack == history
-    assert context.get_current_file() == "old.pmeprj"
+    assert context.get_current_file().endswith("old.pmeprj")
     assert window.state_manager.has_unsaved_changes
 
 
