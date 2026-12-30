@@ -16,6 +16,10 @@ All notable changes to this project are recorded here. The format follows
 - Plugin API: `context.is_xyz_derived` reads and sets whether the bond orders of the 3D structure are unknown, which plugins so far set on the main window directly. That keeps working.
 - Plugin API: `context.set_charge_and_multiplicity(charge, multiplicity)` records the charge and spin multiplicity of the 3D structure, for example from an output file, and `context.get_charge_and_multiplicity()` returns them, or an estimate if none were recorded. A record ends when atoms, charges or radicals change, and is kept when atoms move, through **Optimize 3D**, undo and project files. The XYZ export writes recorded values into its comment line.
 
+### Changed
+
+- The **Select** and charge buttons of the toolbar show an icon instead of text: a mouse pointer, a circled plus and a circled minus.
+
 ## [5.4.0] - 2026-12-10
 
 ### Fixed
