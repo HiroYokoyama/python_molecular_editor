@@ -143,36 +143,40 @@ def assign_cip_labels(mol: Chem.Mol) -> None:
     rdCIPLabeler.AssignCIPLabels(mol, maxRecursiveIterations=_MAX_CIP_ITERATIONS)
 
 
-def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
+def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> List[int]:
     """Make labelled double bonds read as the wanted CIP E/Z, flipping if needed.
 
     *wanted* maps bond index to "E" or "Z". The bonds' STEREOE/STEREOZ is
     encoded against whichever neighbors were picked as stereo atoms, which
     need not be the CIP-higher ones (on CH3-C(Cl)=CH-CH3 the methyl is picked
     over Cl), so a "Z" label could encode E. Ask the CIP labeler what each
-    bond currently means and flip the ones that read the other way. Bonds
-    with no CIP E/Z (two identical substituents on one end) are left alone.
+    bond currently means and flip the ones that read the other way. Returns
+    the bonds with no CIP E/Z, on which a label says nothing: two substituents
+    on one end are identical or differ only in R/S.
     """
     if not wanted:
-        return
+        return []
     probe = Chem.Mol(mol)
     try:
         assign_cip_labels(probe)
     except (RuntimeError, ValueError) as e:
         logging.warning("CIP labelling for E/Z labels failed: %s", e)
-        return
+        return []
     flipped = {
         Chem.BondStereo.STEREOZ: Chem.BondStereo.STEREOE,
         Chem.BondStereo.STEREOE: Chem.BondStereo.STEREOZ,
     }
+    unreadable = []
     for bond_idx, label in wanted.items():
         probe_bond = probe.GetBondWithIdx(bond_idx)
-        if not probe_bond.HasProp("_CIPCode"):
-            continue
-        if probe_bond.GetProp("_CIPCode") != label:
+        code = probe_bond.GetProp("_CIPCode") if probe_bond.HasProp("_CIPCode") else ""
+        if code not in ("E", "Z"):
+            unreadable.append(bond_idx)
+        elif code != label:
             bond = mol.GetBondWithIdx(bond_idx)
             if bond.GetStereo() in flipped:
                 bond.SetStereo(flipped[bond.GetStereo()])
+    return unreadable
 
 
 def cip_ez_stereo(mol: Chem.Mol) -> Dict[int, int]:
@@ -202,11 +206,19 @@ def _drawn_double_bonds(mol: Chem.Mol) -> Dict[int, Tuple[Any, Tuple[int, int]]]
     """Stereo and stereo atoms the coordinates give each double bond of *mol*."""
     probe = Chem.Mol(mol)
     Chem.SetDoubleBondNeighborDirections(probe, probe.GetConformer(0))
-    Chem.AssignStereochemistry(probe, cleanIt=True, force=True)
+    # AssignStereochemistry() would drop a bond whose substituents differ only
+    # in R/S: the wedges are not read yet.
+    Chem.SetBondStereoFromDirections(probe)
+    stereogenic = {
+        info.centeredOn
+        for info in Chem.FindPotentialStereo(probe)
+        if info.type == Chem.StereoType.Bond_Double
+    }
     return {
         bond.GetIdx(): (bond.GetStereo(), tuple(bond.GetStereoAtoms()))
         for bond in probe.GetBonds()
-        if bond.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
+        if bond.GetIdx() in stereogenic
+        and bond.GetStereo() in (Chem.BondStereo.STEREOCIS, Chem.BondStereo.STEREOTRANS)
     }
 
 
@@ -911,14 +923,15 @@ class MolecularData:
                 ez_labeled_bonds.add(bond_idx)
 
         # Labels and wedges below replace the bond directions that record the
-        # drawn cis/trans, so read it for the unlabelled double bonds first.
+        # drawn cis/trans, so read it first.
         drawn_double_bonds = _drawn_double_bonds(final_mol) if bond_stereo_info else {}
 
         # Estimate E/Z from 2D coordinates only if use_2d_stereo=True and no E/Z label exists
         if use_2d_stereo:
             Chem.SetDoubleBondNeighborDirections(final_mol, final_mol.GetConformer(0))
         else:
-            # 3D conversion: Disable coordinate-based estimation completely if E/Z labels exist
+            # 3D conversion: with E/Z labels, the unlabelled double bonds take
+            # their drawn cis/trans from drawn_double_bonds below
             if ez_labeled_bonds:
                 # If E/Z labels exist, clear BondDir for all bonds to disable coordinate-based estimation
                 for b in final_mol.GetBonds():
@@ -1025,7 +1038,12 @@ class MolecularData:
 
         # The labels are CIP E/Z; the neighbors picked above are not always
         # the CIP-higher ones.
-        align_ez_to_cip(final_mol, ez_wanted)
+        for bond_idx in align_ez_to_cip(final_mol, ez_wanted):
+            if bond_idx in drawn_double_bonds:
+                stereo, stereo_atoms = drawn_double_bonds[bond_idx]
+                bond = final_mol.GetBondWithIdx(bond_idx)
+                bond.SetStereoAtoms(*stereo_atoms)
+                bond.SetStereo(stereo)
 
         # Finalization (cache update + stereochemistry reassignment)
         final_mol.UpdatePropertyCache(strict=False)

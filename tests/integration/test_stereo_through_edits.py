@@ -18,6 +18,10 @@ from rdkit.Geometry import Point3D
 
 from moleditpy.core.dative_bond import is_dative
 from moleditpy.core.stereo_edit import drawn_handedness
+from moleditpy.ui.calculation_worker import (
+    _apply_explicit_stereo,
+    _parse_explicit_stereo,
+)
 from moleditpy.utils.constants import CLIPBOARD_MIME_TYPE
 
 SCALE = 50.0
@@ -918,3 +922,63 @@ def test_edits_beside_an_arrow_keep_it_and_the_stereocenter(window, smiles, mirr
         assert [k for k, b in data.bonds.items() if is_dative(b)] == arrow
         assert drawn_handedness(data) == before
         _items_match_data(window)
+
+
+# --- Double bonds whose substituents differ only in R/S (CIP e/z) -------------
+
+PSEUDO_EZ = [
+    "C/C=C(/[C@H](C)O)[C@@H](C)O",
+    "C/C=C(\\[C@H](C)O)[C@@H](C)O",
+    "C[C@H]1C/C(=C/C)C[C@@H](C)C1",
+    "C/C=C1/C[C@H](C)C[C@H](C)C1",
+    "O/N=C1/C[C@H](C)C[C@H](C)C1",
+    "OC(=O)/C=C(/[C@H](C)N)[C@@H](C)N",
+]
+
+
+@pytest.mark.parametrize("smiles", PSEUDO_EZ)
+def test_clean_up_keeps_a_double_bond_between_mirror_image_groups(
+    window, tmp_path, smiles
+):
+    _import_smiles(window, smiles)
+    actions = window.edit_actions_manager
+    for step in (
+        actions.clean_up_2d_structure,
+        actions.add_hydrogen_atoms,
+        actions.clean_up_2d_structure,
+        actions.remove_hydrogen_atoms,
+        actions.clean_up_2d_structure,
+    ):
+        step()
+        assert _exported(window, tmp_path) == _canonical(smiles)
+
+
+@pytest.mark.parametrize("label", [3, 4])
+@pytest.mark.parametrize("smiles", PSEUDO_EZ)
+def test_a_label_does_not_turn_such_a_bond_round(window, tmp_path, smiles, label):
+    """It has no E or Z, so the drawing says which isomer it is."""
+    _draw(window, _layout(smiles, seed=4))
+    data = window.state_manager.data
+    [key] = [
+        k
+        for k, b in data.bonds.items()
+        if b["order"] == 2 and "O" not in {data.atoms[i]["symbol"] for i in k}
+    ]
+    window.init_manager.scene.update_bond_stereo(
+        window.init_manager.scene.bond_items[key], label
+    )
+    assert data.bonds[key]["stereo"] == label
+    block = window.compute_manager._setup_mol_block_for_worker(data.to_rdkit_mol())
+    mol = Chem.MolFromMolBlock(block, removeHs=False)
+    _apply_explicit_stereo(mol, _parse_explicit_stereo(block))
+    assert Chem.MolToSmiles(mol) == _canonical(smiles)
+    window.edit_actions_manager.clean_up_2d_structure()
+    assert _exported(window, tmp_path) == _canonical(smiles)
+
+
+def test_cis_trans_is_not_made_up_beside_a_label(window):
+    """Only double bonds that can be cis or trans are read from the drawing."""
+    smiles = "CC(C)=CC/C=C/CC=C1CCCCC1"
+    _import_smiles(window, smiles)
+    mol = window.state_manager.data.to_rdkit_mol()
+    assert Chem.MolToSmiles(mol) == _canonical(smiles)

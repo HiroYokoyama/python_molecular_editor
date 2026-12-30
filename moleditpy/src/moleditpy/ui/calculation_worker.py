@@ -426,6 +426,7 @@ def _apply_explicit_stereo(
 ) -> None:
     """Apply explicit stereochemistry to the molecule."""
     wanted: Dict[int, str] = {}
+    drawn: Dict[int, Tuple[Chem.BondStereo, List[int]]] = {}
     for bond_idx, stereo_type in explicit_stereo.items():
         if bond_idx < mol.GetNumBonds():
             bond = mol.GetBondWithIdx(bond_idx)
@@ -458,6 +459,7 @@ def _apply_explicit_stereo(
                         end_heavy[0] if end_heavy else end_neighbors[0]
                     ).GetIdx()
 
+                    drawn[bond_idx] = (bond.GetStereo(), list(bond.GetStereoAtoms()))
                     bond.SetStereoAtoms(stereo_atom1, stereo_atom2)
                     bond.SetStereo(stereo_type)
                     wanted[bond_idx] = (
@@ -465,7 +467,12 @@ def _apply_explicit_stereo(
                     )
     # M  CFG carries CIP E/Z; the heavy neighbors picked above may not be the
     # CIP-higher ones.
-    align_ez_to_cip(mol, wanted)
+    for bond_idx in align_ez_to_cip(mol, wanted):
+        stereo, stereo_atoms = drawn[bond_idx]
+        if len(stereo_atoms) == 2:
+            bond = mol.GetBondWithIdx(bond_idx)
+            bond.SetStereoAtoms(*stereo_atoms)
+            bond.SetStereo(stereo)
 
 
 # Typical X-H distances used when placing hydrogens the 2D sketch never had.
