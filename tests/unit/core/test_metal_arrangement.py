@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 from rdkit import Chem
 from rdkit.Chem import AllChem, rdDepictor
@@ -217,3 +218,28 @@ def test_chelate_rings_closed_by_arrows_are_seen(smiles, expected):
     assert not has_planar_chelate(mol)
     tag_arrangements(mol, read_arrangements(mol))
     assert has_planar_chelate(mol) is expected
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "C1C[Pt]1([PH3])[PH3]",
+        "O1O[Pt]1(N)N",
+        "C1C[Zr]1(Cl)Cl",
+        "[CH2]1=[CH2]->[Pt]<-1(Cl)Cl",
+    ],
+)
+def test_a_metal_in_a_three_membered_ring_has_no_arrangement(smiles):
+    """Two bonded ligands cannot stand at 90 degrees; the ring was stretched."""
+    mol = Chem.MolFromSmiles(smiles)
+    rdDepictor.Compute2DCoords(mol)
+    assert read_arrangements(mol) == {}
+    lay_out_keeping_arrangements(mol, rdDepictor.Compute2DCoords)
+    metal = next(a for a in mol.GetAtoms() if a.GetDegree() == 4)
+    ring = [a.GetIdx() for a in metal.GetNeighbors() if a.GetDegree() == 2]
+    points = mol.GetConformer().GetPositions()
+    sides = [
+        np.linalg.norm(points[i] - points[j])
+        for i, j in [ring, (ring[0], metal.GetIdx()), (ring[1], metal.GetIdx())]
+    ]
+    assert max(sides) == pytest.approx(min(sides), rel=0.05)

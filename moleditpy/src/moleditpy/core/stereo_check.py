@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Collection, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from rdkit import Chem
 
@@ -45,9 +45,25 @@ class EZMismatch:
     actual: Optional[str]
 
 
-def _cip_labels_by_atom_id(mol: Chem.Mol) -> Dict[int, str]:
-    """Map editor atom IDs to CIP labels ('R'/'S') for every labelled center."""
-    assign_cip_labels(mol)
+def _cip_labels_by_atom_id(
+    mol: Chem.Mol, atom_ids: Optional[Collection[int]] = None
+) -> Dict[int, str]:
+    """Map editor atom IDs to CIP labels ('R'/'S') for every labelled center.
+
+    Only the centers *atom_ids* are labelled, if given.
+    """
+    if atom_ids is None:
+        assign_cip_labels(mol)
+    else:
+        assign_cip_labels(
+            mol,
+            atoms=[
+                atom.GetIdx()
+                for atom in mol.GetAtoms()
+                if atom.HasProp("_original_atom_id")
+                and atom.GetIntProp("_original_atom_id") in atom_ids
+            ],
+        )
     labels: Dict[int, str] = {}
     for atom in mol.GetAtoms():
         if atom.HasProp("_CIPCode") and atom.HasProp("_original_atom_id"):
@@ -141,9 +157,14 @@ def _potential_stereo(
             rwmol, flags.SANITIZE_ALL ^ flags.SANITIZE_PROPERTIES, catchErrors=True
         )
         # RDKit takes C=NH for stereogenic even with two equal groups on the
-        # carbon, unless the hydrogen is an atom of its own
-        nitrogens = [a.GetIdx() for a in rwmol.GetAtoms() if a.GetSymbol() == "N"]
-        mol = Chem.AddHs(rwmol, onlyOnAtoms=nitrogens) if nitrogens else rwmol
+        # carbon, and CH2 with an unpaired electron for the same as CH3, unless
+        # the hydrogens are atoms of their own
+        with_h = [
+            a.GetIdx()
+            for a in rwmol.GetAtoms()
+            if a.GetSymbol() == "N" or a.GetNumRadicalElectrons()
+        ]
+        mol = Chem.AddHs(rwmol, onlyOnAtoms=with_h) if with_h else rwmol
         return mol, idx_to_id, list(Chem.FindPotentialStereo(mol))
     except (RuntimeError, ValueError, TypeError, KeyError) as e:
         logging.debug("Stereogenic atoms and bonds not found: %s", e)
@@ -309,13 +330,18 @@ def align_wedges_to_label(
     return {}
 
 
-def actual_chirality(mol_3d: Chem.Mol) -> Dict[int, str]:
-    """CIP labels of the stereocenters in a 3D structure, read from coordinates."""
+def actual_chirality(
+    mol_3d: Chem.Mol, atom_ids: Optional[Collection[int]] = None
+) -> Dict[int, str]:
+    """CIP labels of the stereocenters in a 3D structure, read from coordinates.
+
+    Only of the centers *atom_ids*, if given.
+    """
     if mol_3d.GetNumConformers() == 0:
         return {}
     mol = Chem.Mol(mol_3d)
     Chem.AssignStereochemistryFrom3D(mol)
-    return _cip_labels_by_atom_id(mol)
+    return _cip_labels_by_atom_id(mol, atom_ids)
 
 
 def find_chirality_mismatches(
@@ -331,7 +357,7 @@ def find_chirality_mismatches(
         drawn = drawn_chirality(data)
         if not drawn:
             return []
-        actual = actual_chirality(mol_3d)
+        actual = actual_chirality(mol_3d, drawn)
     except (RuntimeError, ValueError) as e:
         logging.warning("Chirality check failed: %s", e)
         return []
@@ -401,7 +427,7 @@ def find_ambiguous_centers(
         atom_ids = ambiguous_wedge_centers(data)
         if not atom_ids:
             return []
-        actual = actual_chirality(mol_3d)
+        actual = actual_chirality(mol_3d, atom_ids)
     except (RuntimeError, ValueError) as e:
         logging.warning("Ambiguous wedge check failed: %s", e)
         return []
@@ -420,6 +446,22 @@ def find_ambiguous_centers(
         )
         for atom_id in atom_ids
         if atom_id in data.atoms
+    ]
+
+
+def _bond_indices(mol: Chem.Mol, pairs: Collection[Tuple[int, int]]) -> List[int]:
+    """Indices of the bonds of *mol* between the editor atom IDs *pairs*."""
+    wanted = {frozenset(pair) for pair in pairs}
+    index_of = {
+        atom.GetIdx(): atom.GetIntProp("_original_atom_id")
+        for atom in mol.GetAtoms()
+        if atom.HasProp("_original_atom_id")
+    }
+    return [
+        bond.GetIdx()
+        for bond in mol.GetBonds()
+        if {index_of.get(bond.GetBeginAtomIdx()), index_of.get(bond.GetEndAtomIdx())}
+        in wanted
     ]
 
 
@@ -463,7 +505,7 @@ def drawn_ez(data: MolecularData) -> Dict[Tuple[int, int], str]:
     if drawn_mol is None:
         return {}
     try:
-        assign_cip_labels(drawn_mol)
+        assign_cip_labels(drawn_mol, bonds=_bond_indices(drawn_mol, labelled))
     except RuntimeError as e:
         logging.warning("CIP labels of the drawing not read: %s", e)
         return {}
@@ -504,7 +546,7 @@ def find_ez_mismatches(data: MolecularData, mol_3d: Chem.Mol) -> List[EZMismatch
             return []
         probe = Chem.Mol(mol_3d)
         Chem.AssignStereochemistryFrom3D(probe)
-        assign_cip_labels(probe)
+        assign_cip_labels(probe, bonds=_bond_indices(probe, drawn))
         actual = _bond_cip_by_atom_ids(probe)
     except (RuntimeError, ValueError) as e:
         logging.warning("E/Z check failed: %s", e)

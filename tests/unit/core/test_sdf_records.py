@@ -300,3 +300,11 @@ def test_record_that_raises_is_kept_as_unreadable():
         records = read_sdf_records(text)
     assert [r.readable for r in records] == [True, False]
     assert records[1].name == "Two"
+
+
+def test_data_that_begins_with_dollar_signs_does_not_end_the_record():
+    """Only a line that is "$$$$" alone does."""
+    first = _record("CCO", "One", tag="$$$$1")
+    records = read_sdf_records(first + _record("C", "Two").rstrip("\n") + " \n")
+    assert [(r.name, r.readable) for r in records] == [("One", True), ("Two", True)]
+    assert records[0].mol.GetProp("SOURCE") == "$$$$1"

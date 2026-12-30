@@ -93,13 +93,16 @@ def _molecule(record: str, sanitize: bool) -> Optional[Chem.Mol]:
 
 
 def _split_records(sdf_text: str) -> List[str]:
-    """The text of each record, without the "$$$$" line that ends it."""
+    """The text of each record, without the "$$$$" line that ends it.
+
+    A line with more on it is data, such as a price class "$$$$1".
+    """
     records: List[str] = []
     lines: List[str] = []
     # Blank lines after the last "$$$$" are no record.
     text = sdf_text.rstrip()
     for line in text.split("\n") if text else []:
-        if line.startswith("$$$$"):
+        if line.rstrip() == "$$$$":
             records.append("\n".join(lines) + "\n")
             lines = []
         else:

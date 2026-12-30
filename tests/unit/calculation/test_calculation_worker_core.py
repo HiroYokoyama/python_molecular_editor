@@ -3,7 +3,7 @@
 import pytest
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem import AllChem
+from rdkit.Chem import AllChem, rdDistGeom
 from moleditpy.ui.calculation_worker import CalculationWorker
 from unittest.mock import patch
 
@@ -41,7 +41,6 @@ def test_calculation_worker_init(worker):
 def test_rdkit_fallback_embedding_uses_real_bounds_api(worker, monkeypatch):
     """Force the first embedding to fail, then embed with real RDKit bounds."""
     from unittest.mock import MagicMock
-    from rdkit.Chem import rdDistGeom
 
     mol = Chem.AddHs(Chem.MolFromSmiles("CC"))
     embed = rdDistGeom.EmbedMolecule
@@ -515,3 +514,23 @@ def test_apply_explicit_stereo_skips_single_bond():
     mol = Chem.MolFromSmiles("CCC")  # only single bonds
     _apply_explicit_stereo(mol, {0: Chem.BondStereo.STEREOZ})
     assert mol.GetBondWithIdx(0).GetStereo() == Chem.BondStereo.STEREONONE
+
+
+def test_a_metal_that_does_not_embed_costs_only_a_few_random_tries(monkeypatch):
+    """Hundreds took minutes for a zinc porphyrin and failed as well."""
+    calls = []
+
+    def fail(_mol, params):
+        calls.append((bool(params.useRandomCoords), int(params.maxIterations)))
+        return -1
+
+    monkeypatch.setattr(rdDistGeom, "EmbedMolecule", fail)
+    mol = Chem.AddHs(Chem.MolFromSmiles("C[Zn]C"))
+    helpers = {
+        "check_halted": lambda: False,
+        "status": lambda _message: None,
+        "finished": lambda _result: None,
+    }
+    assert not CalculationWorker()._run_rdkit_workflow(mol, {}, {}, helpers)
+    # The first attempt, a few random ones, and the fallback as for all molecules
+    assert calls == [(False, 0), (True, 10), (False, 0)]

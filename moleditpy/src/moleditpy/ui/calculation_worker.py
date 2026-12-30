@@ -63,6 +63,8 @@ _YIELDING_FORCE = 1.0e3
 # Enough to keep the angles while metal bonds get longer, too little to strain a
 # chelate ring.
 _GUIDING_FORCE = 20.0
+# How often to embed a metal complex from random coordinates.
+_RANDOM_COORD_TRIES = 10
 # How close, in degrees, neighboring ligands of a square-planar metal may come.
 _PLANAR_ANGLE_MIN = 88.0
 
@@ -426,6 +428,25 @@ def _iterative_optimize(
     except (RuntimeError, ValueError, TypeError) as e:
         safe_status_cb(f"Iterative optimization ({method}) error: {e}")
         return False
+
+
+def _embed_parameters(mol: Chem.Mol) -> Any:
+    """ETKDG settings for *mol*."""
+    # rdkit's stub declares these EmbedParameters properties with bare
+    # `*args, **kwargs` and no annotations, so every assignment through them
+    # is reported as a type error. Unchained here so each one can carry the
+    # narrowest possible ignore.
+    params = rdDistGeom.ETKDGv2()
+    params.randomSeed = 42  # type: ignore[assignment]
+    params.useExpTorsionAnglePrefs = True  # type: ignore[assignment]
+    params.useBasicKnowledge = True  # type: ignore[assignment]
+    params.enforceChirality = True  # type: ignore[assignment]
+    if has_planar_chelate(mol):
+        # These torsion rules are for organic rings; they crush a chelate
+        # ring (carboxylate O-C-O of 75 degrees) or make it impossible.
+        params.useExpTorsionAnglePrefs = False  # type: ignore[assignment]
+        params.useBasicKnowledge = False  # type: ignore[assignment]
+    return params
 
 
 def _parse_explicit_stereo(mol_block: str) -> Dict[int, Chem.BondStereo]:
@@ -983,20 +1004,7 @@ class CalculationWorker(QObject):
         _safe_finished = helpers["finished"]
         w_id = options.get("worker_id")
 
-        # rdkit's stub declares these EmbedParameters properties with bare
-        # `*args, **kwargs` and no annotations, so every assignment through them
-        # is reported as a type error. Unchained here so each one can carry the
-        # narrowest possible ignore.
-        params = rdDistGeom.ETKDGv2()
-        params.randomSeed = 42  # type: ignore[assignment]
-        params.useExpTorsionAnglePrefs = True  # type: ignore[assignment]
-        params.useBasicKnowledge = True  # type: ignore[assignment]
-        params.enforceChirality = True  # type: ignore[assignment]
-        if has_planar_chelate(mol):
-            # These torsion rules are for organic rings; they crush a chelate
-            # ring (carboxylate O-C-O of 75 degrees) or make it impossible.
-            params.useExpTorsionAnglePrefs = False  # type: ignore[assignment]
-            params.useBasicKnowledge = False  # type: ignore[assignment]
+        params = _embed_parameters(mol)
 
         # Track existing/explicit stereo to restore after embedding
         orig_stereo = []
@@ -1024,16 +1032,20 @@ class CalculationWorker(QObject):
         # Many metal complexes embed only from random coordinates.
         notes: List[str] = []
         if conf_id == -1 and any(accepts_freely(a.GetSymbol()) for a in mol.GetAtoms()):
-            params.useRandomCoords = True  # type: ignore[assignment]
+            # A few tries: where they fail (a porphyrin), hundreds do as well.
+            # In an object of its own, as the fallback below starts without.
+            retry = _embed_parameters(mol)
+            retry.useRandomCoords = True  # type: ignore[assignment]
+            retry.maxIterations = _RANDOM_COORD_TRIES  # type: ignore[assignment]
             with suppress_log(RuntimeError, ValueError):
-                conf_id = rdDistGeom.EmbedMolecule(mol, params)
+                conf_id = rdDistGeom.EmbedMolecule(mol, retry)
             metals = [] if conf_id != -1 else clear_square_planar_tags(mol)
             if metals:
                 # A chelate too short to span the metal, although it is drawn so.
                 symbols = sorted({mol.GetAtomWithIdx(i).GetSymbol() for i in metals})
                 notes.append(f"ligands at {', '.join(symbols)} not as drawn")
                 with suppress_log(RuntimeError, ValueError):
-                    conf_id = rdDistGeom.EmbedMolecule(mol, params)
+                    conf_id = rdDistGeom.EmbedMolecule(mol, retry)
 
         # Fallback embedding strategies
         if conf_id == -1:
