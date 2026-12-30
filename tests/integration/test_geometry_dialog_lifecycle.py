@@ -4,12 +4,16 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from rdkit import Chem
 from rdkit.Chem import AllChem
 from moleditpy.plugins.plugin_interface import PluginContext
 
+from moleditpy.ui.angle_dialog import AngleDialog
 from moleditpy.ui.bond_length_dialog import BondLengthDialog
 from moleditpy.ui.alignment_dialog import AlignmentDialog
+from moleditpy.ui.dihedral_dialog import DihedralDialog
 from moleditpy.ui.dialog_3d_picking_mixin import newest_picking_dialog
 from moleditpy.ui.constrained_optimization_dialog import (
     ConstrainedOptimizationDialog,
@@ -476,7 +480,9 @@ def test_both_arms_open_from_a_straight_start(window, monkeypatch, third_x, targ
     dialog.both_groups_radio.setChecked(True)
     dialog.apply_geometry_update(float(target))
     now = positions_of(window)
-    assert calc_angle_deg(now[0], now[1], now[2]) == pytest.approx(abs(target), abs=1e-4)
+    assert calc_angle_deg(now[0], now[1], now[2]) == pytest.approx(
+        abs(target), abs=1e-4
+    )
 
 
 @pytest.mark.parametrize("tool, count", [("angle", 3), ("dihedral", 4)])
@@ -682,3 +688,30 @@ def test_no_atom_numbers_in_an_empty_3d_view(window, monkeypatch):
     window.view_3d_manager.atom_info_display_mode = "rdkit_index"
     window.view_3d_manager.show_all_atom_info()
     window.view_3d_manager.plotter.add_point_labels.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "dialog_class,atoms,field",
+    [
+        (BondLengthDialog, [0, 1], "distance_input"),
+        (AngleDialog, [0, 1, 2], "angle_input"),
+        (DihedralDialog, [0, 1, 2, 3], "dihedral_input"),
+        (ConstrainedOptimizationDialog, None, "force_const_input"),
+    ],
+)
+def test_typing_after_a_click_replaces_the_value(window, dialog_class, atoms, field):
+    """A click into "1.515" and 1.7 made 1.5151.7."""
+    mol = Chem.AddHs(Chem.MolFromSmiles("CCCC"))
+    AllChem.EmbedMolecule(mol, randomSeed=7)
+    window.view_3d_manager.current_mol = mol
+    picked = [atoms] if atoms else []
+    dialog = dialog_class(mol, window, *picked, parent=window)
+    dialog.show()
+    try:
+        line_edit = getattr(dialog, field)
+        assert line_edit.text()
+        QTest.mouseClick(line_edit, Qt.MouseButton.LeftButton)
+        QTest.keyClicks(line_edit, "1.7")
+        assert line_edit.text() == "1.7"
+    finally:
+        dialog.reject()

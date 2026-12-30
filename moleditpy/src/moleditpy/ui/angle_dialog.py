@@ -20,7 +20,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -31,6 +30,7 @@ from PySide6.QtWidgets import (
 from rdkit import Chem
 
 from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
+from .number_field import NumberField
 from ..core.mol_geometry import (
     adjust_bond_angle,
     calc_angle_deg,
@@ -109,7 +109,7 @@ class AngleDialog(GeometryBaseDialog):
         # New angle input
         angle_layout = QHBoxLayout()
         angle_layout.addWidget(QLabel("New angle (degrees):"))
-        self.angle_input = QLineEdit()
+        self.angle_input = NumberField()
         self.angle_input.setPlaceholderText("109.5")
         self.angle_input.textChanged.connect(self.on_angle_input_changed)
         angle_layout.addWidget(self.angle_input)

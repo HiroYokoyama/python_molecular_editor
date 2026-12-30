@@ -23,7 +23,7 @@ class NumberField(QLineEdit):
     Otherwise a 3 typed into "0.0" reads 0.03. A second click places the cursor.
     """
 
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str = "") -> None:
         """Create the field with *text* as its value."""
         super().__init__(text)
         self._select_on_click = True
