@@ -137,11 +137,11 @@ def test_conversion_builds_the_drawn_arrangement(qtbot, window, complex_, mode):
     "complex_",
     [
         ZINC,
-        (("Ni", 0), [("C", 0, 2)] * 4),
+        (("Pd", 0), [("P", 0, "<")] * 4),
         (("Ni", -2), [("Cl", 0, 1)] * 4),
         (("Ti", 0), [("Cl", 0, 1)] * 4),
     ],
-    ids=["zinc", "nickel(0)", "tetrachloronickelate", "titanium"],
+    ids=["zinc", "palladium(0)", "tetrachloronickelate", "titanium"],
 )
 def test_other_metals_are_not_made_flat(qtbot, window, complex_):
     metal, _ligands = _draw(window, complex_)
