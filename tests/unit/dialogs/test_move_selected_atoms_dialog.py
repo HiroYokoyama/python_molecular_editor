@@ -961,8 +961,14 @@ def test_reject_when_box_selection_inactive(make_dialog):
 
 
 def test_typing_replaces_the_shown_zero(make_dialog):
-    """2 typed into the freshly opened dialog became 0.02."""
+    """2 typed into the freshly opened dialog, or after a click, became 0.02."""
     dlg, *_ = make_dialog()
     dlg.show()
-    QTest.keyClicks(dlg.x_trans_input, "2")
+    dlg.activateWindow()
+    QTest.qWaitForWindowActive(dlg)
+    QTest.keyClicks(dlg.focusWidget(), "2")
     assert dlg.x_trans_input.text() == "2"
+    for field in (dlg.z_trans_input, dlg.y_rot_input):
+        QTest.mouseClick(field, Qt.MouseButton.LeftButton)
+        QTest.keyClicks(field, "3")
+        assert field.text() == "3"

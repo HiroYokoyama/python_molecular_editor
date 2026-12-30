@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QVBoxLayout,
 )
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 from .atom_picking import pick_atom_index_from_screen
 from .base_picking_dialog import BasePickingDialog
 from .move_dialog_mixin import MoveDialogMixin
+from .number_field import NumberField
 from ..core.mol_geometry import get_connected_group
 
 
@@ -109,11 +109,9 @@ class MoveGroupDialog(MoveDialogMixin, BasePickingDialog):
         layout.addWidget(trans_group)
 
         trans_layout = QGridLayout()
-        self.x_trans_input = QLineEdit("0.0")
-        self.y_trans_input = QLineEdit("0.0")
-        self.z_trans_input = QLineEdit("0.0")
-        # The field has the focus from the start: typing has to replace the 0.0
-        self.x_trans_input.selectAll()
+        self.x_trans_input = NumberField("0.0")
+        self.y_trans_input = NumberField("0.0")
+        self.z_trans_input = NumberField("0.0")
 
         # Execute apply_translation on Enter key
         self.x_trans_input.returnPressed.connect(self.apply_translation)
@@ -148,9 +146,9 @@ class MoveGroupDialog(MoveDialogMixin, BasePickingDialog):
         layout.addWidget(rot_group)
 
         rot_layout = QGridLayout()
-        self.x_rot_input = QLineEdit("0.0")
-        self.y_rot_input = QLineEdit("0.0")
-        self.z_rot_input = QLineEdit("0.0")
+        self.x_rot_input = NumberField("0.0")
+        self.y_rot_input = NumberField("0.0")
+        self.z_rot_input = NumberField("0.0")
 
         # Execute apply_rotation on Enter key
         self.x_rot_input.returnPressed.connect(self.apply_rotation)

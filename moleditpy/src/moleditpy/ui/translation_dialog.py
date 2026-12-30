@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QTabWidget,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .base_picking_dialog import BasePickingDialog
+from .number_field import NumberField
 from ..utils.finite_float import finite_float
 
 _TAB_ABSOLUTE = 0
@@ -122,13 +122,13 @@ class TranslationDialog(BasePickingDialog):
 
         coord_row = QHBoxLayout()
         coord_row.addWidget(QLabel("X:"))
-        self.abs_x_input = QLineEdit("0.000")
+        self.abs_x_input = NumberField("0.000")
         coord_row.addWidget(self.abs_x_input)
         coord_row.addWidget(QLabel("Y:"))
-        self.abs_y_input = QLineEdit("0.000")
+        self.abs_y_input = NumberField("0.000")
         coord_row.addWidget(self.abs_y_input)
         coord_row.addWidget(QLabel("Z:"))
-        self.abs_z_input = QLineEdit("0.000")
+        self.abs_z_input = NumberField("0.000")
         coord_row.addWidget(self.abs_z_input)
         layout.addLayout(coord_row)
 
@@ -178,13 +178,13 @@ class TranslationDialog(BasePickingDialog):
 
         vector_row = QHBoxLayout()
         vector_row.addWidget(QLabel("dX:"))
-        self.dx_input = QLineEdit("0.0")
+        self.dx_input = NumberField("0.0")
         vector_row.addWidget(self.dx_input)
         vector_row.addWidget(QLabel("dY:"))
-        self.dy_input = QLineEdit("0.0")
+        self.dy_input = NumberField("0.0")
         vector_row.addWidget(self.dy_input)
         vector_row.addWidget(QLabel("dZ:"))
-        self.dz_input = QLineEdit("0.0")
+        self.dz_input = NumberField("0.0")
         vector_row.addWidget(self.dz_input)
         layout.addLayout(vector_row)
 
