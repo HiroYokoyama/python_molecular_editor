@@ -32,7 +32,12 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 # RDKit
 from rdkit import Chem
-from rdkit.Chem import rdDistGeom, rdForceFieldHelpers, rdGeometry
+from rdkit.Chem import (
+    rdDistGeom,
+    rdForceFieldHelpers,
+    rdGeometry,
+    rdMolTransforms,
+)
 from rdkit.DistanceGeometry import DoTriangleSmoothing
 
 from ..utils.constants import DEFAULT_BOND_LENGTH_ANGSTROM
@@ -160,59 +165,40 @@ def minimize_force_field(
 
 
 def _place_ligands(
-    mol: Chem.Mol, metals: Set[int], constraints: Iterable[Sequence[Any]]
+    mol: Chem.Mol, metal: int, constraints: Iterable[Sequence[Any]]
 ) -> None:
-    """Put the ligands of *metals* where *constraints* ask for them.
+    """Let RDKit put the ligands of *metal* where *constraints* ask for them.
 
-    Those are the distance of a ligand from its metal, and the angle or the
-    distance between two ligands of one metal. Only the ligand atoms move.
+    Those are distances and angles at the metal and distances between two of
+    its ligands. A copy without all other bonds is turned, as rings would block.
     """
-    conf = mol.GetConformer()
-    points = conf.GetPositions()
-    around = {
-        m: {n.GetIdx() for n in mol.GetAtomWithIdx(m).GetNeighbors()} for m in metals
-    }
-    constraints = [
-        (kind, atoms, float(value)) for kind, atoms, value, *_ in constraints
-    ]
+    star = Chem.RWMol(mol)
+    ligands = {n.GetIdx() for n in mol.GetAtomWithIdx(metal).GetNeighbors()}
+    for bond in mol.GetBonds():
+        if metal not in (ends := (bond.GetBeginAtomIdx(), bond.GetEndAtomIdx())):
+            star.RemoveBond(*ends)
+    Chem.FastFindRings(star)
+    conf = star.GetConformer()
     for _ in range(100):  # one constraint may undo a part of another
-        for kind, atoms, value in constraints:
-            first, last = atoms[0], atoms[-1]
-            for metal, ligands in around.items():
-                arms = {i: points[i] - points[metal] for i in ligands & {first, last}}
-                length = {i: float(np.linalg.norm(arm)) for i, arm in arms.items()}
-                if min(length.values(), default=0.0) < 1e-6:
-                    continue
-                if kind == "Distance" and len(arms) == 1 and metal in (first, last):
-                    (i,) = arms
-                    points[i] = points[metal] + arms[i] * value / length[i]
-                    continue
-                if len(arms) < 2 or (kind == "Angle" and atoms[1] != metal):
-                    continue
-                a, b = length[first], length[last]
-                if kind == "Angle":
-                    wanted = math.radians(value)
-                elif kind == "Distance" and abs(a - b) <= value <= a + b:
-                    wanted = math.acos((a * a + b * b - value * value) / (2 * a * b))
-                else:
-                    continue
-                # Turn both by half in the plane that they span with the metal
-                u, v = arms[first] / a, arms[last] / b
-                w = v - (v @ u) * u
-                if np.linalg.norm(w) < 1e-6:
-                    w = np.cross(u, np.eye(3)[np.argmin(np.abs(u))])
-                w /= np.linalg.norm(w)
-                angle = math.atan2(v @ w, v @ u)
-                turn = (wanted - angle) / 2
-                points[first] = points[metal] + a * (
-                    math.cos(turn) * u - math.sin(turn) * w
-                )
-                angle += turn
-                points[last] = points[metal] + b * (
-                    math.cos(angle) * u + math.sin(angle) * w
-                )
-    for i in set().union(*around.values()) - metals:
-        conf.SetAtomPosition(i, points[i].tolist())
+        for kind, (first, *between, last), value, *_force in constraints:
+            if kind == "Distance" and metal in (first, last):
+                if ligand := ligands & {first, last}:
+                    rdMolTransforms.SetBondLength(conf, metal, *ligand, float(value))
+                continue
+            if not {first, last} <= ligands or between not in ([], [metal]):
+                continue
+            if not between:  # the angle that gives this distance
+                a = rdMolTransforms.GetBondLength(conf, metal, first)
+                b = rdMolTransforms.GetBondLength(conf, metal, last)
+                cos = (a * a + b * b - value * value) / (2 * a * b)
+                value = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+            try:
+                rdMolTransforms.SetAngleDeg(conf, first, metal, last, float(value))
+            except RuntimeError:  # no plane to turn in where both are in line
+                x, y, z = conf.GetAtomPosition(last)
+                conf.SetAtomPosition(last, [x + 0.001, y + 0.002, z + 0.003])
+    for i in ligands:
+        mol.GetConformer().SetAtomPosition(i, conf.GetAtomPosition(i))
 
 
 def fix_unsupported_atoms(
@@ -255,7 +241,8 @@ def fix_unsupported_atoms(
     if not freeze or not ligands:
         return note
     before = mol.GetConformer().GetPositions()
-    _place_ligands(mol, metals, constraints)
+    for idx in metals:
+        _place_ligands(mol, idx, constraints)
     moved = not np.allclose(before, mol.GetConformer().GetPositions(), atol=1e-3)
     for idx in metals | ligands:
         ff.AddFixedPoint(idx)
