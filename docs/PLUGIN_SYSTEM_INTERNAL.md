@@ -60,7 +60,7 @@ Plugins interact with the application through the `PluginContext`. Key extension
 
 ### Charge and multiplicity
 
-`core/spin_state.py` stores the recorded values in one molecule property, `_charge_multiplicity`, with a checksum of the atoms (element, formal charge, radicals, explicit hydrogens, `custom_symbol` label). A record whose checksum no longer fits is ignored, so no code has to clear it. `ComputeManager.on_calculation_finished()` copies a valid record to the molecule that **Optimize 3D** rebuilds; a conversion from 2D does not carry one.
+`core/spin_state.py` stores the recorded values in one molecule property, `_charge_multiplicity`, with a checksum of the atoms (element, formal charge, radicals, explicit hydrogens, `custom_symbol` label). A record whose checksum no longer fits is ignored, so no code has to clear it. **Optimize 3D** moves the atoms of the same molecule, so a record stays; a conversion from 2D does not carry one.
 
 ---
 

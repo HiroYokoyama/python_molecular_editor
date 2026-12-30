@@ -18,12 +18,12 @@ import re
 import threading
 import numpy as np
 from typing import (
-    AbstractSet,
     Any,
     Callable,
     Dict,
     FrozenSet,
     List,
+    Mapping,
     Optional,
     Set,
     Tuple,
@@ -37,7 +37,7 @@ from rdkit.Chem import rdDistGeom, rdForceFieldHelpers, rdGeometry
 from rdkit.DistanceGeometry import DoTriangleSmoothing
 
 from ..utils.constants import DEFAULT_BOND_LENGTH_ANGSTROM
-from ..core.dative_bond import accepts_freely
+from ..core.dative_bond import accepts_freely, keep_stated_radicals
 from ..core.metal_arrangement import (
     clear_square_planar_tags,
     has_planar_chelate,
@@ -57,6 +57,12 @@ _HOLD_FORCE = 1.0e5
 # The same for the angles of a square-planar metal, which start farther off.
 _SHAPE_FORCE = 1.0e4
 _UNLIMITED = 1000.0
+# Ligands keep their distance from one the user turns around the metal with
+# this force: they give way to the constraint, but cannot collide with it.
+_YIELDING_FORCE = 1.0e3
+# Enough to keep the angles while metal bonds get longer, too little to strain a
+# chelate ring.
+_GUIDING_FORCE = 20.0
 # How close, in degrees, neighboring ligands of a square-planar metal may come.
 _PLANAR_ANGLE_MIN = 88.0
 
@@ -163,7 +169,9 @@ def minimize_force_field(
 
 
 def hold_unsupported_geometry(
-    ff: Any, mol: Chem.Mol, free_pairs: AbstractSet[FrozenSet[int]] = frozenset()
+    ff: Any,
+    mol: Chem.Mol,
+    constrained: Optional[Mapping[FrozenSet[int], Optional[float]]] = None,
 ) -> str:
     """Keep what UFF would destroy around metal atoms; return a status note.
 
@@ -172,10 +180,15 @@ def hold_unsupported_geometry(
     also bends square-planar atoms to angles of 71 and 109 degrees. The
     distances of the ligands to such an atom stay as they are, and the ligands
     cannot come closer to each other. A metal with a square-planar tag gets its two
-    pairs of opposite ligands on straight lines instead. *free_pairs* are atom
-    pairs the caller restrains itself.
+    pairs of opposite ligands on straight lines instead.
+
+    *constrained* are the atom pairs the caller restrains itself, each with the
+    distance it asks for, or None when it asks for an angle or a dihedral. All
+    the rest makes room for them.
     """
-    points = mol.GetConformer().GetPositions()
+    constrained = constrained or {}
+    conf = mol.GetConformer()
+    points = conf.GetPositions()
     untyped, square_planar, held = set(), set(), False
     for atom in mol.GetAtoms():
         idx = atom.GetIdx()
@@ -188,30 +201,45 @@ def hold_unsupported_geometry(
         neighbors = [n.GetIdx() for n in atom.GetNeighbors()]
         held = held or bool(neighbors)
         opposite = {frozenset(pair) for pair in opposite_ligands(atom)}
-        for i, j in itertools.combinations([idx, *neighbors], 2):
-            if frozenset((i, j)) in free_pairs:
+        lengths, turned = {}, set()
+        for n in neighbors:
+            length = constrained.get(frozenset((idx, n)))
+            if length is None:
+                length = float(np.linalg.norm(points[n] - points[idx]))
+            lengths[n] = length
+            if any(frozenset((n, other)) in constrained for other in neighbors):
+                turned.add(n)
+        for n in neighbors:
+            if frozenset((idx, n)) not in constrained:
+                ff.UFFAddDistanceConstraint(idx, n, True, 0.0, 0.0, _HOLD_FORCE)
+        for i, j in itertools.combinations(neighbors, 2):
+            pair = frozenset((i, j))
+            if pair in constrained:
                 continue
-            if opposite and i != idx:
-                a = float(np.linalg.norm(points[i] - points[idx]))
-                b = float(np.linalg.norm(points[j] - points[idx]))
-                shortest = 0.9998 * (a + b)
-                if frozenset((i, j)) not in opposite:
-                    cos = math.cos(math.radians(_PLANAR_ANGLE_MIN))
-                    shortest = min(
-                        math.sqrt(a * a + b * b - 2 * a * b * cos),
-                        float(np.linalg.norm(points[i] - points[j])),
+            a, b = lengths[i], lengths[j]
+            shortest = conf.GetAtomPosition(i).Distance(conf.GetAtomPosition(j))
+            force = _YIELDING_FORCE if pair & turned else _HOLD_FORCE
+            if pair in opposite:
+                shortest, force = 0.9998 * (a + b), _SHAPE_FORCE
+            elif opposite:
+                cos = math.cos(math.radians(_PLANAR_ANGLE_MIN))
+                shortest = min(shortest, math.sqrt(a * a + b * b - 2 * a * b * cos))
+                force = min(force, _SHAPE_FORCE)
+            elif mol.GetBondBetweenAtoms(i, j) is not None:
+                continue
+            elif constrained:
+                # The distance at the same angle with the new bond lengths.
+                arm_i, arm_j = points[i] - points[idx], points[j] - points[idx]
+                cos = np.dot(arm_i, arm_j) / np.linalg.norm(arm_i)
+                cos /= np.linalg.norm(arm_j)
+                squared = a * a + b * b - 2 * a * b * float(cos)
+                same_angle = math.sqrt(max(squared, 0.0))
+                if same_angle > shortest and not pair & turned:
+                    ff.UFFAddDistanceConstraint(
+                        i, j, False, same_angle, _UNLIMITED, _GUIDING_FORCE
                     )
-                ff.UFFAddDistanceConstraint(
-                    i, j, False, shortest, _UNLIMITED, _SHAPE_FORCE
-                )
-                continue
-            if i == idx:
-                stretch = 0.0
-            elif mol.GetBondBetweenAtoms(i, j) is None:
-                stretch = _UNLIMITED
-            else:
-                continue
-            ff.UFFAddDistanceConstraint(i, j, True, 0.0, stretch, _HOLD_FORCE)
+                shortest = min(shortest, same_angle)
+            ff.UFFAddDistanceConstraint(i, j, False, shortest, _UNLIMITED, force)
     notes = []
     if untyped:
         notes.append(f"no UFF parameters for {', '.join(sorted(untyped))}")
@@ -924,6 +952,8 @@ class CalculationWorker(QObject):
         mol = Chem.MolFromMolBlock(mol_block, removeHs=False)
         if not mol:
             raise ValueError("Failed to parse MOL block.")
+        raw = Chem.MolFromMolBlock(mol_block, removeHs=False, sanitize=False)
+        keep_stated_radicals(mol, raw)
         if helpers["check_halted"]():
             raise WorkerHaltError("Halted")
 

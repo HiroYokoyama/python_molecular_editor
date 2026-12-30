@@ -40,6 +40,8 @@ PICKY = """
             raise ValueError("boom")
         if mode == "exit":
             sys.exit(1)
+        if mode == "surrogate":
+            return {"log": "caf" + chr(0xDCE9) + ".log"}
         return {"ids": {1, 2}} if mode == "set" else dict(state)
     def load(data):
         if data.get("schema", 1) > 1:
@@ -159,6 +161,78 @@ def test_disabled_removed_and_enabled_plugins_keep_their_entry(
     assert notes.endswith("notes.py")
 
 
+# Returns data that nobody entered, as Metadata Saver does with the user name
+AUTHOR = """
+    PLUGIN_NAME = "Author"
+    def initialize(context):
+        context.register_save_handler(lambda: {"user": "me"})
+        context.register_load_handler(lambda data: None)
+"""
+
+
+@pytest.mark.parametrize("reloads", [0, 2])
+@pytest.mark.parametrize("remove", [False, True])
+def test_a_plugin_that_goes_adds_nothing_to_a_project_without_its_data(
+    window, plugins, tmp_path, remove, reloads
+):
+    path = _open(window, tmp_path, {"Missing": {"x": 1}})
+    _write(plugins, "author", AUTHOR)
+    plugins.discover_plugins(window)
+    for _ in range(reloads):
+        plugins.discover_plugins(window)
+
+    if remove:
+        (tmp_path / "plugins" / "author.py").unlink()
+    else:
+        plugins.save_disabled_plugins({"author.py"})
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {"Missing": {"x": 1}}
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {"Missing": {"x": 1}}
+
+
+def test_a_saved_entry_of_a_plugin_that_goes_stays_with_the_last_edits(
+    window, plugins, tmp_path
+):
+    """The project holds it since the save, though not since it was opened."""
+    path = _open(window, tmp_path, {})
+    _write(plugins, "notes", NOTES)
+    plugins.discover_plugins(window)
+    _module(plugins, "Notes").store.text = "saved"
+    assert _saved(window, path) == {"Notes": {"text": "saved"}}
+    _module(plugins, "Notes").store.text = "not saved yet"
+
+    plugins.save_disabled_plugins({"notes.py"})
+    plugins.discover_plugins(window)
+
+    assert _saved(window, path) == {"Notes": {"text": "not saved yet"}}
+
+
+def test_a_plugin_that_comes_back_gets_its_unsaved_data_again(
+    window, plugins, tmp_path
+):
+    """The project never held it, but the user may have written it."""
+    path = _open(window, tmp_path, {})
+    _write(plugins, "notes", NOTES)
+    plugins.discover_plugins(window)
+    _module(plugins, "Notes").store.text = "never saved"
+    plugins.save_disabled_plugins({"notes.py"})
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {}
+
+    plugins.save_disabled_plugins(set())
+    plugins.discover_plugins(window)
+    assert _saved(window, path) == {"Notes": {"text": "never saved"}}
+
+    # but not in another document
+    plugins.save_disabled_plugins({"notes.py"})
+    plugins.discover_plugins(window)
+    window.edit_actions_manager.clear_all(skip_check=True)
+    plugins.save_disabled_plugins(set())
+    plugins.discover_plugins(window)
+    assert _module(plugins, "Notes").store.text == ""
+
+
 def test_reload_hands_over_nothing_that_is_already_there(window, plugins):
     """No project open, or data kept outside the module: no load handler runs."""
     _write(plugins, "notes", NOTES)
@@ -245,7 +319,7 @@ def test_data_a_load_handler_cannot_read_is_saved_unchanged(
     assert _saved(window, path) == {"Picky": entry}
 
 
-@pytest.mark.parametrize("mode", ["raise", "exit", "set"])
+@pytest.mark.parametrize("mode", ["raise", "exit", "set", "surrogate"])
 def test_a_failing_save_handler_keeps_the_entry_and_the_save(
     window, plugins, tmp_path, caplog, mode
 ):

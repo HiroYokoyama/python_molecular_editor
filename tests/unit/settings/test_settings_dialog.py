@@ -91,6 +91,15 @@ def test_reset_current_tab_shows_info_message(app):
         assert "2D Settings" in args[2]
 
 
+def test_reset_message_names_the_tab_as_shown(app):
+    """The tab text "Ball && Stick" is shown as "Ball & Stick"."""
+    dialog = SettingsDialog(DEFAULT_SETTINGS, parent=None)
+    dialog.tab_widget.setCurrentWidget(dialog.tab_bs)
+    with patch("moleditpy.ui.settings_dialog.QMessageBox.information") as mock_info:
+        dialog.reset_current_tab()
+    assert "'Ball & Stick'" in mock_info.call_args[0][2]
+
+
 def test_reset_all_settings_yes_resets_and_applies(app):
     """reset_all_settings resets UI and applies when user confirms Yes."""
     dialog = SettingsDialog(DEFAULT_SETTINGS, parent=None)

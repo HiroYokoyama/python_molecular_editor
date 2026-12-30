@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 from PySide6.QtCore import QByteArray, QMimeData, QPointF
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
@@ -456,6 +456,42 @@ def test_flag_set_by_a_plugin_survives_undo_and_redo(window, recorded_first):
     assert window.is_xyz_derived
 
 
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("guessed", [False, True])
+def test_project_keeps_the_flag_as_a_plugin_set_it(
+    window, monkeypatch, tmp_path, guessed, raw
+):
+    """Set on a structure that looks known, or cleared on one that looks guessed."""
+    path = str(tmp_path / ("a.pmeraw" if raw else "a.pmeprj"))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (path, ""))
+    monkeypatch.setattr(window.io_manager, "_confirm_pickle_load", lambda _path: True)
+    open_viewer(window, ethanol_3d() if guessed else benzene_without_chemistry(), False)
+    window.is_xyz_derived = guessed
+    if raw:
+        window.io_manager.save_raw_data()
+    else:
+        window.io_manager.save_project_as()
+    window.edit_actions_manager.clear_all(skip_check=True)
+    window.is_xyz_derived = not guessed
+
+    window.io_manager.open_project_file(path)
+
+    assert window.is_xyz_derived is guessed
+    assert window.init_manager.optimize_3d_button.isEnabled() is not guessed
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_older_project_takes_the_flag_from_the_molecule(window, raw):
+    """5.4.0 and older wrote no flag."""
+    states = window.state_manager
+    for mol, expected in ((benzene_without_chemistry(), True), (ethanol_3d(), False)):
+        open_viewer(window, mol, not expected)
+        data = states.get_current_state() if raw else states.create_json_data()
+        del (data if raw else data["3d_structure"])["is_xyz_derived"]
+        (states.set_state_from_data if raw else states.load_from_json_data)(data)
+        assert window.is_xyz_derived is expected
+
+
 def test_undo_restores_the_flag_of_each_structure(window):
     """The guessed bonds of one structure say nothing about the one before."""
     open_viewer(window, ethanol_3d(), False)
@@ -623,3 +659,54 @@ def test_undoing_the_conversion_repaints_the_empty_3d_view(window, jobs, monkeyp
     assert window.current_mol is None
     names = [call[0] for call in calls.mock_calls]
     assert "clear" in names and names[-1] == "render"
+
+
+@pytest.mark.parametrize("end", ["halt", "finish"])
+@pytest.mark.parametrize("action", ["save_project", "save_project_as", "save_raw_data"])
+def test_a_save_during_a_conversion_keeps_the_structure(
+    window, jobs, monkeypatch, tmp_path, action, end
+):
+    """The file holds what the view shows again after a halt."""
+    mol = converted(window, jobs)
+    before = document(window)
+    positions = mol.GetConformer().GetPositions()
+    method = window.compute_manager.last_successful_optimization_method
+    path = tmp_path / ("saved.pmeraw" if action == "save_raw_data" else "saved.pmeprj")
+    window.set_current_file_path(str(path))
+    monkeypatch.setattr(
+        "moleditpy.ui.io_logic.QFileDialog.getSaveFileName",
+        lambda *_a, **_k: (str(path), ""),
+    )
+    window.compute_manager.trigger_conversion()
+
+    getattr(window.io_manager, action)()
+
+    # The running conversion is not disturbed.
+    assert window.current_mol is None
+    assert window.get_constraints_3d() == []
+    assert window.compute_manager.last_successful_optimization_method is None
+    if end == "halt":
+        window.compute_manager.halt_conversion()
+        assert document(window) == before
+    else:
+        jobs.finish()
+        assert window.current_mol is not mol
+    window.set_has_unsaved_changes(False)
+    monkeypatch.setattr(window.io_manager, "_confirm_pickle_load", lambda _path: True)
+    window.io_manager.open_project_file(str(path))
+    np.testing.assert_allclose(
+        window.current_mol.GetConformer().GetPositions(), positions, atol=1e-6
+    )
+    assert [tuple(c) for c in window.get_constraints_3d()] == [CONSTRAINT]
+    assert window.compute_manager.last_successful_optimization_method == method
+
+
+def test_a_failed_save_during_a_conversion_does_not_disturb_it(window, jobs):
+    mol = converted(window, jobs)
+    window.compute_manager.trigger_conversion()
+    with pytest.raises(RuntimeError):
+        with window.compute_manager.structure_before_conversion():
+            assert window.current_mol is mol
+            raise RuntimeError
+    assert window.current_mol is None
+    assert window.get_constraints_3d() == []

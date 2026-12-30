@@ -289,6 +289,11 @@ class TranslationDialog(BasePickingDialog):
         self.abs_y_input.setText(f"{centroid[1]:.4f}")
         self.abs_z_input.setText(f"{centroid[2]:.4f}")
 
+    def refresh_after_move(self) -> None:
+        """Also replace the old position of the selection as the target."""
+        self._populate_abs_inputs_from_centroid()
+        super().refresh_after_move()
+
     def _abs_clear_selection(self) -> None:
         """Clear the absolute-tab selection and reset coordinate inputs."""
         self.selected_atoms.clear()

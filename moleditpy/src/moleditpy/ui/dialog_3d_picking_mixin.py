@@ -190,6 +190,13 @@ class Dialog3DPickingMixin(_MixinBase):
         """Handle atom picking. Must be implemented by the dialog."""
         raise NotImplementedError("on_atom_picked must be implemented by subclasses")
 
+    def refresh_after_move(self) -> None:
+        """Show the new geometry after something else moved the atoms.
+
+        The redraw took the labels of the picked atoms off the 3D view, and an
+        old value left in the dialog would undo the move when applied.
+        """
+
     def enable_picking(self) -> None:
         """Enable atom selection in the 3D view."""
         plotter = self.main_window.view_3d_manager.plotter

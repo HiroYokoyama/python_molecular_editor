@@ -105,6 +105,11 @@ class GeometryBaseDialog(BasePickingDialog):
         if getattr(self, "_baseline_positions", None) is not None:
             self._baseline_positions = current.copy()
 
+    def refresh_after_move(self) -> None:
+        """Also start the next edit from the new geometry."""
+        self._rebase_on_current_positions()
+        super().refresh_after_move()
+
     def _sync_input_to_slider(
         self,
         val: Union[str, float],
