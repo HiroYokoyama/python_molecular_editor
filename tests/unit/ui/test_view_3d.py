@@ -609,6 +609,56 @@ def test_draw_molecule_3d_standard_when_style_not_custom(mock_parser_host):
     view3d.draw_standard_3d_style.assert_called_once_with(mol)
 
 
+@pytest.mark.parametrize("style", ["ball_and_stick", "plugin_style", "broken_style"])
+def test_draw_molecule_3d_calls_after_draw_handlers_once(mock_parser_host, style):
+    """Every style, a failing one included, reports the drawn molecule at its end."""
+    view3d = _make_view3d(mock_parser_host)
+    view3d.current_3d_style = style
+    steps = []
+    manager = mock_parser_host.plugin_manager
+    manager.custom_3d_styles = {
+        "plugin_style": {"callback": lambda _mw, _mol: steps.append("plugin")},
+        "broken_style": {"callback": MagicMock(side_effect=RuntimeError("bug"))},
+    }
+    manager.invoke_after_draw_handlers = steps.append
+    view3d.draw_standard_3d_style = lambda _mol: steps.append("standard")
+    mol = MagicMock()
+
+    view3d.draw_molecule_3d(mol)
+
+    assert steps == ["plugin" if style == "plugin_style" else "standard", mol]
+
+
+def test_after_draw_handler_that_draws_again_does_not_loop(mock_parser_host):
+    """A draw from inside a handler is carried out but not reported again."""
+    view3d = _make_view3d(mock_parser_host)
+    mock_parser_host.plugin_manager.custom_3d_styles = {}
+    view3d.draw_standard_3d_style = MagicMock()
+    invoke = MagicMock(side_effect=view3d.draw_molecule_3d)
+    mock_parser_host.plugin_manager.invoke_after_draw_handlers = invoke
+    mol = MagicMock()
+
+    view3d.draw_molecule_3d(mol)
+    assert view3d.draw_standard_3d_style.call_count == 2
+    invoke.assert_called_once_with(mol)
+
+    invoke.side_effect = None
+    view3d.draw_molecule_3d(mol)
+    assert invoke.call_count == 2
+
+
+def test_draw_inside_a_draw_is_left_to_the_outer_one(mock_parser_host):
+    """An overlapping draw is skipped, so it does not report a drawn molecule."""
+    view3d = _make_view3d(mock_parser_host)
+    mock_parser_host.plugin_manager.custom_3d_styles = {}
+    invoke = mock_parser_host.plugin_manager.invoke_after_draw_handlers = MagicMock()
+    view3d._drawing_3d = True
+
+    view3d.draw_molecule_3d(MagicMock())
+
+    invoke.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # Chiral labels
 # ---------------------------------------------------------------------------

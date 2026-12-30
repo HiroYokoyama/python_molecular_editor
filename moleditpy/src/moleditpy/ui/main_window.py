@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.set_current_molecule(None)
         if self.view_3d_manager.plotter:
             self.view_3d_manager.plotter.clear()
+        self.view_3d_manager.notify_after_draw(None)
 
     def set_plotter_camera_position(self, camera_position: Any) -> None:
         """Set 3D view camera position."""

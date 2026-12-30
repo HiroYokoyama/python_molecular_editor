@@ -197,6 +197,7 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **2D** | `fit_2d_view()` | Fit all 2D scene items into the 2D editor viewport |
 | **3D** | `get_3d_controller()` | Atom/bond color overrides |
 | **3D** | `register_3d_style(name, cb)` | Custom visualization mode |
+| **3D** | `register_after_draw_handler(cb)` | Add an overlay again after each 3D redraw |
 | **3D** | `register_optimization_method(name, cb)` | Custom geometry optimizer |
 | **3D** | `plotter` | Direct PyVista plotter access |
 | **3D** | `register_atom_drag_handler(cb)` | Observe live 3D atom / group dragging |
@@ -623,6 +624,26 @@ Returns a `Plugin3DController` instance (see Section 3). Use this for high-level
 Register a fully custom 3D visualization mode. This allows you to completely bypass the standard engine's rendering for specific research needs.
 - **style_name** (`str`): Unique name for the style (e.g., `"vdw_surface"`).
 - **callback** (`Callable[[MainWindow, rdkit.Chem.Mol], None]`): Function responsible for the entire drawing process. Access the PyVista plotter via `mw.plotter`.
+
+#### `register_after_draw_handler(callback)`
+Register a callback to be called each time the host has drawn the 3D molecule. Every redraw (a style, color or setting change, an optimization, an undo) clears the scene, and with it anything your plugin added. Use this to add it again, instead of polling or replacing the host's draw method. Comes with the release after 5.4.0.
+- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared.
+
+```python
+def on_drawn(mol):
+    if mol is not my_molecule:       # another structure, or none
+        return
+    context.plotter.add_mesh(surface, name="my_surface", reset_camera=False)
+
+context.register_after_draw_handler(on_drawn)
+```
+
+- It differs from `register_3d_style`: a style draws the molecule itself, and only the selected one runs. After-draw handlers run with every style, and all of them run.
+- Give your actors a `name`, so that a second call replaces them. The callback can run several times in a row, and on every frame while an atom is dragged (see `is_dragging_atom`).
+- After an undo, the molecule is a new object with the same atoms, so compare the coordinates rather than the object if your overlay should survive it.
+- If the callback draws the molecule again, that draw is carried out, but no handler is called for it.
+- Exceptions are logged, and the other handlers still run.
+- Older hosts do not have this method: check `hasattr(context, "register_after_draw_handler")`.
 
 #### `register_optimization_method(method_name, callback)`
 Add a custom geometry optimizer. As soon as it is registered, the method appears **dynamically** in **two** places (no restart or manual menu rebuild required):

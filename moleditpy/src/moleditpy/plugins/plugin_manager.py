@@ -107,6 +107,7 @@ class PluginManager:
         self.load_handlers: Dict[str, Callable[..., Any]] = {}
         self.custom_3d_styles: Dict[str, Dict[str, Any]] = {}
         self.document_reset_handlers: List[Dict[str, Any]] = []
+        self.after_draw_handlers: List[Dict[str, Any]] = []
         self.atom_drag_handlers: List[Dict[str, Any]] = []
         self.plugin_windows: Dict[
             str, Dict[str, Any]
@@ -354,6 +355,7 @@ class PluginManager:
         self.load_handlers = {}
         self.custom_3d_styles = {}
         self.document_reset_handlers = []
+        self.after_draw_handlers = []
         self.atom_drag_handlers = []
 
         if not os.path.exists(self.plugin_dir):
@@ -789,6 +791,12 @@ class PluginManager:
             {"plugin": plugin_name, "callback": callback}
         )
 
+    def register_after_draw_handler(
+        self, plugin_name: str, callback: Callable[..., Any]
+    ) -> None:
+        """Register a handler called after the 3D molecule was drawn."""
+        self.after_draw_handlers.append({"plugin": plugin_name, "callback": callback})
+
     def register_atom_drag_handler(
         self, plugin_name: str, callback: Callable[..., Any]
     ) -> None:
@@ -887,6 +895,19 @@ class PluginManager:
             except Exception as e:  # plugins have full app access; catch everything to prevent data loss on document reset
                 logging.warning(
                     "Error in document reset handler for %s: %s",
+                    handler["plugin"],
+                    e,
+                    exc_info=True,
+                )
+
+    def invoke_after_draw_handlers(self, mol: Optional[Any]) -> None:
+        """Call all registered after-draw handlers."""
+        for handler in self.after_draw_handlers:
+            try:
+                handler["callback"](mol)
+            except Exception as e:  # plugins have full app access; catch everything to keep the 3D view functional
+                logging.warning(
+                    "Error in after-draw handler for %s: %s",
                     handler["plugin"],
                     e,
                     exc_info=True,

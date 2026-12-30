@@ -1006,6 +1006,19 @@ def test_invoke_atom_drag_handlers_exception_handling():
     good_cb.assert_called_once()
 
 
+def test_after_draw_handlers_all_run_after_an_error(caplog):
+    """A failing after-draw handler is logged and the next one still runs."""
+    pm = PluginManager()
+    good_cb = MagicMock()
+    pm.register_after_draw_handler("Bad", MagicMock(side_effect=RuntimeError("bug")))
+    pm.register_after_draw_handler("Good", good_cb)
+
+    pm.invoke_after_draw_handlers("mol")
+
+    good_cb.assert_called_once_with("mol")
+    assert "after-draw handler for Bad" in caplog.text
+
+
 def test_is_dragging_atom_status():
     """Verify is_dragging_atom status calculation."""
     mw = MagicMock()
