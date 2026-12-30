@@ -8,6 +8,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Plugin API: `context.new_document()` offers to save unsaved work and clears the document as **File > New** does, returning `False` if the user cancels. The calling plugin's own document reset handlers are left out, so a window that is opening a file stays open. `context.finish_new_document(path)` then makes the structure just drawn the first undo state of a saved document named after the file. Plugins no longer need the internal `clear_all()` for this; it keeps working as before.
 - Plugin API: `context.is_xyz_derived` reads and sets whether the bond orders of the 3D structure are unknown, which plugins so far set on the main window directly. That keeps working.
 
 ## [5.4.0] - 2026-12-10
