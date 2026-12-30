@@ -566,3 +566,21 @@ def test_ids_of_3d_atoms_are_not_given_out_again(window, jobs):
     window.state_manager.load_from_json_data(data)
     draw(window, "N")
     assert list(window.state_manager.data.atoms) == [3]
+
+
+# --- The picture after Undo --------------------------------------------------
+
+
+def test_undoing_the_conversion_repaints_the_empty_3d_view(window, jobs, monkeypatch):
+    """clear() does not repaint, so the molecule stayed on screen after Ctrl+Z."""
+    draw(window, "CCO")
+    window.compute_manager.trigger_conversion()
+    jobs.finish()
+    calls = MagicMock()
+    plotter = window.view_3d_manager.plotter
+    monkeypatch.setattr(plotter, "clear", calls.clear)
+    monkeypatch.setattr(plotter, "render", calls.render)
+    window.edit_actions_manager.undo()
+    assert window.current_mol is None
+    names = [call[0] for call in calls.mock_calls]
+    assert "clear" in names and names[-1] == "render"

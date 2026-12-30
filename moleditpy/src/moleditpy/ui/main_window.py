@@ -158,6 +158,9 @@ class MainWindow(QMainWindow):
         if self.view_3d_manager.plotter:
             self.view_3d_manager.plotter.clear()
         self.view_3d_manager.notify_after_draw(None)
+        if self.view_3d_manager.plotter:
+            # clear() does not repaint: the old picture would stay on screen
+            self.view_3d_manager.plotter.render()
 
     def set_plotter_camera_position(self, camera_position: Any) -> None:
         """Set 3D view camera position."""
