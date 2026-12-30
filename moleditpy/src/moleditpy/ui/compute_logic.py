@@ -25,6 +25,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+import numpy as np
 from PySide6.QtCore import QObject, QThread, QTimer, QPoint, Slot
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QMenu, QMessageBox, QWidget
@@ -37,7 +38,6 @@ from ..core.mol_geometry import (
     identify_valence_problems,
     inject_ez_stereo_to_mol_block,
 )
-from ..core.spin_state import carry_charge_and_multiplicity
 from ..core.stereo_check import (
     drawn_chirality,
     drawn_ez,
@@ -123,6 +123,15 @@ class ComputeManager:
         # Worker ids of 2D->3D conversions; the stereo check runs only for these,
         # not for Optimize 3D, which uses the same worker and finish handler.
         self._conversion_run_ids: Set[int] = set()
+        # What a running conversion took off the 3D view: molecule, constraints
+        # and optimization method. Put back when it is halted or fails.
+        self._before_conversion: Optional[
+            Tuple[Optional[Chem.Mol], List[Any], Optional[str]]
+        ] = None
+        # worker_id -> the molecule an Optimize 3D run started from and its
+        # coordinates then; the drawing a conversion started from.
+        self._optimized_from: Dict[int, Tuple[Chem.Mol, np.ndarray]] = {}
+        self._converted_from: Dict[int, Tuple[Any, Any]] = {}
 
     def reset_active_threads(self) -> None:
         """Reset active calculation threads list."""
@@ -169,7 +178,10 @@ class ComputeManager:
         self.host.init_manager.convert_button.clicked.connect(  # type: ignore[union-attr]
             lambda: self.trigger_conversion()
         )
-        self.host.init_manager.convert_button.setEnabled(True)  # type: ignore[union-attr]
+        # 3D viewer mode has no drawing to convert.
+        self.host.init_manager.convert_button.setEnabled(  # type: ignore[union-attr]
+            bool(self.host.ui_manager.is_2d_editable)
+        )
 
         if self.host.init_manager.optimize_3d_button:
             self._safe_disconnect(self.host.init_manager.optimize_3d_button.clicked)
@@ -185,7 +197,9 @@ class ComputeManager:
             has_mol = self.host.view_3d_manager.current_mol is not None
 
             if self.host.init_manager.cleanup_button:
-                self.host.init_manager.cleanup_button.setEnabled(True)
+                self.host.init_manager.cleanup_button.setEnabled(
+                    bool(self.host.ui_manager.is_2d_editable)
+                )
 
             self._restore_button_ui()
 
@@ -200,8 +214,6 @@ class ComputeManager:
 
             if self.host.init_manager.analysis_action:
                 self.host.init_manager.analysis_action.setEnabled(has_mol)
-            if self.host.init_manager.edit_3d_action:
-                self.host.init_manager.edit_3d_action.setEnabled(has_mol)
 
             # plotter and view_2d are fundamental host components
             if self.host.view_3d_manager.plotter:
@@ -292,12 +304,21 @@ class ComputeManager:
         if conversion_mode is None:
             conversion_mode = self.__dict__.get("_pending_conversion_mode")
             self.__dict__.pop("_pending_conversion_mode", None)
-        self.last_successful_optimization_method = None
-        self.host.set_constraints_3d([])
+        if not self.host.ui_manager.is_2d_editable:
+            self.host.update_status_message(
+                "Convert 2D to 3D is not available in 3D viewer mode."
+            )
+            return
 
         if not self.host.state_manager.data.atoms:
+            if self.active_worker_ids:
+                self.halt_conversion(restore=False)
+            self.last_successful_optimization_method = None
+            self.host.set_constraints_3d([])
             self.host.clear_3d_view()
+            self.host.ui_manager.enable_3d_features(False)
             self.host.init_manager.analysis_action.setEnabled(False)
+            self.host.edit_actions_manager.push_undo_state()
             self.host.update_status_message("3D view cleared.")
             self.host.init_manager.view_2d.setFocus()
             return
@@ -312,10 +333,23 @@ class ComputeManager:
 
         mol = self._prepare_rdkit_mol_for_conversion()
         if not mol:
-            self._restore_button_ui()
-            self.host.init_manager.cleanup_button.setEnabled(True)  # type: ignore[union-attr]
-            self._remove_calculating_text()
+            # A conversion of an earlier drawing may still be running.
+            if not self.active_worker_ids:
+                self._refresh_ui_state()
             return
+
+        before = self._before_conversion
+        if before is None or self.host.view_3d_manager.current_mol is not None:
+            before = (
+                self.host.view_3d_manager.current_mol,
+                self.host.get_constraints_3d(),
+                self.last_successful_optimization_method,
+            )
+        if self.active_worker_ids:
+            self.halt_conversion(restore=False)
+        self._before_conversion = before
+        self.last_successful_optimization_method = None
+        self.host.set_constraints_3d([])
 
         num_frags = len(Chem.GetMolFrags(mol))
         if num_frags > 1:
@@ -331,6 +365,7 @@ class ComputeManager:
         self.next_conversion_id = run_id + 1
         self.active_worker_ids.add(run_id)
         self._conversion_run_ids.add(run_id)
+        self._converted_from[run_id] = self._drawing()
         self._worker_atom_properties[run_id] = self.original_atom_properties.copy()
 
         # The worker only runs built-in force fields. If the selected method is a
@@ -391,8 +426,49 @@ class ComputeManager:
         self.host.view_3d_manager.update_chiral_labels()
         self.host.init_manager.view_2d.setFocus()
 
-    def halt_conversion(self) -> None:
-        """Halt the in-progress conversion."""
+    def _drawing(self) -> Tuple[Any, Any]:
+        """What of the 2D drawing decides the structure a conversion makes."""
+        data = self.host.state_manager.data
+        return (
+            {
+                atom_id: (
+                    atom["symbol"],
+                    atom.get("charge", 0),
+                    atom.get("radical", 0),
+                    atom.get("rs"),
+                )
+                for atom_id, atom in data.atoms.items()
+            },
+            {
+                key: (bond["order"], bond.get("stereo", 0))
+                for key, bond in data.bonds.items()
+            },
+        )
+
+    def _restore_before_conversion(self) -> None:
+        """Put back the 3D structure that a conversion without a result removed."""
+        before, self._before_conversion = self._before_conversion, None
+        if before is None or self.host.view_3d_manager.current_mol is not None:
+            return
+        mol, constraints, method = before
+        self.host.set_constraints_3d(constraints)
+        if mol is not None:
+            self.host.set_current_molecule(mol)
+            self.create_atom_id_mapping()
+            self.host.view_3d_manager.update_atom_id_menu_state()
+            self.host.view_3d_manager.update_chiral_labels()
+            self.host.view_3d_manager.draw_molecule_3d(mol)
+            self.host.view_3d_manager.setup_3d_hover()
+        self.last_successful_optimization_method = method
+        # Records nothing unless the drawing was edited during the conversion.
+        self.host.edit_actions_manager.push_undo_state()
+
+    def halt_conversion(self, *, restore: bool = True) -> None:
+        """Halt the running calculation.
+
+        The 3D structure a conversion removed comes back, unless the caller is
+        about to replace the document (*restore* False).
+        """
         wids_to_halt = set(self.active_worker_ids)
         if wids_to_halt:
             self.halt_ids.update(wids_to_halt)
@@ -400,10 +476,15 @@ class ComputeManager:
         self._pending_plugin_opt.clear()
         self._worker_atom_properties.clear()
         getattr(self, "_conversion_run_ids", set()).clear()
+        self._optimized_from.clear()
+        self._converted_from.clear()
 
-        self._restore_button_ui()
-        self.host.init_manager.cleanup_button.setEnabled(True)  # type: ignore[union-attr]
         self._remove_calculating_text()
+        if restore:
+            self._restore_before_conversion()
+        self._before_conversion = None
+        # The molecule is unchanged, so its editing and export come back too.
+        self._refresh_ui_state()
         self.host.statusBar().showMessage("Halted")  # type: ignore[union-attr]
 
     def optimize_3d_structure(self, method_key: Optional[str] = None) -> None:
@@ -434,6 +515,15 @@ class ComputeManager:
 
         _reg = getattr(_plugin_mgr, "optimization_methods", None)
         plugin_entry = _reg.get(method) if isinstance(_reg, dict) else None
+        # A plugin's method may need no bonds; the force fields here do.
+        if not plugin_entry and self.host.is_xyz_derived:
+            self.host.update_status_message(
+                "Cannot optimize with a force field: the bonds of this structure "
+                "were only guessed from distances."
+            )
+            return
+        if self.active_worker_ids:
+            self.halt_conversion()
         if plugin_entry:
             optimization_succeeded = self._run_plugin_optimization(method, plugin_entry)
             # Plugin optimizers run in-process, not through the worker.
@@ -457,11 +547,10 @@ class ComputeManager:
         run_id = int(getattr(self, "next_conversion_id", 1))
         self.next_conversion_id = run_id + 1
         options["worker_id"] = run_id
-        self._worker_atom_properties[run_id] = {
-            atom.GetIdx(): atom.GetIntProp("_original_atom_id")
-            for atom in self.host.view_3d_manager.current_mol.GetAtoms()
-            if atom.HasProp("_original_atom_id")
-        }
+        self._optimized_from[run_id] = (
+            self.host.view_3d_manager.current_mol,
+            self.host.view_3d_manager.current_mol.GetConformer().GetPositions(),
+        )
 
         self.active_worker_ids.add(run_id)
 
@@ -493,12 +582,16 @@ class ComputeManager:
             )
             return False
         self.host.update_status_message(f"Optimizing 3D structure ({label})...")
+        positions = (
+            mol.GetConformer().GetPositions() if mol.GetNumConformers() else None
+        )
         try:
             success = bool(entry["callback"](mol))
         except Exception:  # plugins have full app access; isolate failures
             logging.warning(
                 "Plugin optimization method '%s' failed", label, exc_info=True
             )
+            self._restore_positions(mol, positions)
             self._refresh_ui_state()
             self.host.update_status_message(
                 f"Plugin optimization '{label}' failed (see log)."
@@ -506,6 +599,7 @@ class ComputeManager:
             return False
 
         if not success:
+            self._restore_positions(mol, positions)
             self._refresh_ui_state()
             self.host.update_status_message(f"Optimization with {label} failed.")
             return False
@@ -518,6 +612,19 @@ class ComputeManager:
             self.host.view_3d_manager.plotter.reset_camera()  # type: ignore[call-arg]
         self.host.update_status_message(f"Process completed ({label}).")
         return True
+
+    def _restore_positions(
+        self, mol: Chem.Mol, positions: Optional[np.ndarray]
+    ) -> None:
+        """Undo what a failed optimizer did to the coordinates, and redraw."""
+        if positions is None or np.array_equal(
+            mol.GetConformer().GetPositions(), positions
+        ):
+            return
+        conf = mol.GetConformer()
+        for i, position in enumerate(positions):
+            conf.SetAtomPosition(i, position.tolist())
+        self.host.view_3d_manager.draw_molecule_3d(mol)
 
     def _prepare_rdkit_mol_for_conversion(self) -> Optional[Chem.Mol]:
         """Prepare and sanitize RDKit molecule for 3D conversion."""
@@ -664,21 +771,37 @@ class ComputeManager:
             self.active_worker_ids.discard(worker_id)
             self.halt_ids.discard(worker_id)
 
-        # "Optimize 3D" rebuilds the molecule from a MOL block, which drops its
-        # properties. A conversion starts from the 2D drawing instead.
-        optimized = self.host.view_3d_manager.current_mol
-        if (
-            mol
-            and optimized
-            and worker_id is not None
-            and worker_id not in getattr(self, "_conversion_run_ids", set())
+        conversions: Set[int] = getattr(self, "_conversion_run_ids", set())
+        # No worker id: a legacy/direct caller, which only conversions use.
+        is_conversion = worker_id is None or worker_id in conversions
+        conversions.discard(worker_id)  # type: ignore[arg-type]
+        converted_from = self._converted_from.pop(worker_id, None)  # type: ignore[arg-type]
+        optimized_from = self._optimized_from.pop(worker_id, None)  # type: ignore[arg-type]
+        self._before_conversion = None
+
+        current = self.host.view_3d_manager.current_mol
+        if optimized_from is not None and (
+            current is not optimized_from[0]
+            or not np.array_equal(
+                current.GetConformer().GetPositions(), optimized_from[1]
+            )
         ):
-            carry_charge_and_multiplicity(optimized, mol)
+            self._refresh_ui_state()
+            self.host.update_status_message(
+                "Optimization discarded: the 3D structure changed while it was running."
+            )
+            return
 
-        self.host.set_current_molecule(mol)
-        self.host.is_xyz_derived = False
+        if mol and current and current is not mol and not is_conversion:
+            # The worker had a MOL block, which holds the atoms and bonds but
+            # none of the data kept on them.
+            self._take_coordinates(current, mol)
+            mol = current
+        else:
+            self.host.set_current_molecule(mol)
+            self.host.is_xyz_derived = False
 
-        # MOL blocks omit custom atom properties; restore the submitting molecule's IDs.
+        # MOL blocks omit custom atom properties; restore the drawing's IDs.
         atom_properties = (
             self._worker_atom_properties.pop(worker_id, {})
             if worker_id is not None
@@ -730,16 +853,33 @@ class ComputeManager:
         if pending:
             plugin_succeeded = self._run_plugin_optimization(*pending)
 
-        conversions: Set[int] = getattr(self, "_conversion_run_ids", set())
-        # No worker id: a legacy/direct caller, which only conversions use.
-        is_conversion = worker_id is None or worker_id in conversions
-        conversions.discard(worker_id)  # type: ignore[arg-type]
-        if is_conversion and not plugin_succeeded:
+        if converted_from is not None and converted_from != self._drawing():
+            self.host.update_status_message(
+                "The drawing was edited during the conversion: the 3D structure "
+                "shows it as it was before. Convert again to update it."
+            )
+        elif is_conversion and not plugin_succeeded:
             self.check_chirality_against_2d(
                 after_optimization=False, report_status=False
             )
         elif plugin_succeeded:
             self.check_chirality_against_2d(after_optimization=not is_conversion)
+
+    @staticmethod
+    def _take_coordinates(target: Chem.Mol, optimized: Chem.Mol) -> None:
+        """Move the atoms of *target* to where they are in *optimized*."""
+        conf, new_conf = target.GetConformer(), optimized.GetConformer()
+        for i in range(target.GetNumAtoms()):
+            conf.SetAtomPosition(i, new_conf.GetAtomPosition(i))
+        try:
+            Chem.AssignStereochemistryFrom3D(target)
+        except (RuntimeError, ValueError):
+            logging.warning("Stereo of the optimized structure not set", exc_info=True)
+        if optimized.HasProp("_pme_optimization_method"):
+            target.SetProp(
+                "_pme_optimization_method",
+                optimized.GetProp("_pme_optimization_method"),
+            )
 
     def check_chirality_against_2d(
         self, after_optimization: bool = False, report_status: bool = True
@@ -799,6 +939,8 @@ class ComputeManager:
             worker_id, msg = message
             self._worker_atom_properties.pop(worker_id, None)
             getattr(self, "_conversion_run_ids", set()).discard(worker_id)
+            self._converted_from.pop(worker_id, None)
+            self._optimized_from.pop(worker_id, None)
             if worker_id not in self.active_worker_ids:
                 # A stale worker must not reset the current calculation's UI.
                 # If it was a halt or error from a stale worker, show with ID
@@ -818,6 +960,7 @@ class ComputeManager:
             msg = str(message)
 
         self._remove_calculating_text()
+        self._restore_before_conversion()
         # Full restore like the success path, else Export stays disabled on error.
         self._refresh_ui_state()
 

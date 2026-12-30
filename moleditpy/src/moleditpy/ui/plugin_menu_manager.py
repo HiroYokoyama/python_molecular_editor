@@ -612,6 +612,12 @@ class PluginMenuManager:
             if key in im.opt3d_actions:
                 im.opt3d_actions[key].setData(self._PLUGIN_ACTION_TAG)
 
+        # The saved setting stays, so the method returns with its plugin.
+        method = getattr(im, "optimization_method", None)
+        if method and method.upper() not in im.opt3d_actions:
+            im.optimization_method = "MMFF_RDKIT"
+            im.opt3d_actions["MMFF_RDKIT"].setChecked(True)
+
     def integrate_plugin_file_openers(self) -> None:
         """Inject plugin file-opener entries into the File > Import menu."""
         if not self._im.host.plugin_manager.file_openers:

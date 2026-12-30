@@ -6,7 +6,6 @@ from rdkit.Chem import AllChem
 
 from moleditpy.core.spin_state import (
     CHARGE_MULTIPLICITY_PROP,
-    carry_charge_and_multiplicity,
     estimate_charge_and_multiplicity,
     record_charge_and_multiplicity,
     recorded_charge_and_multiplicity,
@@ -74,18 +73,6 @@ def test_impossible_values_are_refused(triplet, charge, multiplicity, error):
     with pytest.raises(error):
         record_charge_and_multiplicity(triplet, charge, multiplicity)
     assert recorded_charge_and_multiplicity(triplet) == (0, 3)
-
-
-def test_carry_needs_the_same_atoms(triplet):
-    """A rebuilt molecule takes the record over, a different one does not."""
-    rebuilt = Chem.MolFromMolBlock(Chem.MolToMolBlock(triplet), removeHs=False)
-    assert recorded_charge_and_multiplicity(rebuilt) is None
-    carry_charge_and_multiplicity(triplet, rebuilt)
-    assert recorded_charge_and_multiplicity(rebuilt) == (0, 3)
-
-    other = Chem.MolFromSmiles("CC")
-    carry_charge_and_multiplicity(triplet, other)
-    assert not other.HasProp(CHARGE_MULTIPLICITY_PROP)
 
 
 @pytest.mark.parametrize(

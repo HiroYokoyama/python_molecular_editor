@@ -74,13 +74,6 @@ def recorded_charge_and_multiplicity(mol: Chem.Mol) -> Optional[Tuple[int, int]]
         return None
 
 
-def carry_charge_and_multiplicity(source: Chem.Mol, target: Chem.Mol) -> None:
-    """Copy a valid record to a molecule rebuilt from the same atoms."""
-    recorded = recorded_charge_and_multiplicity(source)
-    if recorded and _atoms_checksum(source) == _atoms_checksum(target):
-        record_charge_and_multiplicity(target, *recorded)
-
-
 def _total_charge(mol: Chem.Mol) -> int:
     """The charge an XYZ file was loaded with, else the sum of formal charges."""
     if mol.HasProp("_xyz_charge"):
