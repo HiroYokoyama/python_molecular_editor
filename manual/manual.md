@@ -393,11 +393,11 @@ Perform various file operations from the `File` menu in the menu bar.
   * **Import \> 3D MOL/SDF (3D View Only)...:** Loads a MOL/SDF file with 3D coordinates and displays it **in the 3D view only** (the 2D editor is cleared). This enters 3D viewer mode. A multi-molecule SDF asks which molecule to open, as above.
   * **Import \> 3D XYZ (3D View Only)...:** Loads an XYZ file and displays it **in the 3D view only** (the 2D editor is cleared). Bonds are estimated based on interatomic distances. This enters 3D viewer mode. A charge in the comment line as MoleditPy writes it (`chrg = -2`) is used; without one, 0 is tried. If that charge does not fit, you are asked for it. The status bar says if the file holds another number of atoms than it declares, or several frames, of which the first is shown.
 
-After a MOL/SDF, SMILES or InChI import, the status bar names the atoms where the 2D editor cannot keep the original: isotopes are dropped, the number of hydrogens can change on metals and the atoms bound to them, and bonds other than single, double and triple are drawn as single bonds.
+After a MOL/SDF, SMILES or InChI import, the status bar names the atoms where the 2D editor cannot keep the original: the number of hydrogens can change on metals and the atoms bound to them, and bonds other than single, double and triple are drawn as single bonds.
 
 ### 6.3. Export
 
-  * **Export \> PME Raw Format...:** Saves project data in the legacy binary format (.pmeraw).
+  * **Export \> PME Raw Format...:** Saves a copy of the project data in the legacy binary format (.pmeraw), without plugin data. The open project and its unsaved changes stay as they are.
   * **Export \> 2D Formats \> MOL File...:** Saves the current 2D structure as a MOL file.
   * **Export \> 2D Formats \> PNG Image...:** Saves the current 2D Edit View content as a PNG image file. You can choose whether to make the background transparent.
   * **Export \> 2D Formats \> SVG Image...:** Saves the current 2D Edit View content as an SVG vector image file. You can choose whether to make the background transparent.

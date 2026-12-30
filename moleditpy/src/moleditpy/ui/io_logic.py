@@ -63,6 +63,7 @@ from ..core.spin_state import (
     record_charge_and_multiplicity,
     recorded_charge_and_multiplicity,
 )
+from .save_path import check_writable, complete_save_path
 from .sdf_record_dialog import SdfRecordDialog
 from .string_importers import (
     IMPORT_GAP,
@@ -817,6 +818,8 @@ class IOManager:
             existing_mode = stat.S_IMODE(os.stat(destination).st_mode)
         except FileNotFoundError:
             existing_mode = None
+        # os.replace needs only a writable folder and ignores a protected file.
+        check_writable(destination)
         temporary_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -874,7 +877,7 @@ class IOManager:
 
     def save_project_as(self) -> None:
         """Save As (Ctrl+Shift+S) — always saves in PMEPRJ format."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeprj")
 
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
@@ -882,11 +885,9 @@ class IOManager:
             default_path,
             "PME Project Files (*.pmeprj);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".pmeprj")
         if not file_path:
             return
-
-        if not file_path.lower().endswith(".pmeprj"):
-            file_path += ".pmeprj"
 
         try:
             json_data = self.host.state_manager.create_json_data()
@@ -937,7 +938,7 @@ class IOManager:
 
     def save_as_json(self) -> None:
         """Save as PME Project (JSON) format."""
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeprj")
 
         try:
             file_path, _ = QFileDialog.getSaveFileName(
@@ -946,11 +947,9 @@ class IOManager:
                 default_path,
                 "PME Project Files (*.pmeprj);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".pmeprj")
             if not file_path:
                 return
-
-            if not file_path.lower().endswith(".pmeprj"):
-                file_path += ".pmeprj"
 
             json_data = self.host.state_manager.create_json_data()
             self._write_project_json(file_path, json_data)
@@ -1067,7 +1066,7 @@ class IOManager:
             self.host.statusBar().showMessage("Error: Nothing to save.")
             return
 
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".pmeraw")
 
         try:
             file_path, _ = QFileDialog.getSaveFileName(
@@ -1076,20 +1075,15 @@ class IOManager:
                 default_path,
                 "Project Files (*.pmeraw);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".pmeraw")
             if not file_path:
                 return
-
-            if not file_path.lower().endswith(".pmeraw"):
-                file_path += ".pmeraw"
 
             save_data = self.host.state_manager.get_current_state()
             with open(file_path, "wb") as f:
                 pickle.dump(save_data, f)
 
-            self.host.set_has_unsaved_changes(False)
-            self.host.set_current_file_path(file_path)
-            self.host.update_window_title()
-            self.host.save_state_snapshot()
+            # An export: the document and its unsaved changes stay as they are.
             self.host.statusBar().showMessage(f"Project saved to {file_path}")
         except (OSError, IOError) as e:
             self.host.update_status_message(f"File I/O error: {e}")
@@ -1219,6 +1213,17 @@ class IOManager:
         ) as e:
             self._report_load_error("MOL Import Error", f"Error loading file: {e}")
 
+    @staticmethod
+    def _stamp_mol_header(lines: List[str], dimension: str) -> None:
+        """Name MoleditPy in place of RDKit in the header of a MOL block.
+
+        Readers expect the dimension code in columns 21-22 of the second line,
+        which leaves no room for the version: it goes to the comment line.
+        """
+        if len(lines) > 2 and "RDKit" in lines[1]:
+            lines[1] = f" {'MoleditPy':<19}{dimension}"
+            lines[2] = lines[2] or f"MoleditPy Ver. {VERSION}"
+
     def save_as_mol(self) -> None:
         """Save current 2D structure as MOL file."""
         try:
@@ -1227,10 +1232,9 @@ class IOManager:
                 self.host.statusBar().showMessage("Error: No 2D data to save.")
                 return
             lines = mol_block.split("\n")
-            if len(lines) > 1 and "RDKit" in lines[1]:
-                lines[1] = f"  MoleditPy Ver. {VERSION}  2D"
+            self._stamp_mol_header(lines, "2D")
 
-            default_path = self._get_default_path(suffix="-2d")
+            default_path = self._get_default_path(suffix="-2d.mol")
 
             file_path, _ = QFileDialog.getSaveFileName(
                 self.host,
@@ -1238,9 +1242,8 @@ class IOManager:
                 default_path,
                 "MOL Files (*.mol);;All Files (*)",
             )
+            file_path = complete_save_path(self.host, file_path, ".mol")
             if file_path:
-                if not file_path.lower().endswith(".mol"):
-                    file_path += ".mol"
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
                 self.host.statusBar().showMessage(f"2D data saved to {file_path}")
@@ -1375,23 +1378,21 @@ class IOManager:
         if not self.host.view_3d_manager.current_mol:
             self.host.statusBar().showMessage("Error: No 3D structure to save.")
             return
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".mol")
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
             "Save 3D MOL File",
             default_path,
             "MOL Files (*.mol);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".mol")
         if file_path:
-            if not file_path.lower().endswith(".mol"):
-                file_path += ".mol"
             try:
                 mol_block = Chem.MolToMolBlock(
                     self.host.view_3d_manager.current_mol, includeStereo=True
                 )
                 lines = mol_block.split("\n")
-                if len(lines) > 1 and "RDKit" in lines[1]:
-                    lines[1] = f"  MoleditPy Ver. {VERSION}  3D"
+                self._stamp_mol_header(lines, "3D")
                 with open(file_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(lines))
                 self.host.statusBar().showMessage(f"3D data saved to {file_path}")
@@ -1432,16 +1433,15 @@ class IOManager:
             )
             return
 
-        default_path = self._get_default_path()
+        default_path = self._get_default_path(suffix=".xyz")
         file_path, _ = QFileDialog.getSaveFileName(
             self.host,
             "Save 3D XYZ File",
             default_path,
             "XYZ Files (*.xyz);;All Files (*)",
         )
+        file_path = complete_save_path(self.host, file_path, ".xyz")
         if file_path:
-            if not file_path.lower().endswith(".xyz"):
-                file_path += ".xyz"
             try:
                 conf = self.host.view_3d_manager.current_mol.GetConformer()
                 num_atoms = self.host.view_3d_manager.current_mol.GetNumAtoms()
