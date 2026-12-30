@@ -1023,8 +1023,14 @@ class EditActionsManager:
             if isinstance(item, (AtomItem, BondItem)):
                 item.setSelected(True)
 
-    def clear_all(self, skip_check: bool = False) -> bool:
-        """Clear the entire document, resetting both 2D and 3D state."""
+    def clear_all(
+        self, skip_check: bool = False, *, skip_plugin: Optional[str] = None
+    ) -> bool:
+        """Clear the entire document, resetting both 2D and 3D state.
+
+        *skip_plugin* names a plugin whose document reset handlers are not
+        called: the one starting the new document (PluginContext.new_document).
+        """
         # Check for unsaved changes
         if not skip_check and self.host.state_manager:
             if not self.host.state_manager.check_unsaved_changes():
@@ -1090,7 +1096,12 @@ class EditActionsManager:
 
         # Call plugin document reset handlers
         if self.host.plugin_manager:
-            self.host.plugin_manager.invoke_document_reset_handlers()
+            if skip_plugin is None:
+                self.host.plugin_manager.invoke_document_reset_handlers()
+            else:
+                self.host.plugin_manager.invoke_document_reset_handlers(
+                    skip_plugin=skip_plugin
+                )
 
         self.host.update_status_message("Cleared all data.")
         return True

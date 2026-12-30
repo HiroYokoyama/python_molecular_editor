@@ -272,6 +272,18 @@ def test_invoke_document_reset_handlers():
     assert called == ["P1", "P2"]
 
 
+def test_invoke_document_reset_handlers_skips_one_plugin():
+    """skip_plugin leaves out every handler of that plugin and no other."""
+    pm = PluginManager()
+    called = []
+    pm.register_document_reset_handler("P1", lambda: called.append("P1 a"))
+    pm.register_document_reset_handler("P2", lambda: called.append("P2"))
+    pm.register_document_reset_handler("P1", lambda: called.append("P1 b"))
+
+    pm.invoke_document_reset_handlers(skip_plugin="P1")
+    assert called == ["P2"]
+
+
 # =============================================================================
 # Discovery
 # =============================================================================
