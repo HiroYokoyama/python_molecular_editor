@@ -690,6 +690,51 @@ class PluginContext:
                 return loaded
         return None
 
+    def set_charge_and_multiplicity(self, charge: int, multiplicity: int) -> None:
+        """
+        Record the total charge and spin multiplicity of the 3D molecule.
+
+        Use this when they are known, for example from an output file. The
+        record ends when atoms are added, removed or changed; moving atoms
+        keeps it. Call it before finishing the undo step.
+
+        Args:
+            charge: Total charge.
+            multiplicity: Spin multiplicity (2S+1), at least 1.
+        """
+        mol = self.current_mol
+        if mol is None:
+            logging.warning("set_charge_and_multiplicity: no 3D molecule")
+            return
+        # Imported here: plugin test suites import this module without RDKit.
+        from ..core.spin_state import record_charge_and_multiplicity
+
+        record_charge_and_multiplicity(mol, charge, multiplicity)
+
+    def get_charge_and_multiplicity(self) -> Optional[Tuple[int, int]]:
+        """
+        Total charge and spin multiplicity of the 3D molecule.
+
+        Returns:
+            The recorded values while they apply, else an estimate from the
+            charges and radicals of the structure, or None without a molecule.
+        """
+        mol = self.current_mol
+        if mol is None:
+            return None
+        from ..core.spin_state import (
+            estimate_charge_and_multiplicity,
+            recorded_charge_and_multiplicity,
+        )
+
+        recorded = recorded_charge_and_multiplicity(mol)
+        if recorded is not None:
+            return recorded
+        bonds_unknown = getattr(
+            self.get_main_window(), "is_xyz_derived", False
+        ) or mol.HasProp("_xyz_skip_checks")
+        return estimate_charge_and_multiplicity(mol, bonds_known=not bonds_unknown)
+
     def to_xyz_block(self) -> Optional[str]:
         """Return the current 3D structure as an XYZ block (only element x y z lines)."""
         mol = self.current_mol

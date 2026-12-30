@@ -37,6 +37,7 @@ from ..core.mol_geometry import (
     identify_valence_problems,
     inject_ez_stereo_to_mol_block,
 )
+from ..core.spin_state import carry_charge_and_multiplicity
 from ..core.stereo_check import (
     drawn_chirality,
     drawn_ez,
@@ -662,6 +663,17 @@ class ComputeManager:
                 return  # stale worker, ignore
             self.active_worker_ids.discard(worker_id)
             self.halt_ids.discard(worker_id)
+
+        # "Optimize 3D" rebuilds the molecule from a MOL block, which drops its
+        # properties. A conversion starts from the 2D drawing instead.
+        optimized = self.host.view_3d_manager.current_mol
+        if (
+            mol
+            and optimized
+            and worker_id is not None
+            and worker_id not in getattr(self, "_conversion_run_ids", set())
+        ):
+            carry_charge_and_multiplicity(optimized, mol)
 
         self.host.set_current_molecule(mol)
         self.host.is_xyz_derived = False
