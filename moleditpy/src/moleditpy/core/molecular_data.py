@@ -141,13 +141,23 @@ def assign_cip_labels(
 ) -> None:
     """Give the atoms and bonds of *mol* their CIP labels.
 
-    With *atoms* or *bonds* (indices) only these: the side chain of a cage is
-    labelled at once, the cage itself not. Raises RuntimeError for symmetrical
-    cages, such as dodecahedrane, on which RDKit would take long or not finish.
+    With *atoms* or *bonds* (indices) at least these: the side chain of a cage
+    is labelled even where the cage itself cannot be. Raises RuntimeError for
+    symmetrical cages, such as dodecahedrane, on which RDKit would take long or
+    not finish.
     """
-    if (atoms is not None or bonds is not None) and not atoms and not bonds:
+    chosen = atoms is not None or bonds is not None
+    if chosen and not atoms and not bonds:
         return  # RDKit would take two empty lists for everything
-    rdCIPLabeler.AssignCIPLabels(mol, atoms or [], bonds or [], _MAX_CIP_ITERATIONS)
+    try:
+        rdCIPLabeler.AssignCIPLabels(mol, [], [], _MAX_CIP_ITERATIONS)
+    except RuntimeError:
+        if not chosen:
+            raise
+        # Second choice: older RDKit then ignores R/S that decides a label
+        for part in [*mol.GetAtoms(), *mol.GetBonds()]:
+            part.ClearProp("_CIPCode")  # the part of the cage that was reached
+        rdCIPLabeler.AssignCIPLabels(mol, atoms or [], bonds or [], _MAX_CIP_ITERATIONS)
 
 
 def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> List[int]:
