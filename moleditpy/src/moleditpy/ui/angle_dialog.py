@@ -502,7 +502,8 @@ class AngleDialog(GeometryBaseDialog):
 
         # Write updated positions back using inherited helper
         self._update_molecule_geometry(positions)
-        self._angle_sign = -1.0 if new_angle_deg < 0 else 1.0
+        if abs(achieved - abs(new_angle_deg)) < 0.5:  # not refused, as in a ring
+            self._angle_sign = -1.0 if new_angle_deg < 0 else 1.0
 
         self._warn_if_angle_not_applied(new_angle_deg, achieved)
 

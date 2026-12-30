@@ -912,3 +912,18 @@ def test_failed_plugin_that_replaced_the_molecule_is_not_drawn_over(
     assert not window.compute_manager._run_plugin_optimization("TEST", entry)
     assert window.current_mol is other
     assert window.view_3d_manager.draw_molecule_3d.call_args[0][0] is other
+
+
+def test_refused_negative_angle_in_a_ring_keeps_the_sign(window, monkeypatch):
+    """Applying again what the box shows then restores the ring."""
+    install_molecule(window, monkeypatch, "C1CCCCC1")
+    start = positions_of(window)
+    dialog = open_tool(window, "angle", (0, 1, 2))
+    shown = float(dialog.angle_input.text())
+    dialog.angle_input.setText("-60")
+    dialog.apply_changes()
+    dialog.update_display()
+    assert float(dialog.angle_input.text()) == pytest.approx(shown, abs=0.01)
+    dialog.apply_changes()
+    np.testing.assert_allclose(positions_of(window), start, atol=0.02)
+    dialog.reject()
