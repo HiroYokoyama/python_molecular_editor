@@ -269,6 +269,21 @@ def test_smiles_with_two_chelates_is_drawn_as_tagged(window, permutation):
     assert _opposite(_on_canvas(window), ids[4], ligands) == wanted
 
 
+@pytest.mark.parametrize(
+    "smiles, atoms",
+    [
+        ("[Pt@SP1H](Cl)(<-P(C)(C)C)<-P(C)(C)C", 10),  # the fourth is a hydrogen
+        ("[Pt@SP1](Cl)(<-N)<-N", 4),
+        ("[Pt@SP](Cl)(Cl)(<-N)<-N", 5),  # without the number of the arrangement
+    ],
+)
+def test_a_tag_that_names_no_pairs_is_ignored(window, smiles, atoms):
+    metal = Chem.MolFromSmiles(smiles).GetAtomWithIdx(0)
+    assert opposite_ligands(metal) == []
+    window.string_importer_manager.load_from_smiles(smiles)
+    assert len(window.state_manager.data.atoms) == atoms
+
+
 def test_a_ligand_too_rigid_for_the_drawing_gets_more_tries(qtbot, monkeypatch):
     """Ni(salen) with O opposite O embeds as something else once in 30 tries."""
     embed, tries = rdDistGeom.EmbedMolecule, []
