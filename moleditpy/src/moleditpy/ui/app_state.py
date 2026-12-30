@@ -153,6 +153,7 @@ class StateManager:
             state["mol_3d_atom_ids"] = mol_3d_atom_ids
 
         state["is_3d_viewer_mode"] = not self.host.ui_manager.is_2d_editable
+        state["is_xyz_derived"] = bool(getattr(self.host, "is_xyz_derived", False))
 
         state["constraints_3d"] = _serialize_constraints(
             self.host.edit_3d_manager.constraints_3d
@@ -325,13 +326,13 @@ class StateManager:
         # Update labels after undo/redo
         self.host.edit_3d_manager.update_2d_measurement_labels()
 
-    def _restore_xyz_flag(self, recorded: Optional[bool] = None) -> None:
-        """Set is_xyz_derived again: as *recorded* in the undo state, or, for a
-        project file, from what the restored molecule carries."""
+    def _restore_xyz_flag(self, recorded: Any) -> None:
+        """Set is_xyz_derived again: as *recorded* in the undo state or project
+        file, or, for a file from before 5.5.0, from what the molecule carries."""
         mol = self.host.view_3d_manager.current_mol
         if mol is None:
             return
-        if recorded is not None:
+        if isinstance(recorded, bool):
             self.host.is_xyz_derived = recorded
             return
         self.host.is_xyz_derived = bool(
@@ -550,6 +551,7 @@ class StateManager:
                     "bonds": bonds_3d,
                     "num_conformers": self.host.view_3d_manager.current_mol.GetNumConformers(),
                     "constraints_3d": json_safe_constraints,
+                    "is_xyz_derived": bool(getattr(self.host, "is_xyz_derived", False)),
                 }
 
                 # Molecular info — MolWt/CalcMolFormula can raise on an
@@ -824,7 +826,7 @@ class StateManager:
                                         atom.GetIntProp("_original_atom_id") + 1,
                                     )
 
-                        self._restore_xyz_flag()
+                        self._restore_xyz_flag(structure_3d.get("is_xyz_derived"))
                         # Always show 3D if 3D molecule exists
                         self.host.view_3d_manager.draw_molecule_3d(
                             self.host.view_3d_manager.current_mol
