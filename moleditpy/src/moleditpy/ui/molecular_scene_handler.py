@@ -1064,6 +1064,24 @@ class KeyboardMixin:
                 new_pos_offset = new_direction_line.p2()
             else:
                 new_pos_offset = QPointF(bond_len * 0.7071, -bond_len * 0.7071)
+            angles = sorted(
+                math.atan2(pos.y() - start_pos.y(), pos.x() - start_pos.x())
+                for pos in neighbor_positions
+            )
+            new_angle = math.atan2(new_pos_offset.y(), new_pos_offset.x())
+            if any(math.cos(new_angle - angle) > 0.87 for angle in angles):
+                # On top of a neighbor (within 30 degrees), as beside the methyl
+                # on a cyclopentane: go into the widest gap instead
+                gap, begin = max(
+                    (after - angle, angle)
+                    for angle, after in zip(
+                        angles, angles[1:] + [angles[0] + 2 * math.pi]
+                    )
+                )
+                new_angle = begin + gap / 2
+                new_pos_offset = QPointF(
+                    bond_len * math.cos(new_angle), bond_len * math.sin(new_angle)
+                )
 
         else:  # 2, 4+ bonds: skeleton continuation or over-bonding
             bond_vectors_sum = QPointF(0, 0)

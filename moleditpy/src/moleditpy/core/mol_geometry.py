@@ -565,7 +565,7 @@ def _identify_problems_rdkit(
     try:
         from rdkit import Chem as _Chem
 
-        mol, idx_to_id = _build_unsanitized_mol(atoms_data, bonds_data)
+        mol, idx_to_id = build_unsanitized_mol(atoms_data, bonds_data)
         problem_ids = set()
         for prob in _Chem.DetectChemistryProblems(mol.GetMol()):
             if hasattr(prob, "GetAtomIdx"):
@@ -577,7 +577,7 @@ def _identify_problems_rdkit(
         return None
 
 
-def _build_unsanitized_mol(
+def build_unsanitized_mol(
     atoms_data: Dict[int, Any], bonds_data: Dict[Tuple[int, int], Any]
 ) -> Tuple[Chem.RWMol, Dict[int, int]]:
     """Return the drawing as an RDKit molecule, not sanitized, and index -> atom ID.
@@ -622,7 +622,7 @@ def hydrogen_counts_of_invalid_drawing(
     if RDKit cannot construct the drawing at all.
     """
     try:
-        mol, idx_to_id = _build_unsanitized_mol(atoms_data, bonds_data)
+        mol, idx_to_id = build_unsanitized_mol(atoms_data, bonds_data)
         mol.UpdatePropertyCache(strict=False)
         return {idx_to_id[a.GetIdx()]: a.GetTotalNumHs() for a in mol.GetAtoms()}
     except (RuntimeError, ValueError, TypeError, KeyError) as e:

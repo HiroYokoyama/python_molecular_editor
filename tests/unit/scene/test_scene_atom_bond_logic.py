@@ -30,7 +30,6 @@ def scene_setup(app):
     data = MagicMock()
     data.atoms = {}
     data.bonds = {}
-    data.to_rdkit_mol.return_value = None
 
     scene = MoleculeScene(data, mock_window)
     mock_view = MagicMock()
@@ -51,6 +50,12 @@ def create_mock_event(pos, button=Qt.MouseButton.LeftButton):
     return event
 
 
+def _add_methyls(data):
+    """Make 2-butene of the double bond 0-1, so that it can be E or Z."""
+    data.atoms.update({i: {"symbol": "C"} for i in range(4)})
+    data.bonds.update({(0, 2): {"order": 1}, (1, 3): {"order": 1}})
+
+
 def test_scene_ez_toggle_logic(scene_setup):
     """Test E/Z stereo toggling logic in mouseReleaseEvent."""
     scene, data, win = scene_setup
@@ -61,6 +66,7 @@ def test_scene_ez_toggle_logic(scene_setup):
     a1.atom_id, a2.atom_id = 0, 1
     bond = BondItem(a1, a2, order=2, stereo=0)
     data.bonds[(0, 1)] = {"order": 2, "stereo": 0, "item": bond}
+    _add_methyls(data)
 
     pos = QPointF(25, 0)
     event = create_mock_event(pos)
@@ -301,6 +307,7 @@ def test_key_z_toggles_hovered_double_bond_to_z_isomer(scene_setup):
     a1.bonds.append(bond)
     a2.bonds.append(bond)
     data.bonds[(0, 1)] = {"order": 2, "stereo": 0}
+    _add_methyls(data)
     scene.hovered_item = bond
 
     event = _key_event(Qt.Key.Key_Z)
@@ -327,6 +334,7 @@ def test_key_e_toggles_hovered_double_bond_to_e_isomer(scene_setup):
     a1.bonds.append(bond)
     a2.bonds.append(bond)
     data.bonds[(0, 1)] = {"order": 2, "stereo": 0}
+    _add_methyls(data)
     scene.hovered_item = bond
 
     event = _key_event(Qt.Key.Key_E)

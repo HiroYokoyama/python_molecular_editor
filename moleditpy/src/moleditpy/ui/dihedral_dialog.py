@@ -19,7 +19,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
 from rdkit import Chem
 
 from .geometry_base_dialog import GeometryBaseDialog, wrap_angle
+from .number_field import NumberField
 from ..core.mol_geometry import (
     adjust_dihedral,
     calculate_dihedral,
@@ -105,7 +105,7 @@ class DihedralDialog(GeometryBaseDialog):
         # New dihedral input
         dihedral_layout = QHBoxLayout()
         dihedral_layout.addWidget(QLabel("New dihedral (degrees):"))
-        self.dihedral_input = QLineEdit()
+        self.dihedral_input = NumberField()
         self.dihedral_input.setPlaceholderText("180.0")
         self.dihedral_input.textChanged.connect(self.on_dihedral_input_changed)
         dihedral_layout.addWidget(self.dihedral_input)

@@ -4,7 +4,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QPushButton
 from rdkit import Chem
@@ -161,3 +161,17 @@ def test_skip_chemistry_keeps_a_typed_charge(window, typed, charge):
 
     QTimer.singleShot(0, _press_skip)
     assert window.io_manager.prompt_for_charge() == (charge, True, True)
+
+
+def test_typed_charge_replaces_the_zero(window):
+    """-1 typed into the dialog read 0-1 and was refused."""
+
+    def _type():
+        dialog = QApplication.activeModalWidget()
+        QTest.keyClicks(dialog.findChild(QLineEdit), "-1")
+        if not dialog.findChild(QLineEdit).text() == "-1":
+            dialog.reject()
+        QTest.keyClick(dialog, Qt.Key.Key_Return)
+
+    QTimer.singleShot(0, _type)
+    assert window.io_manager.prompt_for_charge() == (-1, True, False)
