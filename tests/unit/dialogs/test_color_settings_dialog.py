@@ -1,6 +1,8 @@
 """Unit tests for ColorSettingsDialog."""
 
 from unittest.mock import patch, MagicMock
+
+import pytest
 from moleditpy.ui.color_settings_dialog import ColorSettingsDialog
 from moleditpy.utils.default_settings import DEFAULT_SETTINGS
 
@@ -305,3 +307,30 @@ def test_element_color_change_is_saved_to_disk(app):
     dialog.apply_changes()
 
     assert saved_dirty == [True]
+
+
+@pytest.mark.parametrize("change", ["reset", "bond"])
+def test_reset_and_bond_color_are_saved_to_disk(app, change):
+    """Both were written only when the program was closed normally."""
+    dialog = ColorSettingsDialog(current_settings={}, parent=None)
+    parent = _make_parent()
+    parent.init_manager.settings = {"cpk_colors": {"C": "#112233"}}
+    parent.init_manager.settings_dirty = False
+    saved = []
+    parent.init_manager.save_settings.side_effect = lambda: saved.append(
+        (parent.init_manager.settings_dirty, dict(parent.init_manager.settings))
+    )
+    dialog.parent_window = parent
+    if change == "reset":
+        dialog.reset_all()
+        expected = {"ball_stick_bond_color": dialog.changed_bs_color}
+    else:
+        dialog.changed_bs_color = "#445566"
+        expected = {
+            "cpk_colors": {"C": "#112233"},
+            "ball_stick_bond_color": "#445566",
+        }
+
+    dialog.apply_changes()
+
+    assert saved == [(True, expected)]

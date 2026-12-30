@@ -281,6 +281,9 @@ class UIManager(QObject):
             # Safe defensive fallback catching AttributeError, RuntimeError, TypeError, ValueError
             logging.debug("Suppressed non-critical error", exc_info=True)
 
+        # Again: a plugin window may have stored a setting while closing
+        self.host.init_manager.save_settings()
+
         # Mark shutdown so benign teardown errors don't pop an error dialog.
         app = QApplication.instance()
         if app is not None:
