@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Set
 
 # RDKit imports (explicit to satisfy flake8 and used features)
 from rdkit import Chem
-from rdkit.Chem import rdCIPLabeler, rdDepictor, rdmolops
+from rdkit.Chem import rdDepictor, rdmolops
 
 # PySide6 Modules
 from PySide6.QtCore import QPointF, QTimer
@@ -29,7 +29,7 @@ from ..core.dative_bond import (
     parse_with_dative,
     wedge_beside_arrows,
 )
-from ..core.molecular_data import RS_LABELS, cip_ez_stereo
+from ..core.molecular_data import RS_LABELS, assign_cip_labels, cip_ez_stereo
 
 # Scene pixels per RDKit 2D-depiction unit (one bond length is ~1.5 units).
 SCALE_FACTOR = 50.0
@@ -192,7 +192,7 @@ class StringImporterManager:
         """
         try:
             probe = Chem.Mol(mol)
-            rdCIPLabeler.AssignCIPLabels(probe)
+            assign_cip_labels(probe)
         except (RuntimeError, ValueError) as e:
             logging.warning("CIP labelling of the imported molecule failed: %s", e)
             return
@@ -206,13 +206,15 @@ class StringImporterManager:
                 scene.set_atom_rs_label(scene.atom_items[atom_id], label)
 
     @staticmethod
-    def _left_extent(mol: Any) -> float:
+    def left_extent(mol: Any) -> float:
         """Scene width from the molecule's placement center to its leftmost atom."""
         if mol.GetNumAtoms() == 0:
             return 0.0
         conf = mol.GetConformer()
         xs: List[float] = [conf.GetAtomPosition(i).x for i in range(mol.GetNumAtoms())]
         return (sum(xs) / len(xs) - min(xs)) * SCALE_FACTOR
+
+    _left_extent = left_extent  # former name, for plugins
 
     def _place_mol_atoms(
         self, mol: Any, conf: Any, place_center: QPointF
@@ -254,7 +256,7 @@ class StringImporterManager:
         try:
             self.host.ui_manager.ensure_2d_editable()
             changes = import_changes(mol)
-            place_center = self._placement_center(self._left_extent(mol))
+            place_center = self._placement_center(self.left_extent(mol))
             rdkit_idx_to_my_id = self._place_mol_atoms(
                 mol, mol.GetConformer(), place_center
             )

@@ -321,11 +321,14 @@ def test_plugin_optimizer_returns_false_for_unsuccessful_callback(
     )
 
 
-def test_plugin_optimizer_returns_false_when_callback_raises(app, mock_parser_host):
+@pytest.mark.parametrize("error", [RuntimeError("broken plugin"), SystemExit(1)])
+def test_plugin_optimizer_returns_false_when_callback_raises(
+    app, mock_parser_host, error
+):
     """Plugin callback exceptions are isolated and reported to the caller."""
     compute = ComputeManager(mock_parser_host)
     mock_parser_host.view_3d_manager.current_mol = MagicMock()
-    callback = MagicMock(side_effect=RuntimeError("broken plugin"))
+    callback = MagicMock(side_effect=error)
 
     assert (
         compute._run_plugin_optimization("MY_OPT", {"label": "x", "callback": callback})

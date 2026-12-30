@@ -42,6 +42,10 @@ class PointTuple(Tuple[float, ...]):
 # Dative bond in an MDL V3000 bond line, written from donor to acceptor.
 _MDL_DATIVE = 9
 
+# RDKit: about 0.5 s. Real molecules need a few thousand steps, cages up to a
+# million, and on dodecahedrane it would not finish at all.
+_MAX_CIP_ITERATIONS = 1_250_000
+
 
 def _mdl_radical_code(radical_electrons: int) -> int:
     """Map a count of unpaired electrons to an MDL radical code."""
@@ -130,6 +134,15 @@ def _to_v3000_block(
     return "\n".join(lines) + "\n"
 
 
+def assign_cip_labels(mol: Chem.Mol) -> None:
+    """Give the atoms and bonds of *mol* their CIP labels.
+
+    Raises RuntimeError for the few highly symmetrical cages, such as
+    dodecahedrane, on which RDKit would otherwise not finish.
+    """
+    rdCIPLabeler.AssignCIPLabels(mol, maxRecursiveIterations=_MAX_CIP_ITERATIONS)
+
+
 def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
     """Make labelled double bonds read as the wanted CIP E/Z, flipping if needed.
 
@@ -144,7 +157,7 @@ def align_ez_to_cip(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
         return
     probe = Chem.Mol(mol)
     try:
-        rdCIPLabeler.AssignCIPLabels(probe)
+        assign_cip_labels(probe)
     except (RuntimeError, ValueError) as e:
         logging.warning("CIP labelling for E/Z labels failed: %s", e)
         return
@@ -171,7 +184,7 @@ def cip_ez_stereo(mol: Chem.Mol) -> Dict[int, int]:
     """
     probe = Chem.Mol(mol)
     try:
-        rdCIPLabeler.AssignCIPLabels(probe)
+        assign_cip_labels(probe)
     except (RuntimeError, ValueError) as e:
         logging.warning("CIP labelling of the double bonds failed: %s", e)
         return {}
@@ -618,7 +631,7 @@ def _tag_for_label(
     Chem.AssignStereochemistry(probe, cleanIt=True, force=True)
     if probe.GetAtomWithIdx(center).GetChiralTag() != cw:
         return None  # perception dropped it: not a stereocenter
-    rdCIPLabeler.AssignCIPLabels(probe)
+    assign_cip_labels(probe)
     atom = probe.GetAtomWithIdx(center)
     code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else None
     if code not in RS_LABELS:

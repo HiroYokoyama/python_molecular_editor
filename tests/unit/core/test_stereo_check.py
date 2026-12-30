@@ -9,11 +9,13 @@ from rdkit import Chem
 from rdkit.Chem import AllChem, rdDepictor
 
 import moleditpy.core as core_pkg
+from moleditpy.core import stereo_check
 from moleditpy.core.molecular_data import MolecularData
 from moleditpy.core.stereo_check import (
     can_be_ez,
     actual_chirality,
     drawn_chirality,
+    drawn_ez,
     find_chirality_mismatches,
     stereocenter_labels,
     with_stereo_from_3d,
@@ -181,11 +183,11 @@ def test_rdkit_failure_is_logged_not_raised(caplog):
 
     data = _draw("C[C@@H](O)CC")
     with patch(
-        "moleditpy.core.stereo_check.rdCIPLabeler.AssignCIPLabels",
+        "moleditpy.core.stereo_check.assign_cip_labels",
         side_effect=RuntimeError("cip failed"),
     ):
         assert find_chirality_mismatches(data, Chem.Mol()) == []
-    assert "Chirality check failed" in caplog.text
+    assert "cip failed" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -406,9 +408,7 @@ def test_ez_check_survives_a_cip_failure():
 
     data, _ = _labelled_alkene("CC=CC", 4)
     mol = _convert(data)
-    with patch.object(
-        sc.rdCIPLabeler, "AssignCIPLabels", side_effect=RuntimeError("boom")
-    ):
+    with patch.object(sc, "assign_cip_labels", side_effect=RuntimeError("boom")):
         assert sc.find_ez_mismatches(data, mol) == []
 
 
@@ -979,6 +979,37 @@ def test_with_stereo_from_3d_survives_a_failing_perception(monkeypatch, caplog):
     mol = _embedded("C[C@H](O)F")
     assert Chem.MolToSmiles(with_stereo_from_3d(mol)) == Chem.MolToSmiles(mol)
     assert "Stereo perception from 3D failed" in caplog.text
+
+
+def test_stereocenter_labels_of_a_cage_too_symmetrical_for_the_newer_rules():
+    """RDKit would search for minutes; the older rules answer at once."""
+    dodecahedrane = "C12C3C4C5C1C6C7C2C8C3C9C4C1C5C6C2C7C8C9C12"
+    mol = Chem.AddHs(Chem.MolFromSmiles(dodecahedrane))
+    AllChem.EmbedMolecule(mol, randomSeed=1)
+    assert mol.GetNumConformers() == 1
+    assert all(label in ("R", "S", "?") for _idx, label in stereocenter_labels(mol))
+
+
+def test_labels_when_the_newer_rules_give_up(monkeypatch):
+    """The 3D labels use the older rules, the drawing counts as unspecified."""
+    smiles = "C[C@H]1CCC[C@@H](/C=C/F)C1"
+    drawing = _draw(smiles)
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    AllChem.EmbedMolecule(mol, randomSeed=1)
+    expected = stereocenter_labels(mol)
+    assert len(expected) == len(drawn_chirality(drawing)) == 2
+
+    def give_up(_mol):
+        raise RuntimeError("Max Iterations Exceeded in CIP label calculation")
+
+    monkeypatch.setattr(stereo_check, "assign_cip_labels", give_up)
+    assert stereocenter_labels(mol) == expected
+    assert drawn_chirality(drawing) == {}
+    for bond in drawing.bonds.values():
+        if bond["order"] == 2:
+            bond["stereo"] = 4
+    assert drawn_ez(drawing) == {}
+    assert find_chirality_mismatches(drawing, mol) == []
 
 
 @pytest.mark.parametrize(

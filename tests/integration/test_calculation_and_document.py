@@ -168,6 +168,16 @@ def test_edit_during_a_conversion_is_reported(window, jobs, edited):
     assert ("edited during the conversion" in status(window)) is edited
 
 
+def test_bond_made_dative_during_a_conversion_is_reported(window, jobs):
+    """Neither its order nor its stereo changes, but the structure does."""
+    draw(window, "CN")
+    window.compute_manager.trigger_conversion()
+    (bond,) = window.state_manager.data.bonds.values()
+    bond["dative"] = True
+    jobs.finish()
+    assert "edited during the conversion" in status(window)
+
+
 def test_new_conversion_replaces_a_running_one(window, jobs):
     draw(window, "CCCCCC")
     window.compute_manager.trigger_conversion()
@@ -427,6 +437,35 @@ def test_guessed_bonds_stay_marked(window, way):
         window.state_manager.load_from_json_data(data)
     assert window.is_xyz_derived
     assert not window.init_manager.optimize_3d_button.isEnabled()
+
+
+@pytest.mark.parametrize("recorded_first", [True, False])
+def test_flag_set_by_a_plugin_survives_undo_and_redo(window, recorded_first):
+    """Such a molecule carries nothing that says so; only the window knows."""
+    mol = ethanol_3d()
+    open_viewer(window, mol, not recorded_first)
+    if recorded_first:
+        window.is_xyz_derived = True
+        window.edit_actions_manager.push_undo_state()
+    mol.GetConformer().SetAtomPosition(0, (9.0, 9.0, 9.0))
+    window.edit_actions_manager.push_undo_state()
+    window.edit_actions_manager.undo()
+    assert window.is_xyz_derived
+    assert not window.init_manager.optimize_3d_button.isEnabled()
+    window.edit_actions_manager.redo()
+    assert window.is_xyz_derived
+
+
+def test_undo_restores_the_flag_of_each_structure(window):
+    """The guessed bonds of one structure say nothing about the one before."""
+    open_viewer(window, ethanol_3d(), False)
+    window.set_current_molecule(benzene_without_chemistry())
+    window.is_xyz_derived = True
+    window.edit_actions_manager.push_undo_state()
+    window.edit_actions_manager.undo()
+    assert not window.is_xyz_derived
+    window.edit_actions_manager.redo()
+    assert window.is_xyz_derived
 
 
 def test_converted_salt_is_not_marked_as_xyz(window, jobs):

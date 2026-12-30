@@ -11,6 +11,7 @@ DOI: 10.5281/zenodo.17268532
 """
 
 from __future__ import annotations
+import logging
 import math
 from collections import deque
 from typing import (
@@ -624,7 +625,8 @@ def hydrogen_counts_of_invalid_drawing(
         mol, idx_to_id = build_unsanitized_mol(atoms_data, bonds_data)
         mol.UpdatePropertyCache(strict=False)
         return {idx_to_id[a.GetIdx()]: a.GetTotalNumHs() for a in mol.GetAtoms()}
-    except (RuntimeError, ValueError, TypeError, KeyError):
+    except (RuntimeError, ValueError, TypeError, KeyError) as e:
+        logging.warning("Hydrogens of the invalid drawing not counted: %s", e)
         return {}
 
 

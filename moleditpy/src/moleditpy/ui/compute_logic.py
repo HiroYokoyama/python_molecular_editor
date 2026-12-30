@@ -34,6 +34,7 @@ from rdkit.Chem import rdDepictor
 
 
 from .calculation_worker import CalculationWorker
+from ..core.dative_bond import is_dative
 from ..core.metal_arrangement import lay_out_keeping_arrangements
 from ..core.mol_geometry import (
     identify_valence_problems,
@@ -442,7 +443,7 @@ class ComputeManager:
                 for atom_id, atom in data.atoms.items()
             },
             {
-                key: (bond["order"], bond.get("stereo", 0))
+                key: (bond["order"], bond.get("stereo", 0), is_dative(bond))
                 for key, bond in data.bonds.items()
             },
         )
@@ -589,7 +590,7 @@ class ComputeManager:
         )
         try:
             success = bool(entry["callback"](mol))
-        except Exception:  # plugins have full app access; isolate failures
+        except (Exception, SystemExit):  # plugins have full app access
             logging.warning(
                 "Plugin optimization method '%s' failed", label, exc_info=True
             )
@@ -678,7 +679,7 @@ class ComputeManager:
         # Defer so Qt finishes routing the modal result before restoring focus.
         QTimer.singleShot(0, self.host.init_manager.view_2d.setFocus)
 
-    def _ez_consistent_mol_block(self) -> Optional[str]:
+    def ez_consistent_mol_block(self) -> Optional[str]:
         """MOL block whose 2D geometry encodes the editor's E/Z labels.
 
         None when the drawing already shows what the labels say: its own
@@ -713,9 +714,11 @@ class ComputeManager:
             logging.warning("E/Z-consistent 2D layout failed: %s", e)
             return None
 
+    _ez_consistent_mol_block = ez_consistent_mol_block  # former name, for plugins
+
     def _setup_mol_block_for_worker(self, mol: Chem.Mol) -> str:
         """Construct molecule block data for background worker."""
-        ez_block = self._ez_consistent_mol_block()
+        ez_block = self.ez_consistent_mol_block()
         if ez_block:
             return ez_block
         mol_block = self.host.state_manager.data.to_mol_block()

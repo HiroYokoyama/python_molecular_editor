@@ -5,7 +5,7 @@ keeps this one from becoming active.
 """
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QFocusEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -61,3 +61,15 @@ def test_a_click_after_the_focus_was_elsewhere_selects_again(field):
     _click(field)
     QTest.keyClicks(field, "2")
     assert field.text() == "2"
+
+
+def test_a_middle_click_places_the_cursor_for_the_paste(field):
+    _focus(field)
+    QTest.mousePress(
+        field,
+        Qt.MouseButton.MiddleButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(1, field.height() // 2),
+    )
+    assert field.selectedText() == ""
+    assert field.cursorPosition() == 0

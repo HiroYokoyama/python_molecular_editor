@@ -269,7 +269,7 @@ class StateManager:
                     ):
                         self.host.view_3d_manager.plotter.reset_camera()  # type: ignore[call-arg]
 
-                    self._restore_xyz_flag()
+                    self._restore_xyz_flag(loaded_data.get("is_xyz_derived"))
                     self.host.ui_manager.enable_3d_features(True)
                     self.host.view_3d_manager.setup_3d_hover()
                 else:
@@ -325,10 +325,14 @@ class StateManager:
         # Update labels after undo/redo
         self.host.edit_3d_manager.update_2d_measurement_labels()
 
-    def _restore_xyz_flag(self) -> None:
-        """Set is_xyz_derived again from what the restored molecule carries."""
+    def _restore_xyz_flag(self, recorded: Optional[bool] = None) -> None:
+        """Set is_xyz_derived again: as *recorded* in the undo state, or, for a
+        project file, from what the restored molecule carries."""
         mol = self.host.view_3d_manager.current_mol
         if mol is None:
+            return
+        if recorded is not None:
+            self.host.is_xyz_derived = recorded
             return
         self.host.is_xyz_derived = bool(
             mol.HasProp("_xyz_skip_checks")
