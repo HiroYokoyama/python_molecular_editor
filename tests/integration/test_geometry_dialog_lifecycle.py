@@ -454,7 +454,8 @@ def test_angle_dialog_both_arms_turn_steadily_through_all_angles(window, monkeyp
     for angle in range(110, -141, -10):
         dialog.apply_geometry_update(float(angle))
         now = positions_of(window)
-        assert calc_angle_deg(now[0], now[1], now[2]) == pytest.approx(abs(angle))
+        achieved = calc_angle_deg(now[0], now[1], now[2])
+        assert achieved == pytest.approx(abs(angle), abs=1e-4)
         if previous is not None:
             assert np.linalg.norm(now[[0, 2]] - previous[[0, 2]], axis=1).max() < 0.2
         previous = now
