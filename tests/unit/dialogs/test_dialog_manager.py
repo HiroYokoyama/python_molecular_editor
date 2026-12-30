@@ -35,6 +35,7 @@ import pytest
 import tempfile
 from unittest.mock import MagicMock, patch
 
+from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 # Make the local moleditpy package discoverable
@@ -198,6 +199,20 @@ class TestOpenPeriodicTableDialog:
             MockPT.return_value.exec.return_value = QDialog.DialogCode.Rejected
             dm.open_periodic_table_dialog()
         checked.setChecked.assert_called_with(True)
+
+    def test_closing_after_an_earlier_element_checks_no_tool(self, dm):
+        """With Se active, Escape pressed the button of the tool before Se."""
+        group = QActionGroup(None)
+        double_bond = group.addAction("Double Bond")
+        double_bond.setCheckable(True)
+        double_bond.setChecked(True)
+        dm.host.init_manager.tool_group = group
+        results = [QDialog.DialogCode.Accepted, QDialog.DialogCode.Rejected]
+        with patch("moleditpy.ui.dialog_logic.PeriodicTableDialog") as MockPT:
+            MockPT.return_value.exec.side_effect = results
+            for _ in results:
+                dm.open_periodic_table_dialog()
+                assert not double_bond.isChecked()
 
 
 # ===========================================================================

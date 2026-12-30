@@ -82,6 +82,9 @@ class DialogManager:
             self.host.ui_manager.set_atom_from_periodic_table
         )
         checked_action = self.host.init_manager.tool_group.checkedAction()
+        if checked_action is not None and not checked_action.isChecked():
+            # The group still names the button that was unchecked for an element
+            checked_action = None
         if checked_action:
             self.host.init_manager.tool_group.setExclusive(False)
             checked_action.setChecked(False)

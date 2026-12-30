@@ -71,6 +71,7 @@ All notable changes to this project are recorded here. The format follows
 - **Shortcut keys**: with the cursor over the 3D view or a toolbar, keys no longer change or delete atoms that are scrolled out of sight. Zoomed far out, hover, clicks and keys take the nearest atom. With a ring tool active, `Delete`, `1`–`3`, `W` and `D` work on the bond under the cursor. Key `4` points the new ring at the cursor.
 - **Charges and radical dots** are drawn in the color of the atom symbol, so they are visible on a dark 2D background and in exported pictures. Three and four unpaired electrons are shown.
 - **E/Z letter**: it is drawn on the bond instead of above it, so a click on the letter works.
+- **Key `1`** pressed twice on an atom of a cyclopentane or smaller ring gives two substituents; the second press did nothing.
 - **Benzene template**: placed on an atom that already has two bonds, it no longer gives a five-valent carbon where a valid ring is possible.
 - **Mouse buttons**: a right-click with a ring or user template no longer draws it; two quick right-clicks leave a charge, radical or R/S label cleared; a double-click with a bond, ring or chain tool counts as two clicks instead of selecting or moving atoms.
 - **User templates**: a second click at the same place no longer puts an exact copy on top of the first; a deleted or overwritten template can no longer be placed in its old form; saving a template updates the open window; closing the window keeps a tool chosen in the meantime; the overwrite question names the template that would be replaced; one damaged template file no longer disables the USER button.
@@ -102,13 +103,13 @@ All notable changes to this project are recorded here. The format follows
 - The second embedding attempt no longer fails for every molecule with an E double bond.
 - Add Hydrogens no longer puts a new hydrogen exactly on one that is already drawn.
 - **Molecule Analysis**: LogP and TPSA were wrong for some heteroaromatic molecules once the 3D structure had been optimized with MMFF. Caffeine showed 0.062 and 58.44 instead of −1.029 and 61.82. The number of hydrogen-bond acceptors no longer counts the OH of a carboxylic acid (aspirin 3, not 4).
-- **Rotate 2D** takes angles of any size and up to three decimals. Before, digits were refused as soon as the number passed 360, also while the old angle was still in the field, and decimals were not possible. A typed number now replaces the angle shown, also the 0.0 of **Move Selected Atoms** and **Move Group**, which turned a typed 2 into 0.02.
+- **Rotate 2D** takes angles of any size and up to three decimals. Before, digits were refused as soon as the number passed 360, also while the old angle was still in the field, and decimals were not possible. A typed number now replaces the angle shown, and so it does in the 3D edit dialogs (**Move**, **Translation**, **Adjust Bond Length** and others) and the charge question of an XYZ import, where a typed 2 became 0.02 and -1 became 0-1.
 - Undoing a conversion left the picture of the molecule in the empty 3D view until it was touched.
 - On Linux desktops that do not report a light or dark theme, a black 3D background made the toolbar icons white on a light toolbar at the next start. The icons now follow the color of the window.
-- The **Toggle E/Z** tool and the `Z` and `E` keys no longer label double bonds that cannot be E or Z, such as those of ethylene and benzene, and the status bar gives the right order (Z, E, none).
+- The **Toggle E/Z** tool and the `Z` and `E` keys no longer label double bonds that cannot be E or Z, such as those of ethylene and benzene, and the status bar gives the right order (Z, E, none). A label also goes when an edit leaves a bond that cannot be E or Z.
 - An atom with too many bonds no longer removes the hydrogens from the labels of all other atoms (H₂O read O).
 - "Ball & Stick" is no longer shown without its "&" in the 3D Style menu and the settings.
-- Closing the periodic table of **Other** without a choice keeps the button of the current tool pressed, and Undo in 3D viewer mode no longer reports that a project was loaded.
+- Closing the periodic table of **Other** without a choice keeps the button of the current tool pressed, as does closing the **USER** templates, and Undo in 3D viewer mode no longer reports that a project was loaded.
 
 ### Documentation
 

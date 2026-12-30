@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -34,6 +33,7 @@ from rdkit.Chem import rdForceFieldHelpers, rdMolTransforms
 
 from .calculation_worker import hold_unsupported_geometry, minimize_force_field
 from .dialog_3d_picking_mixin import Dialog3DPickingMixin
+from .number_field import NumberField
 from ..utils.finite_float import finite_float
 
 
@@ -245,7 +245,7 @@ class ConstrainedOptimizationDialog(QDialog, Dialog3DPickingMixin):
         form_layout.addRow("Force Field:", self.ff_combo)
 
         # Force Constant setting
-        self.force_const_input = QLineEdit("1.0e5")
+        self.force_const_input = NumberField("1.0e5")
         self.force_const_input.setToolTip(
             "Force constant for constraints (default: 1.0e5)"
         )

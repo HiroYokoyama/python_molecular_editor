@@ -20,7 +20,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QRadioButton,
@@ -31,6 +30,7 @@ from PySide6.QtWidgets import (
 from rdkit import Chem
 
 from .geometry_base_dialog import GeometryBaseDialog
+from .number_field import NumberField
 from ..core.mol_geometry import calc_distance, get_connected_group
 from ..utils.suppress_log import suppress_log
 from ..utils.finite_float import finite_float
@@ -98,7 +98,7 @@ class BondLengthDialog(GeometryBaseDialog):
         # New distance input
         distance_layout = QHBoxLayout()
         distance_layout.addWidget(QLabel("New distance (Å):"))
-        self.distance_input = QLineEdit()
+        self.distance_input = NumberField()
         self.distance_input.setPlaceholderText("1.54")
         self.distance_input.textChanged.connect(self.on_distance_input_changed)
         distance_layout.addWidget(self.distance_input)

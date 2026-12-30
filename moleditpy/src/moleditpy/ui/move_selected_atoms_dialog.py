@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QVBoxLayout,
 )
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 from .atom_picking import pick_atom_index_from_screen
 from .base_picking_dialog import BasePickingDialog
 from .move_dialog_mixin import MoveDialogMixin
+from .number_field import NumberField
 
 
 class MoveSelectedAtomsDialog(MoveDialogMixin, BasePickingDialog):
@@ -115,11 +115,9 @@ class MoveSelectedAtomsDialog(MoveDialogMixin, BasePickingDialog):
         layout.addWidget(trans_group)
 
         trans_layout = QGridLayout()
-        x_in = QLineEdit("0.0")
-        y_in = QLineEdit("0.0")
-        z_in = QLineEdit("0.0")
-        # The field has the focus from the start: typing has to replace the 0.0
-        x_in.selectAll()
+        x_in = NumberField("0.0")
+        y_in = NumberField("0.0")
+        z_in = NumberField("0.0")
 
         self.x_trans_input = x_in
         self.widgets["x_trans_input"] = x_in
@@ -159,9 +157,9 @@ class MoveSelectedAtomsDialog(MoveDialogMixin, BasePickingDialog):
         layout.addWidget(rot_group)
 
         rot_layout = QGridLayout()
-        x_rot = QLineEdit("0.0")
-        y_rot = QLineEdit("0.0")
-        z_rot = QLineEdit("0.0")
+        x_rot = NumberField("0.0")
+        y_rot = NumberField("0.0")
+        z_rot = NumberField("0.0")
 
         self.x_rot_input = x_rot
         self.widgets["x_rot_input"] = x_rot

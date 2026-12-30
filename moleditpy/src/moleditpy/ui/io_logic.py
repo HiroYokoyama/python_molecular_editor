@@ -710,6 +710,7 @@ class IOManager:
         layout = QVBoxLayout(dialog)
         line_edit = QLineEdit(dialog)
         line_edit.setText("0")
+        line_edit.selectAll()  # typing has to replace the 0
         error_label = QLabel("", dialog)
         error_label.setStyleSheet("color: red;")
         btn_box = QDialogButtonBox(

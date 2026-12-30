@@ -19,6 +19,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 from rdkit import Chem
 from rdkit.Chem import rdCIPLabeler
 
+from .mol_geometry import build_unsanitized_mol
 from .molecular_data import RS_LABELS, MolecularData
 
 
@@ -117,18 +118,30 @@ def drawn_chirality(data: MolecularData, use_rs_labels: bool = True) -> Dict[int
 def can_be_ez(data: MolecularData, id1: int, id2: int) -> bool:
     """Whether the double bond between two atoms can be E or Z.
 
-    Not so for ethylene, or in benzene and other small rings. True while the
-    drawing is invalid, because RDKit cannot tell then.
+    Not so for ethylene, or in benzene and other small rings. Atoms with too
+    many bonds elsewhere in the drawing do not matter. True if RDKit cannot tell.
     """
-    mol = data.to_rdkit_mol(use_rs_labels=False)
-    if mol is None:
+    try:
+        rwmol, idx_to_id = build_unsanitized_mol(data.atoms, data.bonds)
+        rwmol.UpdatePropertyCache(strict=False)
+        flags = Chem.SanitizeFlags
+        Chem.SanitizeMol(
+            rwmol, flags.SANITIZE_ALL ^ flags.SANITIZE_PROPERTIES, catchErrors=True
+        )
+        # RDKit takes C=NH for stereogenic even with two equal groups on the
+        # carbon, unless the hydrogen is an atom of its own
+        nitrogens = [a.GetIdx() for a in rwmol.GetAtoms() if a.GetSymbol() == "N"]
+        mol = Chem.AddHs(rwmol, onlyOnAtoms=nitrogens) if nitrogens else rwmol
+        found = Chem.FindPotentialStereo(mol)
+    except (RuntimeError, ValueError, TypeError, KeyError) as e:
+        logging.debug("Stereogenic double bonds not found: %s", e)
         return True
-    for info in Chem.FindPotentialStereo(mol):
+    for info in found:
         if info.type != Chem.StereoType.Bond_Double:
             continue
         bond = mol.GetBondWithIdx(info.centeredOn)
-        ends = (bond.GetBeginAtom(), bond.GetEndAtom())
-        if {a.GetIntProp("_original_atom_id") for a in ends} == {id1, id2}:
+        ends = {bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()}
+        if {idx_to_id.get(idx) for idx in ends} == {id1, id2}:
             return True
     return False
 
