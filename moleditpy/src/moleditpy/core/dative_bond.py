@@ -44,7 +44,7 @@ def dative_entry(bond: Dict[str, Any]) -> Dict[str, bool]:
     return {"dative": True} if is_dative(bond) else {}
 
 
-def _accepts_freely(symbol: str) -> bool:
+def accepts_freely(symbol: str) -> bool:
     """Whether RDKit puts no valence limit on *symbol*, as for most metals."""
     try:
         table = Chem.GetPeriodicTable()
@@ -61,7 +61,7 @@ def points_to_acceptor(first: str, second: str) -> bool:
     group 13 element.
     """
     for likely_acceptor in (
-        _accepts_freely,
+        accepts_freely,
         lambda symbol: symbol in ("B", "Al", "Ga", "In"),
     ):
         if likely_acceptor(first) != likely_acceptor(second):
@@ -84,7 +84,7 @@ def separate_dative_charges(mol: Chem.Mol) -> bool:
         if bond.GetBondType() != Chem.BondType.DATIVE:
             continue
         donor, acceptor = bond.GetBeginAtom(), bond.GetEndAtom()
-        if _accepts_freely(acceptor.GetSymbol()):
+        if accepts_freely(acceptor.GetSymbol()):
             continue
         bond.SetBondType(Chem.BondType.SINGLE)
         bond.SetBoolProp(_SEPARATED_PROP, True)

@@ -34,6 +34,7 @@ from rdkit.Chem import rdDepictor
 
 
 from .calculation_worker import CalculationWorker
+from ..core.metal_arrangement import lay_out_keeping_arrangements
 from ..core.mol_geometry import (
     identify_valence_problems,
     inject_ez_stereo_to_mol_block,
@@ -705,8 +706,7 @@ class ComputeManager:
                     Chem.BondDir.BEGINDASH,
                 ):
                     bond.SetBondDir(Chem.BondDir.NONE)
-            planar.RemoveAllConformers()
-            rdDepictor.Compute2DCoords(planar)
+            lay_out_keeping_arrangements(planar, rdDepictor.Compute2DCoords)
             Chem.WedgeMolBonds(planar, planar.GetConformer())
             return str(Chem.MolToMolBlock(planar, includeStereo=True))
         except (RuntimeError, ValueError) as e:

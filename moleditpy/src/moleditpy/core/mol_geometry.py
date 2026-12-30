@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 import numpy as np
 
 from .dative_bond import is_dative, separate_dative_charges
+from .metal_arrangement import lay_out_keeping_arrangements
 
 # ------------------------------------------------------------------
 # Primitive geometry helpers
@@ -641,14 +642,18 @@ def optimize_2d_coords(
         else {}
     )
 
-    rdDepictor.SetPreferCoordGen(prefer_coordgen)
-    try:
+    def _lay_out(target: Chem.Mol) -> None:
+        """New coordinates for *target* with the chosen settings."""
         rdDepictor.Compute2DCoords(
-            mol,
+            target,
             canonOrient=canonical_orientation,
             useRingTemplates=use_ring_templates,
             **sample_kwargs,  # type: ignore[arg-type]  # RDKit's generated overload differs by platform.
         )
+
+    rdDepictor.SetPreferCoordGen(prefer_coordgen)
+    try:
+        lay_out_keeping_arrangements(mol, _lay_out)
         if straighten_bonds:
             rdDepictor.StraightenDepiction(mol)
     finally:
