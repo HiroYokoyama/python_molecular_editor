@@ -152,10 +152,9 @@ def kept_stereo(
     moved = {i: _replacement_is_odd(old[i], new[i]) for i in changed}
     if all(odd is None for odd in moved.values()):
         return {}, {}
+    hands = drawn_handedness(before, label_only=True)
     wanted = {
-        i: hand != moved[i]
-        for i, hand in drawn_handedness(before, label_only=True).items()
-        if moved.get(i) is not None
+        i: hand != moved[i] for i, hand in hands.items() if moved.get(i) is not None
     }
     if not wanted:
         return {}, {}
@@ -164,8 +163,9 @@ def kept_stereo(
     possible = possible_stereocenters(after)
     wanted = {i: hand for i, hand in wanted.items() if i in possible}
     wedges = wedges_for_handedness(after, wanted)
+    unchanged = {i: hand for i, hand in hands.items() if i in possible - changed}
     letters = _letters_for_handedness(
-        _with_bonds(after, _wedged_bonds(after.bonds, wedges)), wanted
+        _with_bonds(after, _wedged_bonds(after.bonds, wedges)), wanted, unchanged
     )
     wedged = {key[0] for key, b in before.bonds.items() if b.get("stereo") in (1, 2)}
     label_only = {i for i, letter in letters.items() if letter and i not in wedged}
@@ -245,19 +245,21 @@ def _replacement_is_odd(old: Set[int], new: Set[int]) -> Optional[bool]:
 
 
 def _letters_for_handedness(
-    data: MolecularData, wanted: Dict[int, bool]
+    data: MolecularData, wanted: Dict[int, bool], unchanged: Dict[int, bool]
 ) -> Dict[Any, Optional[str]]:
     """R/S letter that each labelled center of *wanted* has with that handedness.
 
-    None where it has none. Empty when the letters cannot be read.
+    It can depend on the other centers. Their handedness is *unchanged*, while
+    the edit may have made their letters wrong. None where a center has none.
+    Empty when the letters cannot be read.
     """
     labelled = [i for i in wanted if data.atoms[i].get("rs") in RS_LABELS]
     if not labelled:
         return {}
-    # The letter can depend on the other centers, which keep their own labels
+    known = {**unchanged, **wanted}
     others = _with_bonds(data, data.bonds)
     others.atoms = {
-        i: {k: v for k, v in atom.items() if k != "rs"} if i in wanted else atom
+        i: {k: v for k, v in atom.items() if k != "rs"} if i in known else atom
         for i, atom in data.atoms.items()
     }
     mol = others.to_rdkit_mol()
@@ -268,8 +270,8 @@ def _letters_for_handedness(
     _clear_impossible_tags(mol, data)
     for atom in mol.GetAtoms():
         atom_id = atom.GetIntProp("_original_atom_id")
-        if atom_id in wanted:
-            atom.SetChiralTag(_tag_for_handedness(atom, wanted[atom_id]))
+        if atom_id in known:
+            atom.SetChiralTag(_tag_for_handedness(atom, known[atom_id]))
         if atom_id in labelled:
             centers[atom.GetIdx()] = atom_id
     try:

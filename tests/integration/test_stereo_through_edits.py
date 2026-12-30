@@ -749,6 +749,42 @@ def test_grown_carbon_takes_the_place_of_the_hydrogen(window, smiles, center, gr
     _items_match_data(window)
 
 
+@pytest.mark.parametrize(
+    "smiles,center,grown",
+    [
+        (
+            "F[C@H]1[C@H](F)[C@@H](F)[C@H]1F",
+            4,
+            "F[C@H]1[C@H](F)[C@](F)(C)[C@H]1F",
+        ),
+        (
+            "O[C@H]1[C@H](O)[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O",
+            6,
+            "O[C@H]1[C@H](O)[C@@H](O)[C@](C)(O)[C@@H](O)[C@H]1O",
+        ),
+    ],
+)
+def test_letter_beside_centers_whose_own_letters_change(window, smiles, center, grown):
+    """Four and six labelled centers that differ only through each other."""
+    for seed in range(6):
+        window.edit_actions_manager.clear_all(skip_check=True)
+        ids = _draw(window, _layout(smiles, seed=seed))
+        scene = window.init_manager.scene
+        mol = Chem.MolFromSmiles(smiles)
+        rdCIPLabeler.AssignCIPLabels(mol)
+        for atom in mol.GetAtoms():
+            code = atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else ""
+            if code in ("R", "S"):
+                scene.set_atom_rs_label(scene.atom_items[ids[atom.GetIdx()]], code)
+        window.edit_actions_manager.push_undo_state()
+        assert _to_3d(window) == _canonical(smiles)
+
+        scene.grow_carbon_from_atom(scene.atom_items[ids[center]])
+        window.edit_actions_manager.push_undo_state()
+        assert _drawn(window) == _canonical(grown)
+        assert _to_3d(window) == _canonical(grown)
+
+
 def test_grown_carbon_takes_the_place_of_a_drawn_hydrogen(window):
     """The carbon has five bonds until the H is removed."""
     ids = _cross(window, "F", "Cl", None, "Br")

@@ -324,3 +324,24 @@ def test_all_atoms_are_possible_stereocenters_when_rdkit_cannot_tell():
     data = _alanine()
     data.atoms[4]["symbol"] = "Xx"
     assert possible_stereocenters(data) == set(data.atoms)
+
+
+@pytest.mark.parametrize("stem", [1, 2])
+@pytest.mark.parametrize("group", ["SOC", "POOO"])
+def test_sulfur_or_phosphorus_elsewhere_does_not_turn_a_t_shape(group, stem):
+    """RDKit alone reads a T-shape with the wedge on its stem the other way."""
+
+    def hands(symbols):
+        data = MolecularData()
+        for symbol, x, y in [("C", 0, 0), ("C", -50, 0), ("O", 0, -50), ("C", 50, 0)]:
+            data.add_atom(symbol, (x, y))
+        data.add_bond(0, 1)
+        data.add_bond(0, 2, stereo=stem)
+        data.add_bond(0, 3)
+        places = [(75, 43), (125, 43), (50, 86), (100, 86)]
+        for n, (symbol, place) in enumerate(zip(symbols, places)):
+            data.add_atom(symbol, place)
+            data.add_bond(4 if n else 3, 4 + n, order=2 if n == 1 else 1)
+        return drawn_handedness(data)
+
+    assert hands(group) == hands("CO") == {0: hands("CO")[0]}

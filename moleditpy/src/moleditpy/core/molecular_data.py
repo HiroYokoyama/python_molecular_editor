@@ -250,6 +250,10 @@ def _tag_from_points(
     probe = Chem.Mol(mol)
     conf = Chem.Conformer(probe.GetNumAtoms())
     conf.Set3D(True)
+    # RDKit looks at every atom and fails on S or P with neighbors in one place,
+    # so the rest goes on a curve where no two bonds point the same way.
+    for idx in range(2, probe.GetNumAtoms() + 2):
+        conf.SetAtomPosition(idx - 2, (idx, idx**2, idx**3))
     for idx, pos in points.items():
         conf.SetAtomPosition(idx, pos)
     conf.SetAtomPosition(center, centroid)
