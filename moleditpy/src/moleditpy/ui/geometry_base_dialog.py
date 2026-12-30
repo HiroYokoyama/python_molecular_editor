@@ -11,7 +11,8 @@ DOI: 10.5281/zenodo.17268532
 """
 
 import logging
-from typing import TYPE_CHECKING, Any, Optional, Union
+import time
+from typing import TYPE_CHECKING, Any, Optional, Tuple, Union
 
 import numpy as np
 from PySide6.QtWidgets import QLineEdit, QSlider, QWidget
@@ -50,6 +51,8 @@ class GeometryBaseDialog(BasePickingDialog):
         self._snapshot_positions = None
         # Positions this dialog last wrote, to recognise edits made elsewhere.
         self._last_written_positions: Any = None
+        # When the last slider step ended, and the undo state it made
+        self._last_step: Tuple[float, Any] = (0.0, None)
 
     def _update_molecule_geometry(
         self, positions: Union[np.ndarray, dict[int, np.ndarray]]
@@ -185,7 +188,22 @@ class GeometryBaseDialog(BasePickingDialog):
         if hasattr(self.main_window.view_3d_manager, "update_chiral_labels"):
             self.main_window.view_3d_manager.update_chiral_labels()
         if self._molecule_modified:
-            self._push_undo()
+            self._push_step()
+
+    def _push_step(self) -> None:
+        """Record a slider step: many of a held key or the wheel are one edit."""
+        manager = self.main_window.edit_actions_manager
+        time_of_last, state_of_last = self._last_step
+        if (
+            time.monotonic() - time_of_last < 0.5
+            and manager.undo_stack
+            and manager.undo_stack[-1] is state_of_last
+        ):
+            manager.undo_stack.pop()
+        before = manager.undo_stack[-1] if manager.undo_stack else None
+        self._push_undo()
+        state = manager.undo_stack[-1] if manager.undo_stack else None
+        self._last_step = (time.monotonic(), None if state is before else state)
 
     def on_slider_moved_realtime(
         self, value: int, input_box: QLineEdit, scale: float = 1.0

@@ -57,6 +57,12 @@ from ..core.molecular_data import align_ez_to_cip
 # Steps of one minimizer run. A stiff constraint can stall a run for good, and
 # only then a restart helps.
 _RUN_ITERS = 4000
+# Atoms on top of each other, as in a crowded drawing: one long run then tears
+# the molecule apart and stops. Single steps first lead out of it.
+_HUGE_FORCE = 1.0e3
+_FIRST_STEPS = 100
+# A minimum has next to none; a run that got stuck has hundreds or more.
+_FORCE_AT_MINIMUM = 10.0
 # How often to embed a metal complex from random coordinates.
 _RANDOM_COORD_TRIES = 10
 # Conformers to choose from if the first has cis and trans mixed up.
@@ -131,6 +137,11 @@ def _run_minimizer(
     return int(outcome[0])
 
 
+def _largest_force(ff: Any) -> float:
+    """The largest component of the forces on the atoms, in kcal/mol/A."""
+    return float(max(map(abs, ff.CalcGrad()), default=0.0))
+
+
 def minimize_force_field(
     ff: Any,
     mol: Any,
@@ -148,8 +159,13 @@ def minimize_force_field(
     optimize = getattr(rdForceFieldHelpers, "OptimizeMolecule", None)
     if optimize is not None:
         chunk_size = _RUN_ITERS
-        if not any(ff.CalcGrad()):
+        force = _largest_force(ff)
+        if not force:
             return True  # nothing left to do, which RDKit answers with an error
+        if force > _HUGE_FORCE:
+            for _ in range(min(_FIRST_STEPS, max_iters)):
+                if _run_minimizer(optimize, ff, mol, 1, is_halted) is None:
+                    return None
     for done in range(0, max_iters, chunk_size):
         iters = min(chunk_size, max_iters - done)
         result: Optional[int]
@@ -193,7 +209,10 @@ def _place_ligands(
                 cos = (a * a + b * b - value * value) / (2 * a * b)
                 value = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
             try:
-                rdMolTransforms.SetAngleDeg(conf, first, metal, last, float(value))
+                angle = rdMolTransforms.GetAngleDeg(conf, first, metal, last)
+                half = (angle + float(value)) / 2  # each ligand turns by half
+                rdMolTransforms.SetAngleDeg(conf, first, metal, last, half)
+                rdMolTransforms.SetAngleDeg(conf, last, metal, first, float(value))
             except RuntimeError:  # no plane to turn in where both are in line
                 x, y, z = conf.GetAtomPosition(last)
                 conf.SetAtomPosition(last, [x + 0.001, y + 0.002, z + 0.003])
@@ -421,7 +440,8 @@ def _iterative_optimize(
         if notes is not None:
             if untyped_note:
                 notes.append(untyped_note)
-            if not converged:
+            # RDKit also calls it converged where a torn structure got stuck.
+            if not converged or not _largest_force(ff) < _FORCE_AT_MINIMUM:
                 notes.append("not converged")
         return True
     except WorkerHaltError:
@@ -1064,7 +1084,9 @@ class CalculationWorker(QObject):
                 conf_id = rdDistGeom.EmbedMolecule(mol, used)
             if conf_id == -1 and clear_square_planar_tags(mol):
                 # A chelate too short to span the metal, although it is drawn so.
+                # Bending a rigid one (salen) around the metal takes many tries.
                 as_drawn = False
+                used.maxIterations = 10 * _RANDOM_COORD_TRIES  # type: ignore[assignment]
                 with suppress_log(RuntimeError, ValueError):
                     conf_id = rdDistGeom.EmbedMolecule(mol, used)
         if conf_id != -1 and tagged_arrangement_margin(mol) < 0:

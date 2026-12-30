@@ -675,6 +675,19 @@ def _tag_for_label(
     return cw if code == label else ccw
 
 
+def _letters_of_tags(
+    mol: Chem.Mol, centers: List[int], tags: List[Chem.ChiralType]
+) -> Dict[int, str]:
+    """CIP letters that *tags* give the *centers*; spares most a run of its own."""
+    probe = Chem.Mol(mol)
+    for atom, tag in zip(probe.GetAtoms(), tags):
+        atom.SetChiralTag(tag)
+    Chem.AssignStereochemistry(probe, cleanIt=True, force=True)
+    assign_cip_labels(probe, atoms=centers)
+    atoms = map(probe.GetAtomWithIdx, centers)
+    return {a.GetIdx(): a.GetProp("_CIPCode") for a in atoms if a.HasProp("_CIPCode")}
+
+
 def apply_rs_labels(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
     """Re-wedge each labelled center of *mol* so it reads as its R/S label.
 
@@ -689,8 +702,11 @@ def apply_rs_labels(mol: Chem.Mol, wanted: Dict[int, str]) -> None:
         return
     try:
         read = _rdkit_tags(mol)
+        drawn = _letters_of_tags(mol, list(wanted), read)
         fixes: Dict[int, Chem.ChiralType] = {}
         for center, label in wanted.items():
+            if drawn.get(center) == label:
+                continue
             tag = _tag_for_label(mol, center, label, read)
             if tag is None:
                 logging.debug("R/S label on atom %d ignored: no stereocenter", center)

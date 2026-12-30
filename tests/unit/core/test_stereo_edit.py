@@ -192,6 +192,33 @@ def test_wedge_for_import_wedges_a_plain_layout():
     assert sum(d != Chem.BondDir.NONE for d in dirs) == 1
 
 
+def test_copy_of_everything_reads_no_stereo():
+    """Copying a DNA dodecamer took 0.5 s, with 100 labels up to 8 s."""
+    data = _from_smiles("C[C@H](N)C(=O)O")
+    data.atoms[2]["rs"] = "S"
+    with patch.object(stereo_edit, "kept_stereo") as kept:
+        part = copied_part(data, set(data.atoms))
+    kept.assert_not_called()
+    assert (part.atoms, part.bonds) == (data.atoms, data.bonds)
+
+
+def test_center_whose_letter_goes_in_a_copy_gets_a_wedge():
+    """Without the last carbon the middle one is r/s, which no label can say."""
+    data = _from_smiles("C[C@H](O)[C@H](O)[C@@H](O)CC")
+    hands = drawn_handedness(data)
+    letters = drawn_chirality(data)
+    assert len(letters) == 3
+    for atom_id, letter in letters.items():
+        data.atoms[atom_id]["rs"] = letter
+    for bond in data.bonds.values():
+        bond["stereo"] = 0
+    middle = sorted(letters)[1]
+    last = max(i for i, atom in data.atoms.items() if atom["symbol"] == "C")
+    part = copied_part(data, set(data.atoms) - {last})
+    assert "rs" not in part.atoms[middle]
+    assert drawn_handedness(part, label_only=True)[middle] == hands[middle]
+
+
 @pytest.mark.parametrize("label", [3, 4])
 def test_ez_label_goes_when_the_bond_cannot_be_ez_any_more(label):
     """2-butene drawn E, one methyl deleted; a Z against the drawing stayed."""

@@ -302,6 +302,14 @@ def test_ring_tool_does_not_hide_the_bond_from_keys(canvas, key):
     assert canvas.scene.mode == "template_6"
 
 
+@pytest.mark.parametrize("key, mode", [("W", "bond_1_1"), ("D", "bond_1_2")])
+def test_wedge_and_dash_keys_select_the_tool_on_an_empty_place(canvas, key, mode):
+    """As the tooltips of the two buttons and the manual say."""
+    canvas.mode("select")
+    canvas.key(getattr(Qt.Key, f"Key_{key}"), canvas.at(QPointF(300, 300)))
+    assert canvas.scene.mode == mode
+
+
 # --- ring and user templates -------------------------------------------------
 
 

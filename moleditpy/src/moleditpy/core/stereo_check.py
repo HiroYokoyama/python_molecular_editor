@@ -91,8 +91,9 @@ def stereocenter_labels(mol: Chem.Mol) -> List[Tuple[int, str]]:
     """(atom index, CIP label) of every tetrahedral stereocenter in a 3D structure.
 
     Read from the coordinates with the CIP labeller that the stereo check
-    uses; a center without a configuration is labelled "?". Cages on which that
-    labeller gives up get the letters of RDKit's older rules.
+    uses; a center without a configuration is labelled "?", but not a bridgehead
+    with equal branches, which RDKit's older rules do not list. Cages on which
+    the labeller gives up get the letters of those rules.
     """
     probe = with_stereo_from_3d(mol)
     centers = [
@@ -107,12 +108,15 @@ def stereocenter_labels(mol: Chem.Mol) -> List[Tuple[int, str]]:
     except RuntimeError as e:
         logging.debug("CIP labels of the 3D structure not read: %s", e)
         return list(Chem.FindMolChiralCenters(probe, includeUnassigned=True))
+    older = Chem.FindMolChiralCenters(Chem.Mol(probe), includeUnassigned=True)
+    real = {idx for idx, _letter in older}
     labels: List[Tuple[int, str]] = []
     for idx in centers:
         atom = probe.GetAtomWithIdx(idx)
-        labels.append(
-            (idx, atom.GetProp("_CIPCode") if atom.HasProp("_CIPCode") else "?")
-        )
+        if atom.HasProp("_CIPCode"):
+            labels.append((idx, atom.GetProp("_CIPCode")))
+        elif idx in real:
+            labels.append((idx, "?"))
     return labels
 
 
@@ -159,10 +163,9 @@ def _potential_stereo(
         # RDKit takes C=NH for stereogenic even with two equal groups on the
         # carbon, and CH2 with an unpaired electron for the same as CH3, unless
         # the hydrogens are atoms of their own
+        radical = any(a.GetNumRadicalElectrons() for a in rwmol.GetAtoms())
         with_h = [
-            a.GetIdx()
-            for a in rwmol.GetAtoms()
-            if a.GetSymbol() == "N" or a.GetNumRadicalElectrons()
+            a.GetIdx() for a in rwmol.GetAtoms() if radical or a.GetSymbol() == "N"
         ]
         mol = Chem.AddHs(rwmol, onlyOnAtoms=with_h) if with_h else rwmol
         return mol, idx_to_id, list(Chem.FindPotentialStereo(mol))

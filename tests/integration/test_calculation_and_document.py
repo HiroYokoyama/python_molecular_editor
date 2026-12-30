@@ -701,6 +701,17 @@ def test_a_save_during_a_conversion_keeps_the_structure(
     assert window.compute_manager.last_successful_optimization_method == method
 
 
+def test_a_conversion_that_ends_during_a_save_keeps_its_result(window, jobs):
+    """A plugin's save handler may let events through."""
+    mol = converted(window, jobs)
+    window.compute_manager.trigger_conversion()
+    with window.compute_manager.structure_before_conversion():
+        assert window.current_mol is mol
+        jobs.finish()
+    assert window.current_mol is not None
+    assert window.current_mol is not mol
+
+
 def test_a_failed_save_during_a_conversion_does_not_disturb_it(window, jobs):
     mol = converted(window, jobs)
     window.compute_manager.trigger_conversion()

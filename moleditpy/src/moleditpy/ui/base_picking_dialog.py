@@ -204,6 +204,7 @@ class BasePickingDialog(QDialog, Dialog3DPickingMixin):
             return
         self.main_window.edit_actions_manager.push_undo_state()
         self._molecule_modified = False
+        self.main_window.edit_3d_manager.refresh_3d_edit_dialogs(moved_by=self)
 
     def done(self, result: int) -> None:
         """Override done to push a final undo state if the molecule was modified."""

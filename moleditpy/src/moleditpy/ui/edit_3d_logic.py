@@ -133,11 +133,13 @@ class Edit3DManager:
                 dialog.invalidate_molecule()
         self.active_3d_dialogs.clear()
 
-    def refresh_3d_edit_dialogs(self) -> None:
-        """Update the open 3D edit dialogs after a calculation moved the atoms."""
+    def refresh_3d_edit_dialogs(self, moved_by: Any = None) -> None:
+        """Update the other open 3D edit dialogs after something moved the atoms."""
         for dialog in self.active_3d_dialogs.copy():
-            if isinstance(dialog, Dialog3DPickingMixin) and not sip_isdeleted_safe(
-                dialog
+            if (
+                dialog is not moved_by
+                and isinstance(dialog, Dialog3DPickingMixin)
+                and not sip_isdeleted_safe(dialog)
             ):
                 dialog.refresh_after_move()
 

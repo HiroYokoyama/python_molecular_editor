@@ -265,6 +265,20 @@ def lay_out_keeping_arrangements(
         clear_square_planar_tags(mol)
         for idx, tag in tags.items():
             mol.GetAtomWithIdx(idx).SetChiralTag(tag)
+    _correct_arrangements(mol, arrangements)
+
+
+def follow_square_planar_tags(mol: Chem.Mol) -> None:
+    """Move the ligands in RDKit's 2D layout of *mol* to where the tags say."""
+    pairs = {atom.GetIdx(): opposite_ligands(atom) for atom in mol.GetAtoms()}
+    _correct_arrangements(
+        mol,
+        {idx: (p[0][0], p[1][0], p[0][1], p[1][1]) for idx, p in pairs.items() if p},
+    )
+
+
+def _correct_arrangements(mol: Chem.Mol, arrangements: Dict[int, RingOrder]) -> None:
+    """Rearrange the metals whose 2D layout differs from *arrangements*."""
     laid_out = read_arrangements(mol)
     for idx, wanted in arrangements.items():
         if idx in laid_out and not _same_opposites(laid_out[idx], wanted):

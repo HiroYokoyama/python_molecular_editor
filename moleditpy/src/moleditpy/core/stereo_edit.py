@@ -173,9 +173,15 @@ def kept_stereo(
     )
     wedged = {key[0] for key, b in before.bonds.items() if b.get("stereo") in (1, 2)}
     label_only = {i for i, letter in letters.items() if letter and i not in wedged}
-    if label_only:
+    # In a copy also a center whose letter went, although it did not change
+    nameless = {i: known[i] for i, letter in letters.items() if not letter}
+    if label_only or renew_all:
         wedges = wedges_for_handedness(
-            after, {i: hand for i, hand in wanted.items() if i not in label_only}
+            after,
+            {
+                **nameless,
+                **{i: hand for i, hand in wanted.items() if i not in label_only},
+            },
         )
     return wedges, letters
 
@@ -196,6 +202,8 @@ def copied_part(data: MolecularData, atom_ids: Set[int]) -> MolecularData:
     those of *data* may be missing or stand for the other configuration.
     """
     part = snapshot(data)
+    if atom_ids.issuperset(data.atoms):
+        return part
     part.atoms = {i: atom for i, atom in part.atoms.items() if i in atom_ids}
     part.bonds = {k: bond for k, bond in part.bonds.items() if atom_ids.issuperset(k)}
     wedges, letters = kept_stereo(data, part, renew_all=True)

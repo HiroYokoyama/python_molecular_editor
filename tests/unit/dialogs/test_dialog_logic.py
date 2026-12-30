@@ -3,9 +3,11 @@
 import pytest
 from unittest.mock import MagicMock, patch
 import numpy as np
+from PySide6.QtWidgets import QApplication
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
+from moleditpy.ui.base_picking_dialog import BasePickingDialog
 from moleditpy.ui.bond_length_dialog import BondLengthDialog
 from moleditpy.ui.alignment_dialog import AlignmentDialog
 from moleditpy.ui.angle_dialog import AngleDialog
@@ -17,6 +19,18 @@ from moleditpy.core.mol_geometry import (
     calculate_dihedral,
     calc_angle_deg,
 )
+
+
+@pytest.fixture(autouse=True)
+def stop_refreshes():
+    """A moved molecule refreshes its dialog 200 ms later, in a later test.
+
+    The dialogs here have no widgets for that, and the mocks keep them alive.
+    """
+    yield
+    for widget in QApplication.topLevelWidgets():
+        if isinstance(widget, BasePickingDialog):
+            widget._geometry_refresh_timer.stop()
 
 
 @pytest.fixture

@@ -14,8 +14,9 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QPointF
 from rdkit import Chem
-from rdkit.Chem import rdDepictor
+from rdkit.Chem import rdDepictor, rdDistGeom
 
+from moleditpy.core.metal_arrangement import opposite_ligands
 from moleditpy.ui.calculation_worker import CalculationWorker
 
 ARM = 75.0
@@ -250,4 +251,43 @@ def test_an_arrangement_that_cannot_be_built_is_named(qtbot, monkeypatch):
     worker.status_update.connect(messages.append)
     with qtbot.waitSignal(worker.finished, timeout=60000):
         worker.run_calculation(Chem.MolToMolBlock(mol), {"conversion_mode": "rdkit"})
+    assert "ligands at Pt not as drawn" in messages[-1]
+
+
+@pytest.mark.parametrize("permutation", [1, 2, 3])
+def test_smiles_with_two_chelates_is_drawn_as_tagged(window, permutation):
+    """RDKit's layout of Pt(glycinate)2 takes no account of the tag."""
+    smiles = f"O=C1C[NH2]->[Pt@SP{permutation}]2(O1)<-[NH2]CC(=O)O2"
+    mol = Chem.MolFromSmiles(smiles)
+    tagged = opposite_ligands(mol.GetAtomWithIdx(4))
+    window.string_importer_manager.load_from_smiles(smiles)
+    ids = list(window.state_manager.data.atoms)
+    wanted = {frozenset(ids[i] for i in pair) for pair in tagged}
+    ligands = [i for pair in wanted for i in pair]
+    if {frozenset((ids[3], ids[5])), frozenset((ids[6], ids[10]))} & wanted:
+        return  # the two donors of one chelate cannot stand opposite each other
+    assert _opposite(_on_canvas(window), ids[4], ligands) == wanted
+
+
+def test_a_ligand_too_rigid_for_the_drawing_gets_more_tries(qtbot, monkeypatch):
+    """Ni(salen) with O opposite O embeds as something else once in 30 tries."""
+    embed, tries = rdDistGeom.EmbedMolecule, []
+
+    def impossible_as_drawn(mol, params):
+        if any(
+            a.GetChiralTag() == Chem.ChiralType.CHI_SQUAREPLANAR for a in mol.GetAtoms()
+        ):
+            return -1
+        tries.append(params.maxIterations)
+        return embed(mol, params)
+
+    monkeypatch.setattr(rdDistGeom, "EmbedMolecule", impossible_as_drawn)
+    mol = Chem.MolFromSmiles("N->[Pt](<-N)(Cl)Cl")
+    rdDepictor.Compute2DCoords(mol)
+    worker = CalculationWorker()
+    messages = []
+    worker.status_update.connect(messages.append)
+    with qtbot.waitSignal(worker.finished, timeout=60000):
+        worker.run_calculation(Chem.MolToMolBlock(mol), {"conversion_mode": "rdkit"})
+    assert tries == [100]
     assert "ligands at Pt not as drawn" in messages[-1]

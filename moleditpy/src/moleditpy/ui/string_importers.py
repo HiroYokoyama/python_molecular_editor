@@ -30,6 +30,7 @@ from ..core.dative_bond import (
     separate_dative_charges,
     wedge_beside_arrows,
 )
+from ..core.metal_arrangement import follow_square_planar_tags
 from ..core.molecular_data import RS_LABELS, assign_cip_labels, cip_ez_stereo
 
 # Scene pixels per RDKit 2D-depiction unit (one bond length is ~1.5 units).
@@ -249,6 +250,7 @@ class StringImporterManager:
     def _prepare_2d(mol: Any) -> None:
         """Lay *mol* out in 2D, kekulized, with wedges for its stereocenters."""
         rdDepictor.Compute2DCoords(mol)
+        follow_square_planar_tags(mol)
         Chem.Kekulize(mol)
         rdmolops.AssignStereochemistry(mol, cleanIt=True, force=True)
         wedge_beside_arrows(mol)

@@ -7,7 +7,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QPainter, QTransform
 from PySide6.QtWidgets import QStyleOptionGraphicsItem
 from rdkit import Chem
-from rdkit.Chem import rdCIPLabeler
+from rdkit.Chem import rdCIPLabeler, rdDepictor
 
 from moleditpy.core import molecular_data as md
 from moleditpy.core import stereo_check as sc
@@ -127,6 +127,31 @@ def test_tag_for_label_none_without_cip_code():
         patch.object(md.rdCIPLabeler, "AssignCIPLabels"),
     ):
         assert md._tag_for_label(mol, 0, "R", tags) is None
+
+
+def test_labels_that_fit_the_wedges_are_read_in_one_go(monkeypatch):
+    """One CIP run per label made drawings with many labels slow."""
+    mol = Chem.MolFromSmiles("C[C@H](N)C(=O)N[C@@H](C)C(=O)O")
+    rdDepictor.Compute2DCoords(mol)
+    Chem.WedgeMolBonds(mol, mol.GetConformer())
+    rdCIPLabeler.AssignCIPLabels(mol)
+    wanted = {
+        a.GetIdx(): a.GetProp("_CIPCode")
+        for a in mol.GetAtoms()
+        if a.HasProp("_CIPCode")
+    }
+    assert len(wanted) == 2
+    asked = []
+    monkeypatch.setattr(
+        md,
+        "_tag_for_label",
+        lambda _mol, center, _label, tags: asked.append(center) or tags[center],
+    )
+    apply_rs_labels(mol, wanted)
+    assert asked == []
+    first = min(wanted)
+    apply_rs_labels(mol, {**wanted, first: "R" if wanted[first] == "S" else "S"})
+    assert asked == [first]
 
 
 def test_apply_rs_labels_falls_back_to_picking_wedges():

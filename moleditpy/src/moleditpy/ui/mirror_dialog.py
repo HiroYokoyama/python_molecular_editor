@@ -144,6 +144,7 @@ class MirrorDialog(QDialog):
             self.main_window.view_3d_manager.update_chiral_labels()
 
             self.main_window.edit_actions_manager.push_undo_state()
+            self.main_window.edit_3d_manager.refresh_3d_edit_dialogs()
 
             plane_names = ["XY", "XZ", "YZ"]
             self.main_window.statusBar().showMessage(
