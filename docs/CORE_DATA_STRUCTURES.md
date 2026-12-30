@@ -35,6 +35,16 @@ The application maintains a strict separation between the persistent chemical da
 - **`to_rdkit_mol()`**: The bridge to RDKit. It handles the reconstruction of a 3D-aware RDKit molecule object, preserving atom properties and explicit stereochemical directions (Wedges/Dashes).
 - **`add_atom()` / `add_bond()`**: the construction API. There is no reverse `from_rdkit_mol()` method — importers and the 2D scene populate `MolecularData` incrementally through these calls.
 
+### The 3D molecule
+The structure in the 3D view is a separate RDKit molecule, `View3DManager.current_mol`. A conversion builds it from `MolecularData`; files and plugins can set it directly. Its molecule, atom and bond properties are part of undo snapshots and project files. The host uses these:
+
+- **`_original_atom_id`** (atom): The `atom_id` in `MolecularData` that the atom came from.
+- **`_xyz_charge`** (molecule): The charge an XYZ file was loaded with.
+- **`_xyz_skip_checks`** (molecule): The bonds are estimated from distances, without bond orders.
+- **`_charge_multiplicity`** (molecule): Charge and spin multiplicity recorded through the plugin API, with a checksum of the atoms. Read and write it with `core/spin_state.py`.
+
+`MainWindow.is_xyz_derived` tells whether the bond orders of the 3D structure are unknown. It belongs to the window: undo and project files do not keep it.
+
 ---
 
 ## 2. Interactive Scene (`ui/molecule_scene.py`)

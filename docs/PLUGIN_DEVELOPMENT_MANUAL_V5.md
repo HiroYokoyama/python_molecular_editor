@@ -24,6 +24,17 @@ MoleditPy 5 uses PySide6-Essentials, RDKit and PyVista on Python 3.9–3.15. Use
 - Open Babel is absent from the core and frozen bundles. Conversion uses RDKit with Direct fallback; Direct preserves supplied coordinates. Additional optimizers use `register_optimization_method`, described below, and declare their own dependencies and license obligations.
 - Every OS uses the `MoleditPy` package. Do not import `moleditpy_linux` or depend on the retired Linux distribution.
 
+### Added in 5.5.0
+
+| Before | From 5.5.0 |
+|---|---|
+| Calling `mw.edit_actions_manager.clear_all()` and resetting the undo history to open a file | [`new_document()` / `finish_new_document()`](#new_document--finish_new_documentpathnone) |
+| Polling with a timer, or replacing `draw_molecule_3d()`, to put an overlay back after a redraw | [`register_after_draw_handler()`](#register_after_draw_handlercallback) |
+| Setting `mw.is_xyz_derived` for a structure with unknown bond orders | [`is_xyz_derived`](#is_xyz_derived-property) |
+| Estimating the charge and multiplicity in each plugin | [`set_charge_and_multiplicity()` / `get_charge_and_multiplicity()`](#set_charge_and_multiplicitycharge-multiplicity--get_charge_and_multiplicity) |
+
+The old ways keep working. A plugin that relies on the new methods sets `PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"`. One that also supports older 5.x hosts checks for each method, for example with `hasattr(context, "new_document")`. [Section 10.8](#108-result-viewer-a-new-document-with-an-overlay) shows all of them together.
+
 ### Plugin licensing
 
 The core is LGPL-3.0-or-later. Its copyright holder explicitly permits independently developed plugins that use the documented API to choose their own license. This does not relicense core code you copy into your plugin, or third-party components. See [LICENSING.md](../LICENSING.md) and [DISTRIBUTION.md](../DISTRIBUTION.md).
@@ -177,29 +188,29 @@ The `context` object passed to `initialize(context)` is your safe proxy to the a
 | **UI** | `set_analysis_enabled(bool)` | Enable / disable the Analysis menu action |
 | **Files** | `register_file_opener(ext, cb, priority)` | Handle a file extension (Import + CLI); return `False` to decline |
 | **Files** | `register_drop_handler(cb, priority)` | Handle drag-and-drop onto the window |
-| **Files** | `new_document()` | Offer to save unsaved work, then clear the document; `False` if cancelled |
-| **Files** | `finish_new_document(path=None)` | Make the drawn structure the saved start of the document |
+| **Files** | `new_document()` | Offer to save unsaved work, then clear the document; `False` if cancelled (5.5.0+) |
+| **Files** | `finish_new_document(path=None)` | Make the drawn structure the saved start of the document (5.5.0+) |
 | **Files** | `set_current_file(path)` | Name *path* in the window title as the open file |
 | **Files** | `get_current_file()` | Path the application currently has open, or `None` |
 | **Molecule** | `current_molecule` | Get / set the active RDKit mol |
-| **Molecule** | `is_xyz_derived` | Get / set whether the bond orders of the 3D structure are unknown |
+| **Molecule** | `is_xyz_derived` | Get / set whether the bond orders of the 3D structure are unknown (5.5.0+) |
 | **Molecule** | `load_from_smiles(smiles)` | Add molecule from SMILES string |
 | **Molecule** | `show_xyz_data(xyz_text, source_name="XYZ data")` | Display XYZ text in the 3D viewer |
-| **Molecule** | `set_charge_and_multiplicity(charge, multiplicity)` | Record both on the 3D molecule until its atoms change |
-| **Molecule** | `get_charge_and_multiplicity()` | The recorded values, else an estimate |
+| **Molecule** | `set_charge_and_multiplicity(charge, multiplicity)` | Record both on the 3D molecule until its atoms change (5.5.0+) |
+| **Molecule** | `get_charge_and_multiplicity()` | The recorded values, else an estimate (5.5.0+) |
 | **Molecule** | `to_xyz_block()` | Export current 3D coordinates as an XYZ block |
 | **Molecule** | `get_selected_atom_indices()` | Indices of user-selected atoms |
 | **Molecule** | `push_undo_checkpoint()` | Snapshot state to undo stack |
 | **Molecule** | `clear_canvas(push_to_undo=True)` | Clear the 2D editor canvas |
 | **Molecule** | `check_chemistry_problems()` | Trigger chemistry validation pass |
 | **2D** | `refresh_2d_scene()` | Full 2D canvas redraw — recalculates rings and repaints all atoms/bonds |
-| **3D** | `refresh_3d_view()` | Lightweight 3D redraw |
+| **3D** | `refresh_3d_view()` | Redraw the current molecule |
 | **3D** | `draw_molecule_3d(mol)` | Full 3D scene rebuild |
 | **3D** | `reset_3d_camera()` | Fit camera to molecule |
 | **2D** | `fit_2d_view()` | Fit all 2D scene items into the 2D editor viewport |
 | **3D** | `get_3d_controller()` | Atom/bond color overrides |
 | **3D** | `register_3d_style(name, cb)` | Custom visualization mode |
-| **3D** | `register_after_draw_handler(cb)` | Add an overlay again after each 3D redraw |
+| **3D** | `register_after_draw_handler(cb)` | Add an overlay again after each 3D redraw (5.5.0+) |
 | **3D** | `register_optimization_method(name, cb)` | Custom geometry optimizer |
 | **3D** | `plotter` | Direct PyVista plotter access |
 | **3D** | `register_atom_drag_handler(cb)` | Observe live 3D atom / group dragging |
@@ -378,7 +389,7 @@ Register a handler for files dropped onto the main 2D/3D editor window. **This i
 Tell the application which file it now has open, and read it back. The window
 title is built from this path — `job.out - MoleditPy Ver. 5.x` — exactly as it
 is for a project file, so call `set_current_file()` at the end of a file opener
-or drop handler.
+or drop handler. From 5.5.0, `finish_new_document(path)` does this as well.
 
 - **path** (`str | None`): Path to show. `None` retitles the window "Untitled".
 - **returns** (`get_current_file`): The path, or `None` when nothing is open.
@@ -395,25 +406,26 @@ def open_my_format(path):
 > naming the previous file. There is no `mw.current_file_path` attribute either;
 > reading one always came back empty. Use these two methods.
 
-Only the **File > Import** menu sets the path for you (the host does it around
-the callback). A file opened from the command line, dropped onto the window, or
-picked inside your own dialog does not, so a plugin that wants the file named
-must call `set_current_file()` on those paths.
+**File > Import** and a file given on the command line set the path for you (the
+host does it around the file opener). A file dropped onto the window, or picked
+inside your own dialog, does not, so a plugin that wants the file named must call
+`set_current_file()` on those paths.
 
 Saving is unaffected: **Ctrl+S** only writes back to a `.pmeprj`, so any other
 extension recorded here falls through to *Save As* rather than being overwritten.
 
 #### `new_document()` / `finish_new_document(path=None)`
 
-Open a file as a new document, the way the built-in loaders do. Both methods
-come with the release after 5.4.0.
+Open a file as a new document, the way the built-in loaders do. Added in 5.5.0.
 
 - **`new_document()`** offers to save unsaved work, then clears the 2D and 3D
   views, the undo history and the file name. It returns `False` if the user
   cancels, and the open document is then unchanged. The document reset handlers
   of the other plugins run, but not those of your own plugin, so the window that
   is opening the file stays open. Anything else your handler does, such as
-  dropping color overrides, you must do yourself.
+  dropping color overrides, you must do yourself. After-draw handlers, yours
+  included, are called with `None`. The editor is back in 2D mode, so call
+  `enter_3d_viewer_mode()` for a structure that has no 2D drawing.
 - **`finish_new_document(path)`** is called once the structure is drawn. It
   restarts the undo history from it, so Undo does not go back to the empty
   document, records *path* as the open file (`None` for "Untitled") and marks
@@ -488,7 +500,7 @@ Get or set the active RDKit molecule object.
 > `current_mol` is a shorthand alias for `current_molecule` — both are available.
 
 #### `is_xyz_derived` (Property)
-Get or set whether the bond orders of the 3D structure are unknown, as for a structure read from coordinates alone. The host then keeps **Optimize 3D** disabled, and the analysis window counts atoms instead of trusting the bonds. Comes with the release after 5.4.0.
+Get or set whether the bond orders of the 3D structure are unknown, as for a structure read from coordinates alone. The host then keeps **Optimize 3D** disabled, and the analysis window counts atoms instead of trusting the bonds. Added in 5.5.0.
 
 ```python
 context.current_molecule = mol
@@ -497,7 +509,7 @@ context.enter_3d_viewer_mode()
 ```
 
 - It is a proxy for `is_xyz_derived` of the main window. Setting that directly keeps working.
-- Clearing the document (**File > New**, `clear_canvas()`) sets it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
+- Clearing the document (**File > New**, `new_document()`, `clear_canvas()`) and a conversion from 2D set it to `False`. Setting `current_molecule` does not change it, so set it for every structure you load, `False` included.
 - Set it before `enter_3d_viewer_mode()` or `set_3d_features_enabled(True)`, which work out the state of the **Optimize 3D** button.
 - It belongs to the window, not to the molecule, so undo and project files do not keep it.
 - On an older host the assignment has no effect. If you support both, check `hasattr(context, "is_xyz_derived")` first, and otherwise set it on `context.get_main_window()`.
@@ -537,9 +549,9 @@ if mol is None:
 ```
 
 #### `set_charge_and_multiplicity(charge, multiplicity)` / `get_charge_and_multiplicity()`
-Pass the total charge and the spin multiplicity of a structure on to other plugins. Both methods come with the release after 5.4.0.
+Pass the total charge and the spin multiplicity of a structure on to other plugins. Added in 5.5.0.
 
-- **`set_charge_and_multiplicity(charge, multiplicity)`** records them on the active 3D molecule. Use it when you know them, for example from an output file. Call it before `push_undo_checkpoint()`, so that undo keeps them. A multiplicity below 1 raises `ValueError`.
+- **`set_charge_and_multiplicity(charge, multiplicity)`** records them on the active 3D molecule. Use it when you know them, for example from an output file. Call it after setting `current_molecule` and before `push_undo_checkpoint()` or `finish_new_document()`, so that undo keeps them. A multiplicity below 1 raises `ValueError`.
 - **`get_charge_and_multiplicity()`** returns `(charge, multiplicity)`, or `None` without a 3D molecule. Without a valid record it returns an estimate: the charge the structure was loaded or drawn with, and the lowest multiplicity that fits its radicals and number of electrons. Ghost and dummy atoms count no electrons.
 
 ```python
@@ -629,10 +641,10 @@ Register a callback to be invoked when a new document is created (**File > New**
 These methods and properties allow your plugin to extend the core rendering and computational capabilities of MoleditPy.
 
 #### `refresh_3d_view()`
-Force the 3D window to redraw. Use this after performing minor visual changes (like color overrides) or manual coordinate updates.
+Redraw the current molecule. Use this after performing minor visual changes (like color overrides) or manual coordinate updates. It rebuilds the scene, so actors that plugins added are removed; see `register_after_draw_handler()`.
 
 #### `draw_molecule_3d(mol)`
-Directly trigger a full redraw of the 3D scene using a specific RDKit molecule. This is more intensive than `refresh_3d_view()` as it rebuilds all 3D actors.
+Directly trigger a full redraw of the 3D scene using a specific RDKit molecule. `refresh_3d_view()` does the same for the current molecule.
 - **mol** (`rdkit.Chem.Mol`): The molecule to render.
 
 #### `reset_3d_camera()`
@@ -650,8 +662,8 @@ Register a fully custom 3D visualization mode. This allows you to completely byp
 - **callback** (`Callable[[MainWindow, rdkit.Chem.Mol], None]`): Function responsible for the entire drawing process. Access the PyVista plotter via `mw.plotter`.
 
 #### `register_after_draw_handler(callback)`
-Register a callback to be called each time the host has drawn the 3D molecule. Every redraw (a style, color or setting change, an optimization, an undo) clears the scene, and with it anything your plugin added. Use this to add it again, instead of polling or replacing the host's draw method. Comes with the release after 5.4.0.
-- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared.
+Register a callback to be called each time the host has drawn the 3D molecule. Every redraw (a style, color or setting change, an optimization, an undo) clears the scene, and with it anything your plugin added. Use this to add it again, instead of polling or replacing the host's draw method. Added in 5.5.0.
+- **callback** (`Callable[[Optional[rdkit.Chem.Mol]], None]`): Receives the molecule that was drawn, or `None` when the view was cleared, as on **File > New**, when a conversion starts, or when an undo leaves no 3D structure.
 
 ```python
 def on_drawn(mol):
@@ -936,7 +948,7 @@ For operations not yet wrapped by `PluginContext`, access `mw` directly:
 |---|---|
 | Load a MOL/SDF file | `mw.io_manager.load_mol_file("path/to/file.mol")` |
 | Load XYZ for 3D viewing only | `mw.io_manager.load_xyz_for_3d_viewing("path/to/file.xyz")` |
-| Clear the 3D scene | `mw.plotter.clear()` |
+| Clear the 3D scene only (the molecule stays loaded) | `mw.plotter.clear()` |
 | Switch the active 3D style | `mw.view_3d_manager.set_3d_style("ball_and_stick")` |
 | Center the 3D camera | `mw.plotter.reset_camera()` |
 | Show a status message | `mw.statusBar().showMessage("msg", 3000)` |
@@ -1105,11 +1117,13 @@ Combines menu registration, file import, atom selection, undo, and a singleton d
 
 ```python
 from rdkit import Chem
+from rdkit.Chem import AllChem
 from PySide6.QtWidgets import QMessageBox, QDockWidget, QLabel, QVBoxLayout, QWidget
 from PySide6.QtCore import Qt
 
 PLUGIN_NAME = "Research Assistant"
 PLUGIN_VERSION = "3.1.0"
+PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"   # new_document()
 
 def initialize(context):
     context.add_menu_action("Research/Analyze Selection", lambda: analyze(context))
@@ -1151,12 +1165,20 @@ def load_res(path, context):
         mol = Chem.MolFromSmiles(smiles)
         if mol is None:
             raise ValueError("Could not parse SMILES in file.")
-        context.current_molecule = mol
-        context.push_undo_checkpoint()
-        context.reset_3d_camera()
-        context.show_status_message(f"Loaded {path}")
-    except Exception as e:
+        mol = Chem.AddHs(mol)
+        if AllChem.EmbedMolecule(mol) != 0:
+            raise ValueError("Could not build 3D coordinates.")
+    except (OSError, ValueError) as e:
         QMessageBox.critical(context.get_main_window(), "Load Error", str(e))
+        return False
+
+    if not context.new_document():      # the user kept the open document
+        return False
+    context.current_molecule = mol
+    context.enter_3d_viewer_mode()
+    context.reset_3d_camera()
+    context.finish_new_document(path)
+    context.show_status_message(f"Loaded {path}")
 ```
 
 ---
@@ -1192,7 +1214,7 @@ def initialize(context):
 ```
 
 ### 10.2 Custom 3D Component: Add Sphere
-Use the `plotter` object to add persistent custom 3D geometries.
+Use the `plotter` object to add custom 3D geometries. Every redraw removes them, so add them again in an after-draw handler (5.5.0+).
 
 ```python
 import pyvista as pv
@@ -1200,18 +1222,27 @@ import pyvista as pv
 PLUGIN_NAME = "3D Decorator"
 
 def initialize(context):
-    context.add_menu_action("Visuals/Add Red Sphere", lambda: add_sphere(context))
+    shown = {"sphere": False}
 
-def add_sphere(context):
-    mw = context.get_main_window()
-    plotter = mw.plotter
+    def add_sphere():
+        shown["sphere"] = True
+        draw_sphere(context)
+        context.show_status_message("Sphere added to scene.")
 
-    # Create and add a sphere mesh
+    def on_drawn(mol):
+        if mol is None:                  # the view was cleared
+            shown["sphere"] = False
+        elif shown["sphere"]:
+            draw_sphere(context)
+
+    context.add_menu_action("Visuals/Add Red Sphere", add_sphere)
+    context.register_after_draw_handler(on_drawn)
+
+def draw_sphere(context):
+    # The name makes a second call replace the first sphere
     sphere = pv.Sphere(radius=2.0)
-    plotter.add_mesh(sphere, color="red", opacity=0.3, name="custom_plugin_sphere")
-
-    context.refresh_3d_view()
-    context.show_status_message("Sphere added to scene.")
+    context.plotter.add_mesh(sphere, color="red", opacity=0.3,
+                             name="custom_plugin_sphere", reset_camera=False)
 ```
 
 ### 10.3 Persistent Dock Panel (Singleton)
@@ -1250,37 +1281,40 @@ def toggle_panel(context):
 ```
 
 ### 10.4 Custom File Importer
-Refactor your loaders to use `current_molecule` and `push_undo_checkpoint()` to ensure the user can revert the import.
+Read the file first, then start a new document (5.5.0+). The user is asked about unsaved work, and the imported structure becomes the first undo state.
 
 ```python
 from rdkit import Chem
+from rdkit.Chem import AllChem
 
 PLUGIN_NAME = "Simple SMILES Loader"
+PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"
 
 def initialize(context):
     context.register_file_opener(".smiles", lambda path: load_smiles(path, context))
 
 def load_smiles(path, context):
-    try:
-        with open(path, 'r') as f:
-            smiles = f.read().strip()
+    # 1. Read and check the file while the open document is still there
+    with open(path, "r") as f:
+        mol = Chem.MolFromSmiles(f.read().strip())
+    if mol is None:
+        return False
+    mol = Chem.AddHs(mol)
+    if AllChem.EmbedMolecule(mol) != 0:
+        return False
 
-        mol = Chem.MolFromSmiles(smiles)
-        if mol:
-            mol = Chem.AddHs(mol)
+    # 2. Ask about unsaved work and clear the document
+    if not context.new_document():
+        return False                     # cancelled: the document stays
 
-            # 1. Update the app
-            context.current_molecule = mol
-
-            # 2. Save to Undo history (MANDATORY for importers)
-            context.push_undo_checkpoint()
-
-            # 3. Adjust View
-            context.reset_3d_camera()
-            context.show_status_message(f"Imported {path} successfully.")
-    except Exception as e:
-        context.show_status_message(f"Import Failed: {e}")
+    # 3. Draw, then make this the saved start of the document
+    context.current_molecule = mol
+    context.enter_3d_viewer_mode()
+    context.reset_3d_camera()
+    context.finish_new_document(path)
 ```
+
+To add a structure to the open document instead of replacing it, change the molecule and call `push_undo_checkpoint()`, so that the user can undo the import.
 
 ### 10.5 Custom 3D Style (Dynamic Overrides)
 Custom styles should combine standard drawing with custom elements.
@@ -1295,13 +1329,13 @@ def draw_hc_style(mw, mol):
     # 1. Get the plotter from the window passed by the engine
     plotter = mw.plotter
 
-    # 2. Add a background gradient or text
-    plotter.set_background("black", top="gray")
-    plotter.add_text("HIGH CONTRAST MODE", position='upper_left', color='yellow')
-
-    # 3. Trigger standard draw with a style override
+    # 2. Standard draw with a style override. It clears the scene, so do it first.
     # Note: Accessing view_3d_manager on mw is allowed in style callbacks
     mw.view_3d_manager.draw_standard_3d_style(mol, style_override='stick')
+
+    # 3. Add a background gradient or text
+    plotter.set_background("black", top="gray")
+    plotter.add_text("HIGH CONTRAST MODE", position='upper_left', color='yellow')
 ```
 
 ### 10.6 Custom Optimization Method
@@ -1346,6 +1380,51 @@ def toggle_labels(context):
     context.set_setting("show_labels", new_state)
     context.show_status_message(f"Labels {'on' if new_state else 'off'}")
     context.refresh_3d_view()
+```
+
+### 10.8 Result Viewer: a New Document with an Overlay
+A result analyzer uses all the methods added in 5.5.0: it opens a structure as a new document, says what it knows about it, and keeps a surface on it. `read_output()` and `same_geometry()` stand for your own code.
+
+```python
+PLUGIN_NAME = "Surface Viewer"
+PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.5.0, <6.0.0"
+
+def initialize(context):
+    viewer = SurfaceViewer(context)
+    context.register_file_opener(".myout", viewer.open_file)
+    context.register_after_draw_handler(viewer.on_drawn)
+    context.register_document_reset_handler(viewer.forget)
+
+class SurfaceViewer:
+    def __init__(self, context):
+        self.context = context
+        self.forget()
+
+    def forget(self):
+        self.mol = None
+        self.surface = None
+
+    def open_file(self, path):
+        result = read_output(path)       # an exception here leaves the document alone
+        if not self.context.new_document():
+            return False
+        # Our own reset handler was not called, so replace the old state here.
+        self.mol, self.surface = result.mol, result.surface
+
+        self.context.current_molecule = result.mol       # draws, and calls on_drawn()
+        self.context.is_xyz_derived = True               # bond orders are not in the file
+        self.context.set_charge_and_multiplicity(result.charge, result.multiplicity)
+        self.context.enter_3d_viewer_mode()
+        self.context.reset_3d_camera()
+        self.context.finish_new_document(path)
+
+    def on_drawn(self, mol):
+        # None: the view was cleared. After an undo, mol is another object.
+        if mol is None or self.surface is None or not same_geometry(mol, self.mol):
+            return
+        self.context.plotter.add_mesh(
+            self.surface, name="surface_viewer", reset_camera=False
+        )
 ```
 
 ---
@@ -1394,4 +1473,4 @@ Thank you for contributing to the MoleditPy ecosystem! If you encounter any bugs
 
 ---
 
-*Documents the MoleditPy 5 plugin API, as of MoleditPy 5.4.0. Updated 2026-12-12.*
+*Documents the MoleditPy 5 plugin API, as of MoleditPy 5.5.0. Updated 2026-12-30.*

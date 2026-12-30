@@ -583,7 +583,7 @@ MoleditPy には、Python で書かれたプラグインで機能を追加でき
 
 ## 11\. バージョン情報・ライセンス
 
-  * **バージョン:** 5.4
+  * **バージョン:** 5.5
   * **作者:** Hiromichi Yokoyama
   * **ライセンス:** LGPL-3.0-or-later
   * **リポジトリ:** [https://github.com/HiroYokoyama/python\_molecular\_editor](https://github.com/HiroYokoyama/python_molecular_editor)
