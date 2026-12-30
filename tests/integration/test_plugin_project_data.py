@@ -211,8 +211,9 @@ def test_data_a_load_handler_cannot_read_is_saved_unchanged(
 
     assert _saved(window, path) == {"Picky": entry}
 
-    # A repaired plugin gets it on the reload
-    _write(plugins, "picky", PICKY.replace("> 1", "> 2"))
+    # A repaired plugin gets it on the reload (of another size, as Python would
+    # take the cached bytecode for a file of the same size and second)
+    _write(plugins, "picky", PICKY.replace("> 1", "> 20"))
     plugins.discover_plugins(window)
     assert _module(plugins, "Picky").state == entry
     assert _saved(window, path) == {"Picky": entry}
