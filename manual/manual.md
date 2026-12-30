@@ -155,7 +155,7 @@ Select a drawing mode by clicking a button on the main toolbar or pressing the c
     4.  Start dragging on Atom A and release in an empty area to create a new atom (default Carbon) at the release point, bonded to Atom A.
   * **Selecting Atoms/Bonds:**
     1.  Select 'Select' mode from the toolbar.
-    2.  Click an atom or bond to select it (Shift + Click for multiple selections).
+    2.  Click an atom or bond to select it (Ctrl + Click for multiple selections).
     3.  Drag in an empty area of the canvas to make a rectangular selection.
   * **Moving:**
     1.  In 'Select' mode, drag the selected atom or bond. When an atom is moved, its connected bonds follow.

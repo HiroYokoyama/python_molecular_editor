@@ -316,6 +316,7 @@ def _event(pos, button=Qt.MouseButton.LeftButton):
     event = MagicMock()
     event.scenePos.return_value = pos
     event.button.return_value = button
+    event.modifiers.return_value = Qt.KeyboardModifier.NoModifier
     return event
 
 

@@ -62,10 +62,11 @@ class ZoomableView(QGraphicsView):
             transform = self.transform()
             current_scale = transform.m11()
 
-            if event.angleDelta().y() > 0:
+            delta_y = event.angleDelta().y()
+            if delta_y > 0:
                 if MAX_SCALE > current_scale:
                     self.scale(zoom_in_factor, zoom_in_factor)
-            else:
+            elif delta_y < 0:  # 0: a sideways scroll
                 if MIN_SCALE < current_scale:
                     self.scale(zoom_out_factor, zoom_out_factor)
 
