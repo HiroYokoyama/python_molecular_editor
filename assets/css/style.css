@@ -1661,6 +1661,10 @@ body[data-lang="ja"] .lang-en {
   text-align: center;
 }
 
+.home-capabilities .home-install-note {
+  margin: 1.8rem 0 0;
+}
+
 .home-install-note a {
   color: var(--home-blue-dark);
   font-weight: 700;
